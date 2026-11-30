@@ -1266,9 +1266,16 @@ export function LiveMap({
     return `${(distanceMeters / 1000).toFixed(1)} km`;
   }
 
-  // Collapse state for route card (when enabled)
+  // Collapse state for route card & shuttle dispatch (expanded by default)
   const [isRouteCardCollapsed, setIsRouteCardCollapsed] = React.useState(false)
-  const [isShuttleDispatchOpen, setIsShuttleDispatchOpen] = React.useState(false)
+  const [isShuttleDispatchOpen, setIsShuttleDispatchOpen] = React.useState(true)
+
+  React.useEffect(() => {
+    if (tripType === "shuttle") {
+      setIsRouteCardCollapsed(false)
+      setIsShuttleDispatchOpen(true)
+    }
+  }, [tripType])
 
   // In read-only mode (pinsLocked) or when showRouteCard is explicitly false,
   // we do not render this floating card because trip stats are already displayed
