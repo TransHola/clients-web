@@ -16,7 +16,12 @@ export default function Home() {
   const [returnLoc, setReturnLoc] = React.useState<any>(null)
   const [stops, setStops] = React.useState<StopLocation[]>([])
   const [userLocation, setUserLocation] = React.useState<{ lat: number; lon: number } | null>(null)
-  const [clientPhysicalLocation, setClientPhysicalLocation] = React.useState<{ lat: number; lon: number; accuracy?: number } | null>(null)
+  const [clientPhysicalLocation, setClientPhysicalLocation] = React.useState<{
+    lat: number
+    lon: number
+    displayLabel?: string
+    buildingName?: string
+  } | null>(null)
   const [connectedArea, setConnectedArea] = React.useState<GeoContext>(() => {
     const initial = GisClient.getInitialTimezoneContext()
     return {
@@ -63,15 +68,39 @@ export default function Home() {
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           if (!active) return
-          setClientPhysicalLocation({
-            lat: pos.coords.latitude,
-            lon: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-          })
-          // Pre-warm CurbMesh local vector tile in parallel for 0ms 60 FPS curb indicators
-          GisClient.fetchCurbMesh(pos.coords.latitude, pos.coords.longitude).catch(() => {})
+          // 100% Water-Proof & Building-Aware Localization: NEVER pass raw unverified GPS coords to map!
+          const mesh = await GisClient.fetchCurbMesh(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
+          if (!active) return
+          if (mesh && mesh.primaryPickup && mesh.clientPosition) {
+            setClientPhysicalLocation({
+              lat: mesh.clientPosition.lat,
+              lon: mesh.clientPosition.lon,
+              displayLabel: mesh.clientPosition.displayLabel,
+              buildingName: mesh.clientPosition.buildingName,
+            })
+            setUserLocation({ lat: mesh.primaryPickup.lat, lon: mesh.primaryPickup.lon })
+            if (mesh.city || mesh.countryCode) {
+              setConnectedArea((prev) => ({
+                ...prev,
+                city: mesh.city || prev.city,
+                country: mesh.country || prev.country,
+                countryCode: mesh.countryCode || prev.countryCode,
+                lat: mesh.primaryPickup.lat,
+                lon: mesh.primaryPickup.lon,
+              }))
+              if (mesh.countryCode) {
+                setCountryCode(mesh.countryCode)
+              }
+            }
+            return
+          }
           const snapped = await GisClient.snapToDrivableRoad(pos.coords.latitude, pos.coords.longitude)
           if (!active) return
+          setClientPhysicalLocation({
+            lat: snapped.lat,
+            lon: snapped.lon,
+            displayLabel: snapped.name ? `You · ${snapped.name.split("·")[0].trim()}` : "You",
+          })
           setUserLocation({ lat: snapped.lat, lon: snapped.lon })
           if (snapped.city || snapped.countryCode) {
             setConnectedArea((prev) => ({
