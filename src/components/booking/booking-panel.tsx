@@ -9,7 +9,7 @@ import { QuotationPanel } from "./quotation-panel"
 import { StatusTimeline } from "./status-timeline"
 import { LocationSearchInput, saveRecentLocation, getRecentLocations } from "./location-search"
 import { GisClient } from "@/lib/gis-client"
-import { CitySelectorModal, GeoContext } from "./city-selector-modal"
+import { CitySelectorModal, GeoContext, countryCodeToFlag, formatShortCountryLabel } from "./city-selector-modal"
 import { createClient } from "@/lib/supabase/client"
 import { Calendar } from "@/components/ui/calendar"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -253,6 +253,7 @@ export function BookingPanel({
   }, [clientGeoContext.countryCode])
   
   const [isCityModalOpen, setIsCityModalOpen] = React.useState(false)
+  const locationPillRef = React.useRef<HTMLButtonElement | null>(null)
   const [editingQuoteRef, setEditingQuoteRef] = React.useState<string | null>(null)
   const [quotationDbId, setQuotationDbId] = React.useState<string | null>(null)
   const [quotePrice, setQuotePrice] = React.useState<number | null>(null)
@@ -2572,27 +2573,46 @@ export function BookingPanel({
                 </div>
               ) : (
                 <>
-                  {/* Unified Operating Area & Country Context Header (identical to transhola.com) */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '14px', flexWrap: 'wrap' }}>
+                  {/* Unified Single City & Country Selector Link */}
+                  <div style={{ display: 'flex', alignItems: 'center', marginBottom: '14px' }}>
                     <button
+                      ref={locationPillRef}
                       type="button"
-                      onClick={() => setIsCityModalOpen(true)}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '999px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '12px', fontWeight: 700, color: '#0f172a', cursor: 'pointer' }}
+                      onClick={() => setIsCityModalOpen((prev) => !prev)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                        padding: '6px 12px',
+                        borderRadius: '999px',
+                        background: isCityModalOpen ? '#eff6ff' : '#f8fafc',
+                        border: isCityModalOpen ? '1.5px solid #93c5fd' : '1px solid #e2e8f0',
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        color: '#0f172a',
+                        cursor: 'pointer',
+                        transition: 'all 0.16s ease',
+                      }}
                     >
-                      <MapPin style={{ width: '13px', height: '13px', color: '#2563eb', flexShrink: 0 }} />
-                      <span>{clientGeoContext.city}, {clientGeoContext.countryCode || 'AE'}</span>
-                      <span style={{ color: '#2563eb', fontWeight: 800, fontSize: '11px', marginLeft: '2px' }}>Change city</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsCityModalOpen(true)}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '999px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 700, color: '#334155', cursor: 'pointer' }}
-                    >
-                      <span>🌍</span>
-                      <span>{clientGeoContext.countryCode === 'AE' ? 'UAE' : (clientGeoContext.country || clientGeoContext.countryCode || 'AE')}</span>
-                      <span style={{ color: '#2563eb', fontWeight: 800 }}>Change country</span>
-                      <ChevronDown style={{ width: '11px', height: '11px', color: '#64748b' }} />
+                      <span style={{ fontSize: '14px', lineHeight: 1 }}>
+                        {countryCodeToFlag(clientGeoContext.countryCode || 'AE')}
+                      </span>
+                      <span style={{ fontWeight: 800 }}>
+                        {clientGeoContext.city}, {formatShortCountryLabel(clientGeoContext.country, clientGeoContext.countryCode)}
+                      </span>
+                      <span style={{ color: '#cbd5e1', fontWeight: 400 }}>·</span>
+                      <span style={{ color: '#2563eb', fontWeight: 800, fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                        Change
+                        <ChevronDown
+                          style={{
+                            width: '12px',
+                            height: '12px',
+                            color: '#2563eb',
+                            transform: isCityModalOpen ? 'rotate(180deg)' : 'none',
+                            transition: 'transform 0.16s ease',
+                          }}
+                        />
+                      </span>
                     </button>
                   </div>
                   {detectedPhysicalContext && detectedPhysicalContext.countryCode !== (clientGeoContext.countryCode || 'AE').toUpperCase() && (
@@ -4749,6 +4769,7 @@ export function BookingPanel({
             isOpen={isCityModalOpen}
             onClose={() => setIsCityModalOpen(false)}
             currentContext={clientGeoContext}
+            anchorRef={locationPillRef}
             onCitySelected={(ctx) => setClientGeoContext(prev => ({ ...prev, ...ctx }))}
           />
         )}
