@@ -7,7 +7,8 @@ import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import "leaflet-routing-machine"
 import { GisClient, type CurbMeshResponse, type RecommendedPickupSpot } from "@/lib/gis-client"
-import { formatSmartWaitDuration } from "@/lib/schedule-utils"
+import { formatSmartWaitDuration, formatOrdinal, type ShuttleHudData } from "@/lib/schedule-utils"
+import { SmartWaitStepper } from "@/components/booking/smart-wait-stepper"
 
 const WORLD_MERCATOR_BOUNDS: L.LatLngBoundsExpression = [
   [-85.0511, -180],
@@ -1113,6 +1114,7 @@ export function LiveMap({
   tripType,
   roundTripMode,
   shuttleVehicles = 1,
+  shuttleHud,
   multiDayStore,
   userLocation,
   clientPhysicalLocation,
@@ -1136,6 +1138,7 @@ export function LiveMap({
   tripType?: string
   roundTripMode?: string
   shuttleVehicles?: number
+  shuttleHud?: ShuttleHudData | null
   multiDayStore?: any[]
   userLocation?: { lat: number; lon: number } | null
   clientPhysicalLocation?: { lat: number; lon: number; displayLabel?: string; buildingName?: string } | null
@@ -1265,6 +1268,7 @@ export function LiveMap({
 
   // Collapse state for route card (when enabled)
   const [isRouteCardCollapsed, setIsRouteCardCollapsed] = React.useState(false)
+  const [isShuttleDispatchOpen, setIsShuttleDispatchOpen] = React.useState(false)
 
   // In read-only mode (pinsLocked) or when showRouteCard is explicitly false,
   // we do not render this floating card because trip stats are already displayed
@@ -2135,14 +2139,427 @@ export function LiveMap({
           </button>
         </div>)}
 
-      {/* ── Smart Route Card (top-left, appears when route is calculated and enabled) ── */}
-      {!isStaticPreview && shouldRenderRouteCard && hasRoute && liveRouteDuration && liveRouteDistance && (
-        <div style={{
-          position: "absolute", top: 16, left: 16, zIndex: 400,
-          display: "flex", flexDirection: "column", gap: "6px",
-          minWidth: isRouteCardCollapsed ? "auto" : "220px",
-        }}>
-          {/* Live route card */}
+      {/* ── Smart Route / Shuttle Operations HUD Card (top-left, replaces Best Route in Shuttle mode) ── */}
+      {!isStaticPreview && shouldRenderRouteCard && (
+        tripType === "shuttle"
+          ? Boolean(shuttleHud?.ready || shuttleHud?.loading || (hasRoute && liveRouteDuration && liveRouteDistance))
+          : Boolean(hasRoute && liveRouteDuration && liveRouteDistance)
+      ) && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          style={{
+            position: "absolute",
+            top: 14,
+            left: 14,
+            zIndex: 400,
+            display: "flex",
+            flexDirection: "column",
+            gap: "6px",
+            width: tripType === "shuttle" && !isRouteCardCollapsed ? "366px" : undefined,
+            minWidth: isRouteCardCollapsed ? "auto" : "220px",
+            maxWidth: "calc(100% - 74px)",
+            maxHeight: "calc(100% - 28px)",
+          }}
+        >
+          {tripType === "shuttle" && shuttleHud?.ready ? (() => {
+            const loopsHeadline =
+              shuttleHud.vehiclesCount > 1
+                ? `${shuttleHud.totalLoopsAllBuses} Loops (${shuttleHud.loopsPerBus}/bus)`
+                : `${shuttleHud.loopsPerBus} Loop${shuttleHud.loopsPerBus === 1 ? "" : "s"}`
+
+            return (
+              <div
+                style={{
+                  background: "rgba(255, 255, 255, 0.98)",
+                  backdropFilter: "blur(10px)",
+                  borderRadius: "16px",
+                  padding: isRouteCardCollapsed ? "8px 12px" : "12px 14px",
+                  boxShadow: "0 8px 26px rgba(15, 23, 42, 0.14)",
+                  border: "1px solid #ddd6fe",
+                  overflowY: "auto",
+                  boxSizing: "border-box",
+                  transition: "all 0.2s ease-in-out",
+                }}
+              >
+                {/* Header Bar */}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: isRouteCardCollapsed ? 0 : "10px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", minWidth: 0 }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "20px", height: "20px", borderRadius: "6px", background: "#ede9fe", color: "#6d28d9", fontSize: "12px", fontWeight: 900, flexShrink: 0 }}>
+                      ↺
+                    </span>
+                    <span style={{ fontSize: "10.5px", fontWeight: 900, textTransform: "uppercase", letterSpacing: "0.06em", color: "#4c1d95" }}>
+                      Shuttle Summary
+                    </span>
+                    <span style={{ fontSize: "10.5px", fontWeight: 800, color: "#ffffff", background: "#6d28d9", padding: "2px 8px", borderRadius: "999px", whiteSpace: "nowrap" }}>
+                      {loopsHeadline}
+                    </span>
+                    {!isRouteCardCollapsed && (
+                      <span style={{ fontSize: "10px", fontWeight: 700, color: "#475569", background: "#f1f5f9", padding: "2px 7px", borderRadius: "999px", whiteSpace: "nowrap" }}>
+                        {shuttleHud.vehiclesCount} {shuttleHud.vehiclesCount === 1 ? "Vehicle" : `Vehicles · ~${formatSmartWaitDuration(shuttleHud.headwayMins)}`}
+                      </span>
+                    )}
+                    {isRouteCardCollapsed && (
+                      <span style={{ fontSize: "11px", fontWeight: 700, color: "#475569", whiteSpace: "nowrap" }}>
+                        {formatSmartWaitDuration(shuttleHud.roundTripMins)}/loop · {formatDistance(shuttleHud.totalServiceDistM)}
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsRouteCardCollapsed((v) => !v)}
+                    title={isRouteCardCollapsed ? "Expand shuttle summary" : "Collapse shuttle summary"}
+                    style={{
+                      background: "#f5f3ff",
+                      border: "1px solid #ede9fe",
+                      borderRadius: "7px",
+                      padding: "4px 6px",
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#6d28d9",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {isRouteCardCollapsed ? <ChevronDown style={{ width: "13px", height: "13px" }} /> : <ChevronUp style={{ width: "13px", height: "13px" }} />}
+                  </button>
+                </div>
+
+                {!isRouteCardCollapsed && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "9px" }}>
+                    {/* 4-Row Telemetry Matrix: Outbound, Return, Round Trip, Total Trip */}
+                    <div style={{ borderRadius: "10px", border: "1px solid #e2e8f0", background: "#f8fafc", overflow: "hidden" }}>
+                      {/* 1. Outbound Way */}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "6px 10px", borderBottom: "1px solid #eef2f7", background: "#ffffff" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                          <span style={{ fontSize: "9.5px", fontWeight: 800, color: "#c2410c", background: "#ffedd5", padding: "1.5px 6px", borderRadius: "4px", flexShrink: 0 }}>
+                            → Way 1
+                          </span>
+                          <span style={{ fontSize: "11px", fontWeight: 600, color: "#334155", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {shuttleHud.outboundLabel}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: "6px", flexShrink: 0 }}>
+                          <span style={{ fontSize: "12px", fontWeight: 800, color: "#0f172a" }}>{formatSmartWaitDuration(shuttleHud.outboundMins)}</span>
+                          <span style={{ fontSize: "10.5px", fontWeight: 600, color: "#64748b" }}>{formatDistance(shuttleHud.outboundDistM)}</span>
+                        </div>
+                      </div>
+
+                      {/* 2. Return Way */}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "6px 10px", borderBottom: "1px solid #eef2f7", background: "#ffffff" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
+                          <span style={{ fontSize: "9.5px", fontWeight: 800, color: "#0369a1", background: "#e0f2fe", padding: "1.5px 6px", borderRadius: "4px", flexShrink: 0 }}>
+                            ← Way 2
+                          </span>
+                          <span style={{ fontSize: "11px", fontWeight: 600, color: "#334155", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {shuttleHud.returnWayLabel}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: "6px", flexShrink: 0 }}>
+                          <span style={{ fontSize: "12px", fontWeight: 800, color: "#0f172a" }}>{formatSmartWaitDuration(shuttleHud.returnWayMins)}</span>
+                          <span style={{ fontSize: "10.5px", fontWeight: 600, color: "#64748b" }}>{formatDistance(shuttleHud.returnWayDistM)}</span>
+                        </div>
+                      </div>
+
+                      {/* 3. Round Trip (1 Full Loop) */}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "6.5px 10px", borderBottom: "1px solid #ddd6fe", background: "#faf5ff" }}>
+                        <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                            <span style={{ fontSize: "9.5px", fontWeight: 800, color: "#6d28d9", background: "#ede9fe", padding: "1.5px 6px", borderRadius: "4px", flexShrink: 0 }}>
+                              ↺ 1 Loop
+                            </span>
+                            <span style={{ fontSize: "11px", fontWeight: 700, color: "#4c1d95" }}>
+                              Round Trip Loop
+                            </span>
+                          </div>
+                          <span style={{ fontSize: "9.5px", color: "#6d28d9", fontWeight: 600, marginTop: "1px" }}>
+                            Incl. {formatSmartWaitDuration(shuttleHud.pickupWaitMin)} Start/End{shuttleHud.stopsCount > 0 ? ` · ${formatSmartWaitDuration(shuttleHud.stopWaitMin)} Stops` : ""}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: "6px", flexShrink: 0 }}>
+                          <span style={{ fontSize: "13px", fontWeight: 900, color: "#4c1d95" }}>{formatSmartWaitDuration(shuttleHud.roundTripMins)}</span>
+                          <span style={{ fontSize: "11px", fontWeight: 700, color: "#6d28d9" }}>{formatDistance(shuttleHud.roundTripDistM)}</span>
+                        </div>
+                      </div>
+
+                      {/* 4. Total Shuttle Trip (All Completed Loops) */}
+                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "7.5px 10px", background: "linear-gradient(90deg, #ede9fe 0%, #f3e8ff 100%)" }}>
+                        <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                            <span style={{ fontSize: "11px", fontWeight: 900, color: "#3b0764" }}>
+                              🏁 Total Trip ({loopsHeadline})
+                            </span>
+                          </div>
+                          <span style={{ fontSize: "9.5px", fontWeight: 700, color: "#5b21b6", marginTop: "1px" }}>
+                            {shuttleHud.startTimeFormatted} → {shuttleHud.estFleetFinishFormatted}{shuttleHud.estFleetFinishDayDiff ? ` ${shuttleHud.estFleetFinishDayDiff}` : ""}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: "6px", flexShrink: 0 }}>
+                          <span style={{ fontSize: "13.5px", fontWeight: 900, color: "#3b0764" }}>{formatSmartWaitDuration(shuttleHud.totalServiceMins)}</span>
+                          <span style={{ fontSize: "11.5px", fontWeight: 800, color: "#6d28d9" }}>{formatDistance(shuttleHud.totalServiceDistM)}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Interactive Loop Duration Choice (Less vs Extra Duration) */}
+                    {shuttleHud.choice && (
+                      shuttleHud.choice.hasMidLoopRemainder ? (
+                        <div style={{ padding: "8px 10px", borderRadius: "10px", background: "#f5f3ff", border: "1px solid #c4b5fd" }}>
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", marginBottom: "6px" }}>
+                            <span style={{ fontSize: "10px", fontWeight: 800, color: "#4c1d95" }}>
+                              Choose Shuttle Finish ({shuttleHud.selectedEndTimeFormatted} selected)
+                            </span>
+                          </div>
+                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                            <button
+                              type="button"
+                              onClick={shuttleHud.choice.onSelectLessDuration}
+                              style={{
+                                padding: "5px 7px",
+                                borderRadius: "8px",
+                                border: !shuttleHud.choice.allOvertimeAllowed ? "1.5px solid #6d28d9" : "1px solid #c4b5fd",
+                                background: !shuttleHud.choice.allOvertimeAllowed ? "#6d28d9" : "#ffffff",
+                                color: !shuttleHud.choice.allOvertimeAllowed ? "#ffffff" : "#4c1d95",
+                                cursor: "pointer",
+                                textAlign: "left",
+                              }}
+                            >
+                              <div style={{ fontSize: "10.5px", fontWeight: 800, lineHeight: 1.2 }}>
+                                {shuttleHud.choice.fitLoops} Loop{shuttleHud.choice.fitLoops === 1 ? "" : "s"} · {shuttleHud.choice.pickerLessTimeFormatted}
+                              </div>
+                              <div style={{ fontSize: "9.5px", fontWeight: 600, opacity: 0.88, marginTop: "1px" }}>
+                                -{formatSmartWaitDuration(shuttleHud.choice.lessDiffMins)} shorter
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={shuttleHud.choice.onSelectExtraDuration}
+                              style={{
+                                padding: "5px 7px",
+                                borderRadius: "8px",
+                                border: "1px solid #0f172a",
+                                background: "#0f172a",
+                                color: "#ffffff",
+                                cursor: "pointer",
+                                textAlign: "left",
+                              }}
+                            >
+                              <div style={{ fontSize: "10.5px", fontWeight: 800, lineHeight: 1.2 }}>
+                                {shuttleHud.choice.fitLoops + 1} Loops · {shuttleHud.choice.pickerExtraTimeFormatted}
+                              </div>
+                              <div style={{ fontSize: "9.5px", fontWeight: 600, color: "#cbd5e1", marginTop: "1px" }}>
+                                +{formatSmartWaitDuration(shuttleHud.choice.extraDiffMins)} extra
+                              </div>
+                            </button>
+                          </div>
+                          <div style={{ marginTop: "6px", paddingTop: "5px", borderTop: "1px dashed #ddd6fe", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px", flexWrap: "wrap", fontSize: "9.5px", color: "#5b21b6" }}>
+                            <span style={{ fontWeight: 700 }}>Keep {shuttleHud.selectedEndTimeFormatted}:</span>
+                            <div style={{ display: "inline-flex", background: "#ede9fe", borderRadius: "6px", padding: "1.5px", gap: "2px" }}>
+                              <button
+                                type="button"
+                                onClick={() => shuttleHud.choice?.onKeepScheduleSetOvertime(false)}
+                                style={{
+                                  border: "none",
+                                  borderRadius: "4px",
+                                  padding: "2px 6px",
+                                  fontSize: "9px",
+                                  fontWeight: 800,
+                                  cursor: "pointer",
+                                  background: !shuttleHud.choice.allOvertimeAllowed ? "#ffffff" : "transparent",
+                                  color: !shuttleHud.choice.allOvertimeAllowed ? "#4c1d95" : "#6d28d9",
+                                  boxShadow: !shuttleHud.choice.allOvertimeAllowed ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+                                }}
+                              >
+                                Stop {shuttleHud.choice.exactLessFinishFormatted}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => shuttleHud.choice?.onKeepScheduleSetOvertime(true)}
+                                style={{
+                                  border: "none",
+                                  borderRadius: "4px",
+                                  padding: "2px 6px",
+                                  fontSize: "9px",
+                                  fontWeight: 800,
+                                  cursor: "pointer",
+                                  background: shuttleHud.choice.allOvertimeAllowed ? "#ffffff" : "transparent",
+                                  color: shuttleHud.choice.allOvertimeAllowed ? "#4c1d95" : "#6d28d9",
+                                  boxShadow: shuttleHud.choice.allOvertimeAllowed ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+                                }}
+                              >
+                                Finish {formatOrdinal(shuttleHud.choice.fitLoops + 1)} Loop
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div style={{ padding: "5px 9px", borderRadius: "8px", background: "#f0fdf4", border: "1px solid #bbf7d0", fontSize: "10px", fontWeight: 700, color: "#15803d", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                          <span>✓ Exact Loop Alignment ({shuttleHud.choice.fitLoops} Loop{shuttleHud.choice.fitLoops === 1 ? "" : "s"})</span>
+                          <span>Finishes {shuttleHud.choice.exactLessFinishFormatted}</span>
+                        </div>
+                      )
+                    )}
+
+                    {/* Collapsible Vehicle Dispatch Drawer */}
+                    <div style={{ borderRadius: "10px", border: "1px solid #e2e8f0", background: "#f8fafc", overflow: "hidden" }}>
+                      <button
+                        type="button"
+                        onClick={() => setIsShuttleDispatchOpen((v) => !v)}
+                        style={{
+                          width: "100%",
+                          padding: "7px 10px",
+                          background: "transparent",
+                          border: "none",
+                          cursor: "pointer",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "6px",
+                        }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11px", fontWeight: 800, color: "#0f172a" }}>
+                          <span>🚌 {shuttleHud.vehiclesCount > 1 ? `Vehicles Dispatch (${shuttleHud.vehiclesCount})` : "Vehicle Dispatch"}</span>
+                          {shuttleHud.hasLateReturnNotice && (
+                            <span style={{ fontSize: "9px", fontWeight: 800, color: "#c2410c", background: "#ffedd5", padding: "1px 5px", borderRadius: "999px" }}>
+                              Late Return
+                            </span>
+                          )}
+                        </span>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10px", fontWeight: 700, color: "#6d28d9" }}>
+                          <span>{isShuttleDispatchOpen ? "Hide" : "Configure"}</span>
+                          {isShuttleDispatchOpen ? <ChevronUp style={{ width: "12px", height: "12px" }} /> : <ChevronDown style={{ width: "12px", height: "12px" }} />}
+                        </span>
+                      </button>
+
+                      {isShuttleDispatchOpen && (
+                        <div style={{ padding: "8px 10px 10px", borderTop: "1px solid #e2e8f0", display: "flex", flexDirection: "column", gap: "7px" }}>
+                          {shuttleHud.hasLateReturnNotice && (
+                            <div style={{ padding: "5px 8px", borderRadius: "6px", background: "#fff7ed", border: "1px solid #ffedd5", fontSize: "9.5px", color: "#9a3412", lineHeight: 1.35 }}>
+                              <strong>Notice:</strong> Runs past {shuttleHud.selectedEndTimeFormatted} to finish final loop. Set <strong>Late Return → No</strong> to cap early.
+                            </div>
+                          )}
+
+                          {shuttleHud.vehiclesCount > 1 && (
+                            <div style={{ display: "flex", flexDirection: "column", gap: "6px", padding: "6px 8px", background: "#ffffff", borderRadius: "7px", border: "1px solid #e2e8f0" }}>
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                                <span style={{ fontSize: "10px", fontWeight: 700, color: "#475569" }}>Dispatch Mode</span>
+                                <div style={{ display: "inline-flex", background: "#f1f5f9", borderRadius: "5px", padding: "1.5px" }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => shuttleHud.onSetStaggered(true)}
+                                    style={{ padding: "2px 6px", fontSize: "9.5px", fontWeight: 700, borderRadius: "4px", border: "none", cursor: "pointer", background: shuttleHud.staggered ? "#ffffff" : "transparent", color: shuttleHud.staggered ? "#6d28d9" : "#64748b" }}
+                                  >
+                                    Interval
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => shuttleHud.onSetStaggered(false)}
+                                    style={{ padding: "2px 6px", fontSize: "9.5px", fontWeight: 700, borderRadius: "4px", border: "none", cursor: "pointer", background: !shuttleHud.staggered ? "#ffffff" : "transparent", color: !shuttleHud.staggered ? "#6d28d9" : "#64748b" }}
+                                  >
+                                    Together
+                                  </button>
+                                </div>
+                              </div>
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                                <span style={{ fontSize: "10px", fontWeight: 600, color: "#64748b" }}>Pickup Interval</span>
+                                <div style={{ display: "flex", alignItems: "center", gap: "4px" }}>
+                                  <SmartWaitStepper
+                                    valueMin={shuttleHud.headwayMins}
+                                    minFloor={5}
+                                    maxCeil={720}
+                                    ariaLabel="Shuttle pickup interval"
+                                    onChange={(nextMin) => shuttleHud.onSetManualInterval(nextMin)}
+                                  />
+                                  {shuttleHud.manualIntervalMin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => shuttleHud.onSetManualInterval(null)}
+                                      style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "4px", fontSize: "9px", color: "#2563eb", fontWeight: 700, cursor: "pointer", padding: "3px 5px" }}
+                                    >
+                                      Auto
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "160px", overflowY: "auto" }}>
+                            {shuttleHud.vehicles.map((v) => (
+                              <div
+                                key={v.index}
+                                style={{
+                                  display: "flex",
+                                  flexDirection: "column",
+                                  gap: "5px",
+                                  padding: "6px 8px",
+                                  borderRadius: "7px",
+                                  background: "#ffffff",
+                                  border: "1px solid #ede9fe",
+                                }}
+                              >
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "10.5px", fontWeight: 700, color: "#4c1d95" }}>
+                                    <span style={{ width: "16px", height: "16px", borderRadius: "50%", background: "#ede9fe", color: "#6d28d9", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: "9px", fontWeight: 800 }}>
+                                      {v.index + 1}
+                                    </span>
+                                    <span>{shuttleHud.vehiclesCount > 1 ? `Vehicle ${v.index + 1}` : "Vehicle"}</span>
+                                    <span style={{ fontSize: "9.5px", color: "#6d28d9", fontWeight: 700 }}>
+                                      · {v.completedLoops} loop{v.completedLoops === 1 ? "" : "s"}
+                                    </span>
+                                  </span>
+                                  <span style={{ fontSize: "10px", fontWeight: 800, color: "#6d28d9", background: "#f5f3ff", border: "1px solid #ddd6fe", padding: "1.5px 7px", borderRadius: "999px", whiteSpace: "nowrap" }}>
+                                    Est. {v.finishTimeFormatted}{v.finishDayDiff ? ` ${v.finishDayDiff}` : ""}
+                                  </span>
+                                </div>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                                  <select
+                                    value={v.endingId}
+                                    aria-label={`Vehicle ${v.index + 1} ending location`}
+                                    onChange={(e) => shuttleHud.onSetVehicleEnding(v.index, e.target.value)}
+                                    style={{ flex: "1 1 115px", minWidth: 0, fontSize: "10px", fontWeight: 600, padding: "3px 5px", borderRadius: "5px", border: "1px solid #cbd5e1", background: "#f8fafc", color: "#334155", outline: "none", cursor: "pointer" }}
+                                  >
+                                    <option value="origin">End at Origin Start</option>
+                                    {shuttleHud.waypoints.map((wp) => (
+                                      <option key={wp.id} value={wp.id}>End at {wp.name}</option>
+                                    ))}
+                                    <option value="destination">End at Destination</option>
+                                  </select>
+                                  <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                                    <span style={{ fontSize: "9.5px", fontWeight: 600, color: "#475569" }}>Late Return</span>
+                                    <div style={{ display: "inline-flex", background: "#f1f5f9", borderRadius: "4px", padding: "1.5px", border: "1px solid #e2e8f0" }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => shuttleHud.onSetVehicleLateReturn(v.index, true)}
+                                        style={{ padding: "1.5px 6px", fontSize: "9.5px", fontWeight: 700, borderRadius: "3px", border: "none", cursor: "pointer", background: v.lateReturn ? "#ffffff" : "transparent", color: v.lateReturn ? "#6d28d9" : "#94a3b8" }}
+                                      >
+                                        Yes
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => shuttleHud.onSetVehicleLateReturn(v.index, false)}
+                                        style={{ padding: "1.5px 6px", fontSize: "9.5px", fontWeight: 700, borderRadius: "3px", border: "none", cursor: "pointer", background: !v.lateReturn ? "#ffffff" : "transparent", color: !v.lateReturn ? "#ea580c" : "#94a3b8" }}
+                                      >
+                                        No
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })() : (
+          /* Live route card (One-Way / Round-Trip / Multi-Day / Loading Shuttle fallback) */
           <div style={{
             background: "white", borderRadius: "14px", padding: isRouteCardCollapsed ? "8px 12px" : "12px 16px",
             boxShadow: "0 4px 16px rgba(0,0,0,0.14)", border: "1px solid #e2e8f0",
@@ -2150,8 +2567,10 @@ export function LiveMap({
           }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: isRouteCardCollapsed ? "0" : "8px" }}>
               <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ fontSize: "10px", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>Best Route</span>
-                {smartScore !== null && (
+                <span style={{ fontSize: "10px", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#94a3b8" }}>
+                  {tripType === "shuttle" ? "Shuttle Route" : "Best Route"}
+                </span>
+                {tripType !== "shuttle" && smartScore !== null && (
                   <div style={{
                     display: "flex", alignItems: "center", gap: "3px",
                     background: smartScore >= 70 ? "#f0fdf4" : smartScore >= 40 ? "#fefce8" : "#fff5f5",
@@ -2166,7 +2585,7 @@ export function LiveMap({
                     </span>
                   </div>
                 )}
-                {isRouteCardCollapsed && (
+                {isRouteCardCollapsed && liveRouteDuration && (
                   <span style={{ fontSize: "12px", fontWeight: 800, color: "#0f172a", marginLeft: "4px", whiteSpace: "nowrap" }}>
                     {formatDur(liveRouteDuration)} <span style={{ color: "#64748b", fontWeight: 600, fontSize: "11px" }}>({formatDistance(liveRouteDistance || 0)})</span>
                   </span>
@@ -2196,39 +2615,8 @@ export function LiveMap({
             {!isRouteCardCollapsed && (
               <>
                 {tripType === 'shuttle' ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
-                    <div style={{ display: "flex", alignItems: "baseline", gap: "10px" }}>
-                      <span style={{ fontSize: "20px", fontWeight: 900, color: "#0f172a" }}>{formatDur(liveRouteDuration)}</span>
-                      <span style={{ fontSize: "13px", fontWeight: 600, color: "#64748b" }}>{formatDistance(liveRouteDistance || 0)}</span>
-                      <span style={{ fontSize: "10px", fontWeight: 800, color: "#7c3aed", background: "#ede9fe", padding: "2px 6px", borderRadius: "4px" }}>Round Trip Loop</span>
-                    </div>
-                    {liveOneWayDuration !== null && liveOneWayDistance !== null && (
-                      <div style={{ display: "flex", alignItems: "baseline", gap: "10px" }}>
-                        <span style={{ fontSize: "16px", fontWeight: 800, color: "#475569" }}>{formatDur(liveOneWayDuration)}</span>
-                        <span style={{ fontSize: "12px", fontWeight: 600, color: "#94a3b8" }}>{formatDistance(liveOneWayDistance || 0)}</span>
-                        <span style={{ fontSize: "10px", fontWeight: 700, color: "#ea580c", background: "#ffedd5", padding: "2px 6px", borderRadius: "4px" }}>One Way Trip</span>
-                      </div>
-                    )}
-
-                    {shuttleVehicles > 1 && (
-                      <details style={{ background: "#f8fafc", borderRadius: "8px", border: "1px solid #e2e8f0", padding: "8px" }}>
-                        <summary style={{ fontSize: "11px", fontWeight: 700, color: "#475569", listStyle: "none", outline: "none", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                          <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>🚌 View {shuttleVehicles} Vehicles</span>
-                          <span style={{ fontSize: "9px" }}>▼</span>
-                        </summary>
-                        <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginTop: "8px", paddingTop: "8px", borderTop: "1px solid #e2e8f0" }}>
-                          {Array.from({ length: shuttleVehicles }).map((_, i) => (
-                            <div key={i} style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                              <span style={{ fontSize: "11px", fontWeight: 700, color: "#64748b" }}>Vehicle {i + 1}</span>
-                              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                                <span style={{ fontSize: "11px", fontWeight: 800, color: "#0f172a" }}>{formatDur(liveRouteDuration)}</span>
-                                <span style={{ fontSize: "10px", fontWeight: 600, color: "#94a3b8" }}>{formatDistance(liveRouteDistance || 0)}</span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </details>
-                    )}
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: '#6d28d9', padding: '4px 0' }}>
+                    Calculating non-stop shuttle loops…
                   </div>
                 ) : tripType === 'multi-day' && multiDayStore && multiDayStore.length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
@@ -2259,7 +2647,7 @@ export function LiveMap({
                   </div>
                 ) : (
                   <div style={{ display: "flex", alignItems: "baseline", gap: "10px", marginBottom: "10px" }}>
-                    <span style={{ fontSize: "20px", fontWeight: 900, color: "#0f172a" }}>{formatDur(liveRouteDuration)}</span>
+                    <span style={{ fontSize: "20px", fontWeight: 900, color: "#0f172a" }}>{formatDur(liveRouteDuration || 0)}</span>
                     <span style={{ fontSize: "13px", fontWeight: 600, color: "#64748b" }}>{formatDistance(liveRouteDistance || 0)}</span>
                   </div>
                 )}
@@ -2282,6 +2670,7 @@ export function LiveMap({
               </>
             )}
           </div>
+          )}
 
           {/* Saved routes panel */}
           {showSaved && savedRoutes.length > 0 && (

@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { format, parseISO } from "date-fns"
 import { SmartWaitStepper } from "./smart-wait-stepper"
-import { formatSmartWaitDuration } from "@/lib/schedule-utils"
+import { formatSmartWaitDuration, formatOrdinal, type ShuttleHudData, type ShuttleVehicleDispatchRow } from "@/lib/schedule-utils"
 
 type ServiceMode = "scheduled" | "asap"
 
@@ -183,6 +183,7 @@ export function BookingPanel({
   onAreaContextChange,
   onItineraryLockedChange,
   onClientPhysicalLocationChange,
+  onShuttleHudChange,
 }: {
   onPickupChange?: (loc: any) => void
   onDropoffChange?: (loc: any) => void
@@ -203,6 +204,7 @@ export function BookingPanel({
   onMultiDayStoreChange?: (store: any[]) => void
   onAreaContextChange?: (ctx: GeoContext) => void
   onItineraryLockedChange?: (locked: boolean) => void
+  onShuttleHudChange?: (hud: ShuttleHudData | null) => void
 }) {
   const router = useRouter()
   const [activeStep, setActiveStep] = React.useState<"search" | "quotation" | "timeline">("search")
@@ -1001,8 +1003,16 @@ export function BookingPanel({
   const [shuttleStaggered, setShuttleStaggered] = React.useState(true)
   const [shuttleVehicleOvertimes, setShuttleVehicleOvertimes] = React.useState<Record<number, boolean>>({})
   const [shuttleVehicleEndings, setShuttleVehicleEndings] = React.useState<Record<number, string>>({})
-  const [shuttleWaypoints, setShuttleWaypoints] = React.useState<{ id: string, name: string, cumulativeSec: number }[]>([])
+  const [shuttleWaypoints, setShuttleWaypoints] = React.useState<{ id: string, name: string, cumulativeSec: number, cumulativeDistM?: number }[]>([])
   const [shuttleReturnSec, setShuttleReturnSec] = React.useState<number | null>(null)
+  const [shuttleRouteMetrics, setShuttleRouteMetrics] = React.useState<{
+    isClosedCircuit: boolean
+    outboundSec: number
+    outboundDistM: number
+    returnWaySec: number
+    returnWayDistM: number
+    roundTripDistM: number
+  } | null>(null)
 
   const tripType = React.useMemo<TripType>(() => {
     if (isShuttle) return 'shuttle'
@@ -1594,42 +1604,54 @@ export function BookingPanel({
     compute()
   }, [pickupLoc, dropoffLoc, stops, tripType, roundTripMode, returnLoc])
 
-  // 2. Shuttle: chain all waypoints (pickup → stops → dropoff) + wait times
+  // 2. Shuttle: chain all waypoints (pickup → stops → dropoff) + wait times + exact leg distances
   React.useEffect(() => {
-    if (tripType !== 'shuttle') return
+    if (tripType !== 'shuttle') {
+      setShuttleRouteMetrics(null)
+      return
+    }
+    const validStops = stops.filter(s => Boolean(s.loc?.coordinate))
     const waypoints = [
       pickupLoc?.coordinate,
-      ...stops.map(s => s.loc?.coordinate).filter(Boolean),
+      ...validStops.map(s => s.loc?.coordinate),
       dropoffLoc?.coordinate,
     ].filter(Boolean)
     if (waypoints.length < 2) {
-      setShuttleTotalSec(null);
-      setShuttleReturnSec(null);
-      return;
+      setShuttleTotalSec(null)
+      setShuttleReturnSec(null)
+      setShuttleRouteMetrics(null)
+      return
     }
 
     const compute = async () => {
       setShuttleLoading(true)
       try {
-        let cumulativeWps = [];
+        const cumulativeWps: { id: string; name: string; cumulativeSec: number; cumulativeDistM: number }[] = []
+        const legRecords: { bufferedSec: number; distM: number; stopWaitSec: number }[] = []
 
-        // Fetch each leg sequentially (Origin -> Stops -> Destination)
         // Non-stop Round-Trip Shuttle: default 5 min at Start/End and 2 min at Stops
-        const startWaitSec = Math.max(1, pickupWaitMin || 5) * 60;
-        let totalSec = startWaitSec;
+        const startWaitSec = Math.max(1, pickupWaitMin || 5) * 60
+        let totalSec = startWaitSec
+        let totalDistM = 0
         for (let i = 0; i < waypoints.length - 1; i++) {
           const result = await GisClient.getRoute([waypoints[i], waypoints[i + 1]], 'driving')
           const route = result?.routes?.[0] ?? result?.route ?? result
           const legSec: number = route?.duration ?? route?.legs?.[0]?.duration ?? 0
-          totalSec += Math.ceil(legSec * 1.15) // 15% traffic buffer per leg
+          const legDist: number = route?.distance ?? route?.legs?.[0]?.distance ?? 0
+          const bufferedSec = Math.ceil(legSec * 1.15)
+          totalSec += bufferedSec
+          totalDistM += legDist
 
-          if (i < stops.length) {
-            const stopWaitMin = Math.max(1, stops[i]?.stopDurationMin ?? 2);
-            totalSec += stopWaitMin * 60;
-            const wpId = stops[i].id;
-            const wpName = stops[i].loc?.address?.split(',')[0] || `Stop ${i + 1}`;
-            cumulativeWps.push({ id: wpId, name: wpName, cumulativeSec: totalSec });
+          let stopWaitSec = 0
+          if (i < validStops.length) {
+            const stopWaitMin = Math.max(1, validStops[i]?.stopDurationMin ?? 2)
+            stopWaitSec = stopWaitMin * 60
+            totalSec += stopWaitSec
+            const wpId = validStops[i].id
+            const wpName = validStops[i].loc?.address?.split(',')[0] || `Stop ${i + 1}`
+            cumulativeWps.push({ id: wpId, name: wpName, cumulativeSec: totalSec, cumulativeDistM: totalDistM })
           }
+          legRecords.push({ bufferedSec, distM: legDist, stopWaitSec })
         }
 
         // Check if Origin and Destination are already the same location (closed shuttle circuit)
@@ -1640,11 +1662,38 @@ export function BookingPanel({
           Math.abs(Number(firstWp.lon) - Number(lastWp.lon)) < 0.0012
 
         if (isClosedCircuit) {
-          // Outbound chain already returned to Origin; include any extra destination dwell beyond start dwell
           const extraHubSec = Math.max(0, ((dropoffWaitMin || 5) - (pickupWaitMin || 5)) * 60)
+          const fullCircuitSec = totalSec + extraHubSec
+          let outboundSec = 0
+          let outboundDistM = 0
+          if (legRecords.length >= 2) {
+            // Outbound = Start -> Stops up to last stop; Return = Last Stop -> Start
+            outboundSec = startWaitSec
+            for (let k = 0; k < legRecords.length - 1; k++) {
+              outboundSec += legRecords[k].bufferedSec
+              outboundDistM += legRecords[k].distM
+              if (k < legRecords.length - 2) {
+                outboundSec += legRecords[k].stopWaitSec
+              }
+            }
+          } else {
+            outboundSec = Math.ceil(fullCircuitSec / 2)
+            outboundDistM = Math.round(totalDistM / 2)
+          }
+          const returnWaySec = Math.max(60, fullCircuitSec - outboundSec)
+          const returnWayDistM = Math.max(0, totalDistM - outboundDistM)
+
           setShuttleWaypoints(cumulativeWps)
-          setShuttleTotalSec(totalSec + extraHubSec)
+          setShuttleTotalSec(fullCircuitSec)
           setShuttleReturnSec(0)
+          setShuttleRouteMetrics({
+            isClosedCircuit: true,
+            outboundSec,
+            outboundDistM,
+            returnWaySec,
+            returnWayDistM,
+            roundTripDistM: totalDistM,
+          })
         } else {
           setShuttleWaypoints(cumulativeWps)
           setShuttleTotalSec(totalSec)
@@ -1654,13 +1703,23 @@ export function BookingPanel({
           const retResult = await GisClient.getRoute([lastWp, firstWp], 'driving')
           const retRoute = retResult?.routes?.[0] ?? retResult?.route ?? retResult
           const retLegSec: number = retRoute?.duration ?? retRoute?.legs?.[0]?.duration ?? 0
+          const retLegDist: number = retRoute?.distance ?? retRoute?.legs?.[0]?.distance ?? 0
           returnSec += Math.ceil(retLegSec * 1.15)
           setShuttleReturnSec(returnSec)
+          setShuttleRouteMetrics({
+            isClosedCircuit: false,
+            outboundSec: totalSec,
+            outboundDistM: totalDistM,
+            returnWaySec: returnSec,
+            returnWayDistM: retLegDist,
+            roundTripDistM: totalDistM + retLegDist,
+          })
         }
 
       } catch {
         setShuttleTotalSec(null)
         setShuttleReturnSec(null)
+        setShuttleRouteMetrics(null)
       } finally {
         setShuttleLoading(false)
       }
@@ -2071,6 +2130,337 @@ export function BookingPanel({
   const vehicle = getVehicleRecommendation(passengers)
   const _localD = new Date()
   const today = mounted ? `${_localD.getFullYear()}-${String(_localD.getMonth() + 1).padStart(2, '0')}-${String(_localD.getDate()).padStart(2, '0')}` : ''
+
+  // Authoritative Shuttle Operations & Loop HUD State (shared with LiveMap top-left card)
+  const shuttleHudMemo = React.useMemo<ShuttleHudData | null>(() => {
+    if (tripType !== 'shuttle') return null
+    const vCount = Math.max(1, shuttleVehicles || 1)
+    if (!shuttleTotalSec || !pickupLoc || !dropoffLoc) {
+      return {
+        ready: false,
+        loading: shuttleLoading,
+        isClosedCircuit: false,
+        vehiclesCount: vCount,
+        stopsCount: stops.filter(s => Boolean(s.loc?.coordinate)).length,
+        pickupWaitMin: pickupWaitMin || 5,
+        stopWaitMin: stops[0]?.stopDurationMin ?? 2,
+        dropoffWaitMin: dropoffWaitMin || 5,
+        outboundMins: 0,
+        outboundDistM: 0,
+        outboundLabel: 'Outbound Way',
+        returnWayMins: 0,
+        returnWayDistM: 0,
+        returnWayLabel: 'Return Way',
+        roundTripMins: 0,
+        roundTripDistM: 0,
+        headwayMins: 0,
+        loopsPerBus: 0,
+        totalLoopsAllBuses: 0,
+        totalServiceMins: 0,
+        totalServiceDistM: 0,
+        startTimeFormatted: startTime ? formatTimeStr(startTime) : '9:00 AM',
+        selectedEndTimeFormatted: endTime ? formatTimeStr(endTime) : '',
+        estFleetFinishFormatted: '',
+        estFleetFinishDayDiff: '',
+        hasLateReturnNotice: false,
+        choice: null,
+        staggered: shuttleStaggered,
+        manualIntervalMin: manualShuttleInterval,
+        waypoints: shuttleWaypoints.map(w => ({ id: w.id, name: w.name })),
+        vehicles: [],
+        onSetStaggered: setShuttleStaggered,
+        onSetManualInterval: setManualShuttleInterval,
+        onSetVehicleEnding: (idx, id) => setShuttleVehicleEndings(prev => ({ ...prev, [idx]: id })),
+        onSetVehicleLateReturn: (idx, allow) => setShuttleVehicleOvertimes(prev => ({ ...prev, [idx]: allow })),
+      }
+    }
+
+    const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate || today
+    const isClosed = Boolean(shuttleRouteMetrics?.isClosedCircuit || shuttleReturnSec === 0)
+    const oneWaySimMins = Math.ceil(shuttleTotalSec / 60)
+    const returnSimMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWaySimMins
+    const roundTripMins = Math.max(5, oneWaySimMins + returnSimMins)
+
+    const outboundMins = shuttleRouteMetrics
+      ? Math.max(1, Math.ceil(shuttleRouteMetrics.outboundSec / 60))
+      : oneWaySimMins
+    const returnWayMins = shuttleRouteMetrics
+      ? Math.max(1, roundTripMins - outboundMins)
+      : Math.max(1, returnSimMins)
+
+    const outboundDistM = shuttleRouteMetrics?.outboundDistM ?? (routeDistance || 0)
+    const returnWayDistM = shuttleRouteMetrics?.returnWayDistM ?? (isClosed ? 0 : (routeDistance || 0))
+    const roundTripDistM = shuttleRouteMetrics?.roundTripDistM ?? (outboundDistM + returnWayDistM)
+
+    const staggerMins = manualShuttleInterval || (shuttleStaggered && vCount > 1 ? Math.ceil(roundTripMins / vCount) : 0)
+    const headwayMins = manualShuttleInterval || Math.max(2, Math.ceil(roundTripMins / vCount))
+
+    let simDurMins = roundTripMins
+    if (activeDate && startTime && endTime) {
+      const [sH, sM] = startTime.split(':').map(Number)
+      const [eH, eM] = endTime.split(':').map(Number)
+      const sMin = (sH || 0) * 60 + (sM || 0)
+      let eMin = (eH || 0) * 60 + (eM || 0)
+      if (eMin <= sMin) eMin += 1440
+      if (endDate && activeDate && endDate > activeDate) {
+        const dDiff = Math.max(1, Math.round((Date.parse(endDate) - Date.parse(activeDate)) / 86400000))
+        if (dDiff > 1) eMin += (dDiff - 1) * 1440
+      }
+      simDurMins = Math.max(roundTripMins, eMin - sMin)
+    }
+
+    const vehicleRows: ShuttleVehicleDispatchRow[] = []
+    let maxFinishMins = 0
+    let maxLateReturnMins = 0
+    let totalServiceDistM = 0
+    let totalLoopsSum = 0
+
+    for (let v = 0; v < vCount; v++) {
+      let vTime = v * staggerMins
+      let vLegs = 0
+      let extraPartialDistM = 0
+      const endingId = shuttleVehicleEndings[v] || 'origin'
+      const isLateReturnAllowed = shuttleVehicleOvertimes[v] ?? true
+
+      let stopCumulativeMins = 0
+      let stopCumulativeDistM = 0
+      if (endingId !== 'origin' && endingId !== 'destination') {
+        const wp = shuttleWaypoints.find(w => w.id === endingId)
+        if (wp) {
+          stopCumulativeMins = Math.ceil(wp.cumulativeSec / 60)
+          stopCumulativeDistM = wp.cumulativeDistM ?? Math.round(outboundDistM * 0.5)
+        }
+      }
+
+      while (vTime < simDurMins) {
+        if (returnSimMins === 0) {
+          if (vTime + oneWaySimMins <= simDurMins) {
+            vTime += oneWaySimMins
+            vLegs++
+          } else {
+            if (isLateReturnAllowed) {
+              vTime += oneWaySimMins
+              vLegs++
+            }
+            break
+          }
+          continue
+        }
+        const isReturnLeg = (vLegs % 2) === 1
+        const legDuration = isReturnLeg ? returnSimMins : oneWaySimMins
+
+        if (!isLateReturnAllowed) {
+          if (endingId === 'origin' && !isReturnLeg) {
+            if (vTime + oneWaySimMins + returnSimMins > simDurMins) break
+          } else if (endingId === 'destination' && isReturnLeg) {
+            if (vTime + returnSimMins + oneWaySimMins > simDurMins) break
+          } else if (endingId !== 'origin' && endingId !== 'destination') {
+            if (!isReturnLeg) {
+              if (vTime + oneWaySimMins + returnSimMins + stopCumulativeMins > simDurMins) {
+                if (vTime + stopCumulativeMins <= simDurMins) {
+                  vTime += stopCumulativeMins
+                  extraPartialDistM += stopCumulativeDistM
+                }
+                break
+              }
+            } else {
+              if (vTime + returnSimMins + stopCumulativeMins > simDurMins) break
+            }
+          }
+        }
+
+        if (endingId !== 'origin' && endingId !== 'destination' && !isReturnLeg && vTime + stopCumulativeMins > simDurMins) {
+          if (isLateReturnAllowed) {
+            vTime += stopCumulativeMins
+            extraPartialDistM += stopCumulativeDistM
+          }
+          break
+        }
+
+        if (vTime + legDuration <= simDurMins) {
+          vTime += legDuration
+          vLegs++
+        } else {
+          if (endingId === 'origin') {
+            if (isReturnLeg) {
+              vTime += legDuration
+              vLegs++
+            } else if (isLateReturnAllowed) {
+              vTime += legDuration + returnSimMins
+              vLegs += 2
+            }
+          } else if (endingId === 'destination') {
+            if (!isReturnLeg) {
+              vTime += legDuration
+              vLegs++
+            } else if (isLateReturnAllowed) {
+              vTime += legDuration + oneWaySimMins
+              vLegs += 2
+            }
+          } else if (isReturnLeg && isLateReturnAllowed) {
+            vTime += legDuration + stopCumulativeMins
+            vLegs += 1
+            extraPartialDistM += stopCumulativeDistM
+          }
+          break
+        }
+      }
+
+      if (vLegs === 0 && simDurMins > 0) {
+        vLegs = returnSimMins === 0 ? 1 : 2
+        vTime = v * staggerMins + roundTripMins
+      }
+
+      if (vTime > simDurMins) {
+        maxLateReturnMins = Math.max(maxLateReturnMins, vTime - simDurMins)
+      }
+      maxFinishMins = Math.max(maxFinishMins, vTime)
+
+      const completedLoops = returnSimMins === 0 ? vLegs : Number((vLegs / 2).toFixed(1))
+      const vDistM =
+        returnSimMins === 0
+          ? vLegs * roundTripDistM + extraPartialDistM
+          : Math.floor(vLegs / 2) * roundTripDistM + (vLegs % 2 === 1 ? outboundDistM : 0) + extraPartialDistM
+
+      totalServiceDistM += vDistM
+      totalLoopsSum += completedLoops
+
+      const vFinishObj = addSecondsToDatetime(activeDate || today, startTime || '09:00', vTime * 60)
+      vehicleRows.push({
+        index: v,
+        endingId,
+        lateReturn: isLateReturnAllowed,
+        finishTimeFormatted: formatTimeStr(vFinishObj.time),
+        finishDayDiff: activeDate ? getDayDifferenceStr(activeDate, vFinishObj.date) : '',
+        completedLoops,
+        completedLegs: vLegs,
+        distanceM: vDistM,
+      })
+    }
+
+    const fleetFinishObj = addSecondsToDatetime(activeDate || today, startTime || '09:00', maxFinishMins * 60)
+    const loopsPerBus = Number((totalLoopsSum / vCount).toFixed(1))
+    const totalLoopsAllBuses = Number(totalLoopsSum.toFixed(1))
+
+    let choiceObj: ShuttleHudData['choice'] = null
+    if (activeDate && startTime && endTime) {
+      const staggerOffsetMins = vCount > 1 && shuttleStaggered ? (vCount - 1) * staggerMins : 0
+      const fitLoops = Math.max(1, Math.floor(Math.max(0, simDurMins - staggerOffsetMins) / roundTripMins))
+      const lessTotalMins = staggerOffsetMins + fitLoops * roundTripMins
+      const extraTotalMins = staggerOffsetMins + (fitLoops + 1) * roundTripMins
+      const lessDiffMins = Math.max(0, simDurMins - lessTotalMins)
+      const extraDiffMins = Math.max(1, extraTotalMins - simDurMins)
+
+      const exactLessFinish = addSecondsToDatetime(activeDate, startTime, lessTotalMins * 60)
+      const exactExtraFinish = addSecondsToDatetime(activeDate, startTime, extraTotalMins * 60)
+      const roundedLessMins = Math.ceil(lessTotalMins / 15) * 15
+      const roundedExtraMins = Math.ceil(extraTotalMins / 15) * 15
+      const pickerLessEnd = addSecondsToDatetime(activeDate, startTime, roundedLessMins * 60)
+      const pickerExtraEnd = addSecondsToDatetime(activeDate, startTime, roundedExtraMins * 60)
+      const allOvertimeAllowed = Array.from({ length: vCount }).every((_, idx) => shuttleVehicleOvertimes[idx] ?? true)
+
+      const applyAllVehicleOvertimes = (allow: boolean) => {
+        const next: Record<number, boolean> = {}
+        for (let i = 0; i < vCount; i++) next[i] = allow
+        setShuttleVehicleOvertimes(next)
+      }
+
+      choiceObj = {
+        hasMidLoopRemainder: lessDiffMins > 5,
+        fitLoops,
+        lessDiffMins,
+        extraDiffMins,
+        exactLessFinishFormatted: formatTimeStr(exactLessFinish.time),
+        exactExtraFinishFormatted: formatTimeStr(exactExtraFinish.time),
+        pickerLessTimeFormatted: formatTimeStr(pickerLessEnd.time),
+        pickerExtraTimeFormatted: formatTimeStr(pickerExtraEnd.time),
+        allOvertimeAllowed,
+        onSelectLessDuration: () => {
+          applyAllVehicleOvertimes(false)
+          setAtaAutoFixed(false)
+          setEndDate(pickerLessEnd.date)
+          setEndTime(pickerLessEnd.time)
+        },
+        onSelectExtraDuration: () => {
+          applyAllVehicleOvertimes(true)
+          setAtaAutoFixed(false)
+          setEndDate(pickerExtraEnd.date)
+          setEndTime(pickerExtraEnd.time)
+        },
+        onKeepScheduleSetOvertime: (allow: boolean) => {
+          applyAllVehicleOvertimes(allow)
+        },
+      }
+    }
+
+    const validStopCount = stops.filter(s => Boolean(s.loc?.coordinate)).length
+    return {
+      ready: true,
+      loading: shuttleLoading,
+      isClosedCircuit: isClosed,
+      vehiclesCount: vCount,
+      stopsCount: validStopCount,
+      pickupWaitMin: pickupWaitMin || 5,
+      stopWaitMin: stops[0]?.stopDurationMin ?? 2,
+      dropoffWaitMin: dropoffWaitMin || 5,
+      outboundMins,
+      outboundDistM,
+      outboundLabel: isClosed && validStopCount > 0 ? 'Outbound (Start → Stops)' : 'Outbound (Start → End)',
+      returnWayMins,
+      returnWayDistM,
+      returnWayLabel: isClosed && validStopCount > 0 ? 'Return (Last Stop → Start)' : 'Return (End → Start)',
+      roundTripMins,
+      roundTripDistM,
+      headwayMins,
+      loopsPerBus,
+      totalLoopsAllBuses,
+      totalServiceMins: maxFinishMins,
+      totalServiceDistM,
+      startTimeFormatted: startTime ? formatTimeStr(startTime) : '9:00 AM',
+      selectedEndTimeFormatted: endTime ? formatTimeStr(endTime) : '',
+      estFleetFinishFormatted: formatTimeStr(fleetFinishObj.time),
+      estFleetFinishDayDiff: activeDate ? getDayDifferenceStr(activeDate, fleetFinishObj.date) : '',
+      hasLateReturnNotice: maxLateReturnMins > 0,
+      choice: choiceObj,
+      staggered: shuttleStaggered,
+      manualIntervalMin: manualShuttleInterval,
+      waypoints: shuttleWaypoints.map(w => ({ id: w.id, name: w.name })),
+      vehicles: vehicleRows,
+      onSetStaggered: setShuttleStaggered,
+      onSetManualInterval: setManualShuttleInterval,
+      onSetVehicleEnding: (idx, id) => setShuttleVehicleEndings(prev => ({ ...prev, [idx]: id })),
+      onSetVehicleLateReturn: (idx, allow) => setShuttleVehicleOvertimes(prev => ({ ...prev, [idx]: allow })),
+    }
+  }, [
+    tripType,
+    shuttleVehicles,
+    shuttleTotalSec,
+    shuttleReturnSec,
+    shuttleRouteMetrics,
+    shuttleLoading,
+    pickupLoc,
+    dropoffLoc,
+    stops,
+    pickupWaitMin,
+    dropoffWaitMin,
+    startDate,
+    startTime,
+    endDate,
+    endTime,
+    activeDayIdx,
+    multiDayStore,
+    shuttleStaggered,
+    manualShuttleInterval,
+    shuttleWaypoints,
+    shuttleVehicleEndings,
+    shuttleVehicleOvertimes,
+    routeDistance,
+    today,
+  ])
+
+  React.useEffect(() => {
+    onShuttleHudChange?.(shuttleHudMemo)
+  }, [shuttleHudMemo, onShuttleHudChange])
 
   return (
     <div style={{ display: 'flex', gap: activeStep === 'quotation' ? '12px' : '0', width: '100%', height: '100%', boxSizing: 'border-box' }}>
@@ -3145,22 +3535,7 @@ export function BookingPanel({
                     )}
                   </div>
 
-                  {tripType === 'shuttle' && hasEnteredValidPax && shuttleTotalSec && shuttleVehicles > 0 && (() => {
-                    const oneWayMins = Math.ceil(shuttleTotalSec / 60);
-                    const returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
-                    const fullLoopMins = oneWayMins + returnMins;
-                    const headwayMins = Math.max(2, Math.ceil(fullLoopMins / shuttleVehicles));
-                    return (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 10px', borderRadius: '8px', background: '#f5f3ff', border: '1px solid #ddd6fe', marginTop: '12px' }}>
-                        <span style={{ fontSize: '13px' }}>⚡</span>
-                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#5b21b6' }}>
-                          {shuttleVehicles > 1
-                            ? `Tightest loop: ~${formatSmartWaitDuration(headwayMins)} between pickups with ${shuttleVehicles} vehicles`
-                            : `Tightest loop: ~${formatSmartWaitDuration(fullLoopMins)} per full loop with 1 vehicle`}
-                        </span>
-                      </div>
-                    );
-                  })()}
+                  {/* Tightest loop moved to unified Map Shuttle HUD to keep sidebar compact without scrolling */}
 
                   {/* Daily Tabs Row */}
                   {(multiDayStore.length > 1 || (!isShuttle && startDate)) && (
@@ -3379,172 +3754,28 @@ export function BookingPanel({
                         )}
                       </div>
 
-                      {/* Smart Non-Stop Round-Trip Shuttle Duration Choice Assistant (Less vs. Extra Duration) */}
-                      {tripType === 'shuttle' && shuttleTotalSec && startTime && endTime && (() => {
-                        const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate;
-                        if (!activeDate) return null;
-
-                        const oneWayMins = Math.ceil(shuttleTotalSec / 60);
-                        const returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
-                        const fullLoopMins = Math.max(5, oneWayMins + returnMins);
-                        const staggerMins = manualShuttleInterval || (shuttleStaggered && shuttleVehicles > 1 ? Math.ceil(fullLoopMins / shuttleVehicles) : 0);
-                        const staggerOffsetMins = shuttleVehicles > 1 && shuttleStaggered ? (shuttleVehicles - 1) * staggerMins : 0;
-
-                        const [sH, sM] = startTime.split(':').map(Number);
-                        const [eH, eM] = endTime.split(':').map(Number);
-                        const startMins = (sH || 0) * 60 + (sM || 0);
-                        let endMins = (eH || 0) * 60 + (eM || 0);
-                        if (endMins <= startMins) endMins += 1440;
-                        const selectedMins = Math.max(0, endMins - startMins);
-
-                        const fitLoops = Math.max(1, Math.floor(Math.max(0, selectedMins - staggerOffsetMins) / fullLoopMins));
-                        const lessTotalMins = staggerOffsetMins + fitLoops * fullLoopMins;
-                        const extraTotalMins = staggerOffsetMins + (fitLoops + 1) * fullLoopMins;
-
-                        const lessDiffMins = Math.max(0, selectedMins - lessTotalMins);
-                        const extraDiffMins = Math.max(1, extraTotalMins - selectedMins);
-
-                        const exactLessFinish = addSecondsToDatetime(activeDate, startTime, lessTotalMins * 60);
-                        const exactExtraFinish = addSecondsToDatetime(activeDate, startTime, extraTotalMins * 60);
-
-                        const roundedLessMins = Math.ceil(lessTotalMins / 15) * 15;
-                        const roundedExtraMins = Math.ceil(extraTotalMins / 15) * 15;
-                        const pickerLessEnd = addSecondsToDatetime(activeDate, startTime, roundedLessMins * 60);
-                        const pickerExtraEnd = addSecondsToDatetime(activeDate, startTime, roundedExtraMins * 60);
-
-                        const allOvertimeAllowed = Array.from({ length: Math.max(1, shuttleVehicles) }).every((_, idx) => shuttleVehicleOvertimes[idx] ?? true);
-
-                        const applyAllVehicleOvertimes = (allow: boolean) => {
-                          const next: Record<number, boolean> = {};
-                          for (let i = 0; i < Math.max(1, shuttleVehicles); i++) {
-                            next[i] = allow;
-                          }
-                          setShuttleVehicleOvertimes(next);
-                        };
-
-                        if (ataAutoFixed) {
-                          return (
-                            <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', fontSize: '11px', color: '#1e3a8a', lineHeight: 1.45 }}>
-                              <div style={{ fontWeight: 800, color: '#1e40af', marginBottom: '2px' }}>
-                                ⚡ Minimum 1 Round-Trip Shuttle Loop Required ({formatTimeStr(endTime)})
-                              </div>
-                              <div>
-                                1 complete non-stop shuttle loop takes <b>{formatSmartWaitDuration(fullLoopMins)}</b> ({formatSmartWaitDuration(pickupWaitMin)} Start/End · {stops.length > 0 ? `${formatSmartWaitDuration(stops[0]?.stopDurationMin ?? 2)} Stops` : 'direct loop'}), so End Time was adjusted to {formatTimeStr(endTime)}.
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        if (lessDiffMins <= 5) {
-                          return (
-                            <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '12px', background: '#f5f3ff', border: '1px solid #ddd6fe', fontSize: '11px', color: '#4c1d95', lineHeight: 1.45 }}>
-                              <div style={{ fontWeight: 800, marginBottom: '2px' }}>
-                                ↺ Non-Stop Shuttle Active · {fitLoops} Full Round-Trip Loop{fitLoops > 1 ? 's' : ''} ({formatSmartWaitDuration(fullLoopMins)} / loop)
-                              </div>
-                              <div style={{ color: '#5b21b6' }}>
-                                Continuous non-stop loops ({formatSmartWaitDuration(pickupWaitMin)} Start/End{stops.length > 0 ? ` · ${formatSmartWaitDuration(stops[0]?.stopDurationMin ?? 2)} Stops` : ''}) finish right on schedule at <b>{formatTimeStr(exactLessFinish.time)}</b>.
-                              </div>
-                            </div>
-                          );
-                        }
-
-                        return (
-                          <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '12px', background: '#f5f3ff', border: '1.5px solid #c4b5fd', fontSize: '11px', color: '#3b0764', lineHeight: 1.45 }}>
-                            <div style={{ fontWeight: 800, color: '#5b21b6', marginBottom: '3px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
-                              <span>↺ Non-Stop Shuttle Loop Choice ({formatSmartWaitDuration(fullLoopMins)} / loop)</span>
-                              <span style={{ fontSize: '10px', fontWeight: 700, color: '#6d28d9', background: '#ede9fe', padding: '1px 7px', borderRadius: '999px' }}>
-                                {formatSmartWaitDuration(pickupWaitMin)} Start/End{stops.length > 0 ? ` · ${formatSmartWaitDuration(stops[0]?.stopDurationMin ?? 2)} Stops` : ''}
-                              </span>
-                            </div>
-                            <div style={{ color: '#4c1d95', marginBottom: '8px' }}>
-                              Continuous non-stop shuttling completes <b>{fitLoops} loop{fitLoops > 1 ? 's' : ''}</b> by <b>{formatTimeStr(exactLessFinish.time)}</b> (<b>{formatSmartWaitDuration(lessDiffMins)} less</b>) or <b>{fitLoops + 1} loops</b> by <b>{formatTimeStr(exactExtraFinish.time)}</b> (<b>+{formatSmartWaitDuration(extraDiffMins)} extra</b>). Choose your preferred finish:
-                            </div>
-                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  applyAllVehicleOvertimes(false);
-                                  setAtaAutoFixed(false);
-                                  setEndDate(pickerLessEnd.date);
-                                  setEndTime(pickerLessEnd.time);
-                                }}
-                                style={{
-                                  padding: '5px 10px',
-                                  borderRadius: '8px',
-                                  border: !allOvertimeAllowed ? '1.5px solid #6d28d9' : '1px solid #c4b5fd',
-                                  background: !allOvertimeAllowed ? '#6d28d9' : '#ffffff',
-                                  color: !allOvertimeAllowed ? '#ffffff' : '#5b21b6',
-                                  fontSize: '10.5px',
-                                  fontWeight: 800,
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                Less Duration · {formatTimeStr(pickerLessEnd.time)} (-{formatSmartWaitDuration(lessDiffMins)} · {fitLoops} Loop{fitLoops > 1 ? 's' : ''})
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  applyAllVehicleOvertimes(true);
-                                  setAtaAutoFixed(false);
-                                  setEndDate(pickerExtraEnd.date);
-                                  setEndTime(pickerExtraEnd.time);
-                                }}
-                                style={{
-                                  padding: '5px 10px',
-                                  borderRadius: '8px',
-                                  border: '1px solid #0f172a',
-                                  background: '#0f172a',
-                                  color: '#ffffff',
-                                  fontSize: '10.5px',
-                                  fontWeight: 800,
-                                  cursor: 'pointer',
-                                }}
-                              >
-                                Extra Duration · {formatTimeStr(pickerExtraEnd.time)} (+{formatSmartWaitDuration(extraDiffMins)} · {fitLoops + 1} Loops)
-                              </button>
-                            </div>
-                            <div style={{ marginTop: '7px', paddingTop: '6px', borderTop: '1px dashed #ddd6fe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: '#5b21b6' }}>
-                              <span>Keep <b>{formatTimeStr(endTime)}</b> selected:</span>
-                              <div style={{ display: 'inline-flex', background: '#ede9fe', borderRadius: '6px', padding: '2px', gap: '2px' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => applyAllVehicleOvertimes(false)}
-                                  style={{
-                                    border: 'none',
-                                    borderRadius: '4px',
-                                    padding: '2px 7px',
-                                    fontSize: '9.5px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer',
-                                    background: !allOvertimeAllowed ? '#ffffff' : 'transparent',
-                                    color: !allOvertimeAllowed ? '#5b21b6' : '#6d28d9',
-                                    boxShadow: !allOvertimeAllowed ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-                                  }}
-                                >
-                                  Stop at {formatTimeStr(exactLessFinish.time)} (No Extra)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => applyAllVehicleOvertimes(true)}
-                                  style={{
-                                    border: 'none',
-                                    borderRadius: '4px',
-                                    padding: '2px 7px',
-                                    fontSize: '9.5px',
-                                    fontWeight: 800,
-                                    cursor: 'pointer',
-                                    background: allOvertimeAllowed ? '#ffffff' : 'transparent',
-                                    color: allOvertimeAllowed ? '#5b21b6' : '#6d28d9',
-                                    boxShadow: allOvertimeAllowed ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-                                  }}
-                                >
-                                  Finish {fitLoops + 1}th Loop (+{formatSmartWaitDuration(extraDiffMins)})
-                                </button>
-                              </div>
-                            </div>
+                      {/* Compact 1-line Shuttle Status Chip (Full Loops, Distances & Choice live on Map HUD) */}
+                      {tripType === 'shuttle' && shuttleHudMemo?.ready && startTime && endTime && (
+                        ataAutoFixed ? (
+                          <div style={{ marginTop: '8px', padding: '7px 10px', borderRadius: '9px', background: '#eff6ff', border: '1px solid #93c5fd', fontSize: '10.5px', color: '#1e3a8a', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 800 }}>⚡ Min 1 Loop ({formatSmartWaitDuration(shuttleHudMemo.roundTripMins)}) · End set to {formatTimeStr(endTime)}</span>
+                            <span style={{ fontWeight: 700, color: '#2563eb' }}>{formatDistance(shuttleHudMemo.roundTripDistM, clientGeoContext.distanceUnit)}</span>
                           </div>
-                        );
-                      })()}
+                        ) : (
+                          <div style={{ marginTop: '8px', padding: '6px 10px', borderRadius: '9px', background: '#f5f3ff', border: '1px solid #ddd6fe', fontSize: '10.5px', color: '#4c1d95', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                              <span>↺ {shuttleHudMemo.vehiclesCount > 1 ? `${shuttleHudMemo.totalLoopsAllBuses} Total Loops` : `${shuttleHudMemo.loopsPerBus} Loop${shuttleHudMemo.loopsPerBus === 1 ? '' : 's'}`}</span>
+                              <span style={{ color: '#a78bfa' }}>·</span>
+                              <span>{formatSmartWaitDuration(shuttleHudMemo.roundTripMins)}/loop</span>
+                              <span style={{ color: '#a78bfa' }}>·</span>
+                              <span>{formatDistance(shuttleHudMemo.totalServiceDistM, clientGeoContext.distanceUnit)} total</span>
+                            </span>
+                            <span style={{ fontWeight: 800, color: '#6d28d9', background: '#ede9fe', padding: '1px 7px', borderRadius: '999px', whiteSpace: 'nowrap' }}>
+                              Est. Finish {shuttleHudMemo.estFleetFinishFormatted}{shuttleHudMemo.estFleetFinishDayDiff ? ` ${shuttleHudMemo.estFleetFinishDayDiff}` : ''}
+                            </span>
+                          </div>
+                        )
+                      )}
 
                       {/* Smart Proactive Charter Schedule & Auto-Split Stop Wait Assistant */}
                       {(() => {
@@ -4099,9 +4330,9 @@ export function BookingPanel({
 
 
 
-              {/* ── Smart Schedule Block (only Scheduled mode) ── */}
+              {/* ── Smart Schedule Block (only Scheduled mode; hidden on desktop in Shuttle since unified Map HUD replaces it) ── */}
               {serviceMode === "scheduled" && tripType && tripType !== 'one-way' && (
-                <div style={{ background: '#f8fafc', borderRadius: '16px', padding: '16px', marginBottom: '22px', border: '1.5px solid #e2e8f0' }}>
+                <div className={tripType === 'shuttle' ? 'md:hidden' : undefined} style={{ background: '#f8fafc', borderRadius: '16px', padding: '16px', marginBottom: '22px', border: '1.5px solid #e2e8f0' }}>
 
                   {/* ── Header ── */}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>

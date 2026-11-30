@@ -9,6 +9,7 @@ import { VehicleDetailsPanel } from "@/components/booking/vehicle-details-panel"
 import { GisClient } from "@/lib/gis-client"
 import type { GeoContext } from "@/components/booking/city-selector-modal"
 import type { PinLocation, StopLocation } from "@/components/map/live-map"
+import type { ShuttleHudData } from "@/lib/schedule-utils"
 
 export default function Home() {
   const [pickup, setPickup] = React.useState<any>(null)
@@ -38,6 +39,7 @@ export default function Home() {
   const [selectedQuote, setSelectedQuote] = React.useState<any | null>(null)
   const [tripType, setTripType] = React.useState<string>("oneway")
   const [shuttleVehicles, setShuttleVehicles] = React.useState<number>(1)
+  const [shuttleHud, setShuttleHud] = React.useState<ShuttleHudData | null>(null)
   const [multiDayStore, setMultiDayStore] = React.useState<any[]>([])
   const [countryCode, setCountryCode] = React.useState<string>(() => GisClient.getInitialTimezoneContext().countryCode || "AE")
   const [distanceUnit, setDistanceUnit] = React.useState<string>(() => GisClient.getInitialTimezoneContext().distanceUnit || "km")
@@ -186,6 +188,7 @@ export default function Home() {
               onMultiDayStoreChange={setMultiDayStore}
               onAreaContextChange={setConnectedArea}
               onItineraryLockedChange={setIsItineraryLocked}
+              onShuttleHudChange={setShuttleHud}
             />
           </div>
         </div>
@@ -200,6 +203,7 @@ export default function Home() {
               stops={stops}
               tripType={tripType}
               shuttleVehicles={shuttleVehicles}
+              shuttleHud={shuttleHud}
               multiDayStore={multiDayStore}
               userLocation={userLocation}
               clientPhysicalLocation={clientPhysicalLocation}

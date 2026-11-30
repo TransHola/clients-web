@@ -1,6 +1,7 @@
 "use client"
 import dynamic from 'next/dynamic'
 import type { PinLocation, StopLocation } from './live-map'
+import type { ShuttleHudData } from '@/lib/schedule-utils'
 
 export const LiveMapWrapper = dynamic(
   () => import('./live-map').then((mod) => mod.LiveMap),
@@ -14,6 +15,7 @@ export const LiveMapWrapper = dynamic(
   stops?: StopLocation[]
   tripType?: string
   shuttleVehicles?: number
+  shuttleHud?: ShuttleHudData | null
   multiDayStore?: any[]
   userLocation?: { lat: number; lon: number } | null
   clientPhysicalLocation?: { lat: number; lon: number; displayLabel?: string; buildingName?: string } | null

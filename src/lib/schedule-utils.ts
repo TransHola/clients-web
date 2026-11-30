@@ -111,6 +111,87 @@ export function parseSmartWaitDurationInput(
   return Math.min(maxCeil, Math.max(minFloor, Math.round(candidateMins)))
 }
 
+/**
+ * Formats English ordinals cleanly (1st, 2nd, 3rd, 4th, 11th, 12th, 21st, etc.)
+ */
+export function formatOrdinal(n: number): string {
+  const safe = Math.round(Number(n) || 0)
+  const mod100 = Math.abs(safe) % 100
+  if (mod100 >= 11 && mod100 <= 13) return `${safe}th`
+  switch (Math.abs(safe) % 10) {
+    case 1:
+      return `${safe}st`
+    case 2:
+      return `${safe}nd`
+    case 3:
+      return `${safe}rd`
+    default:
+      return `${safe}th`
+  }
+}
+
+export interface ShuttleVehicleDispatchRow {
+  index: number
+  endingId: string
+  lateReturn: boolean
+  finishTimeFormatted: string
+  finishDayDiff: string
+  completedLoops: number
+  completedLegs: number
+  distanceM: number
+}
+
+export interface ShuttleHudData {
+  ready: boolean
+  loading: boolean
+  isClosedCircuit: boolean
+  vehiclesCount: number
+  stopsCount: number
+  pickupWaitMin: number
+  stopWaitMin: number
+  dropoffWaitMin: number
+  outboundMins: number
+  outboundDistM: number
+  outboundLabel: string
+  returnWayMins: number
+  returnWayDistM: number
+  returnWayLabel: string
+  roundTripMins: number
+  roundTripDistM: number
+  headwayMins: number
+  loopsPerBus: number
+  totalLoopsAllBuses: number
+  totalServiceMins: number
+  totalServiceDistM: number
+  startTimeFormatted: string
+  selectedEndTimeFormatted: string
+  estFleetFinishFormatted: string
+  estFleetFinishDayDiff: string
+  hasLateReturnNotice: boolean
+  choice: {
+    hasMidLoopRemainder: boolean
+    fitLoops: number
+    lessDiffMins: number
+    extraDiffMins: number
+    exactLessFinishFormatted: string
+    exactExtraFinishFormatted: string
+    pickerLessTimeFormatted: string
+    pickerExtraTimeFormatted: string
+    allOvertimeAllowed: boolean
+    onSelectLessDuration: () => void
+    onSelectExtraDuration: () => void
+    onKeepScheduleSetOvertime: (allow: boolean) => void
+  } | null
+  staggered: boolean
+  manualIntervalMin: number | null
+  waypoints: { id: string; name: string }[]
+  vehicles: ShuttleVehicleDispatchRow[]
+  onSetStaggered: (staggered: boolean) => void
+  onSetManualInterval: (mins: number | null) => void
+  onSetVehicleEnding: (vehicleIdx: number, endingId: string) => void
+  onSetVehicleLateReturn: (vehicleIdx: number, allow: boolean) => void
+}
+
 export function normalizeDateIso(raw?: any): string {
   if (!raw) return ''
   const s = String(raw).trim()
