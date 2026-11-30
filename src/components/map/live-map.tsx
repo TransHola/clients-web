@@ -6,6 +6,45 @@ import { MapContainer, TileLayer, Marker, Popup, useMap, ZoomControl } from "rea
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import "leaflet-routing-machine"
+import { GisClient } from "@/lib/gis-client"
+
+const WORLD_MERCATOR_BOUNDS: L.LatLngBoundsExpression = [
+  [-85.0511, -180],
+  [85.0511, 180],
+]
+
+const COUNTRY_FALLBACK_CENTERS: Record<string, { lat: number; lon: number; zoom: number }> = {
+  AE: { lat: 25.2048, lon: 55.2708, zoom: 12 },
+  SA: { lat: 24.7136, lon: 46.6753, zoom: 11.5 },
+  QA: { lat: 25.2854, lon: 51.5310, zoom: 12 },
+  KW: { lat: 29.3759, lon: 47.9774, zoom: 12 },
+  BH: { lat: 26.2285, lon: 50.5860, zoom: 12 },
+  OM: { lat: 23.5880, lon: 58.3829, zoom: 11.5 },
+  MA: { lat: 33.5731, lon: -7.5898, zoom: 12 },
+  ES: { lat: 40.4168, lon: -3.7038, zoom: 12 },
+  GB: { lat: 51.5074, lon: -0.1278, zoom: 12 },
+  FR: { lat: 48.8566, lon: 2.3522, zoom: 12 },
+  DE: { lat: 50.1109, lon: 8.6821, zoom: 12 },
+  IT: { lat: 45.4642, lon: 9.1900, zoom: 12 },
+  CH: { lat: 46.2044, lon: 6.1432, zoom: 12 },
+  NL: { lat: 52.3676, lon: 4.9041, zoom: 12 },
+  PT: { lat: 38.7223, lon: -9.1393, zoom: 12 },
+  TR: { lat: 41.0082, lon: 28.9784, zoom: 11.5 },
+  EG: { lat: 30.0444, lon: 31.2357, zoom: 12 },
+  US: { lat: 40.7128, lon: -74.0060, zoom: 11.5 },
+  CA: { lat: 43.6532, lon: -79.3832, zoom: 12 },
+  SG: { lat: 1.3521, lon: 103.8198, zoom: 12 },
+}
+
+function haversineSpanKm(a: [number, number], b: [number, number]): number {
+  const R = 6371
+  const dLat = ((b[0] - a[0]) * Math.PI) / 180
+  const dLon = ((b[1] - a[1]) * Math.PI) / 180
+  const x =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((a[0] * Math.PI) / 180) * Math.cos((b[0] * Math.PI) / 180) * Math.sin(dLon / 2) ** 2
+  return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x))
+}
 
 const MAP_LAYERS = {
   gray: {
@@ -254,78 +293,262 @@ function DraggableStopMarker({
   )
 }
 
-// ─── Auto-zoom controller ─────────────────────────────────────────────────────
+// ─── Smart Zoom & Viewport Bounds Controller ─────────────────────────────────
 function MapController({
   pickup,
   dropoff,
   stops,
+  multiDayStore,
+  tripType,
   userLocation,
+  connectedArea,
+  countryCode,
+  routeBounds,
+  hasRouteCard,
+  locateTrigger,
   isVehicleDetailsOpen,
   pinsLocked,
+  onMapInstanceReady,
 }: {
   pickup?: PinLocation | null
   dropoff?: PinLocation | null
   stops?: StopLocation[]
+  multiDayStore?: any[]
+  tripType?: string
   userLocation?: { lat: number; lon?: number; lng?: number } | null
+  connectedArea?: { city?: string; country?: string; countryCode?: string; lat: number; lon: number } | null
+  countryCode?: string
+  routeBounds?: L.LatLngBounds | null
+  hasRouteCard?: boolean
+  locateTrigger?: number
   isVehicleDetailsOpen?: boolean
   pinsLocked?: boolean
+  onMapInstanceReady?: (map: L.Map) => void
 }) {
   const map = useMap()
+  const lastSizeRef = React.useRef<{ w: number; h: number }>({ w: 0, h: 0 })
+  const lastViewKeyRef = React.useRef<string>("")
 
   React.useEffect(() => {
-    const all: [number, number][] = []
-    const isValidCoord = (c: any) => {
-      if (!c) return false;
-      const lat = typeof c.lat === 'string' ? parseFloat(c.lat) : Number(c.lat);
-      const lon = typeof c.lon === 'string' ? parseFloat(c.lon) : Number(c.lon);
-      return typeof lat === 'number' && typeof lon === 'number' && !isNaN(lat) && !isNaN(lon);
-    };
+    onMapInstanceReady?.(map)
+  }, [map, onMapInstanceReady])
 
-    const addIfValid = (c: any) => {
-      if (isValidCoord(c)) all.push([Number(c.lat), Number(c.lon)]);
-    };
+  const isValidCoord = React.useCallback((c: any) => {
+    if (!c) return false
+    const lat = typeof c.lat === "string" ? parseFloat(c.lat) : Number(c.lat)
+    const lonRaw = c.lon !== undefined ? c.lon : c.lng
+    const lon = typeof lonRaw === "string" ? parseFloat(lonRaw) : Number(lonRaw)
+    return (
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      Math.abs(lat) <= 85.0511 &&
+      Math.abs(lon) <= 180 &&
+      !(lat === 0 && lon === 0)
+    )
+  }, [])
 
-    if (isValidCoord(pickup?.coordinate)) addIfValid(pickup!.coordinate)
-    stops?.forEach(s => { if (isValidCoord(s.loc?.coordinate)) addIfValid(s.loc!.coordinate) })
-    if (isValidCoord(dropoff?.coordinate)) addIfValid(dropoff!.coordinate)
-
-    const doCenter = (animate = true) => {
+  const applySmartMinZoom = React.useCallback(
+    (routeSpanKm = 0) => {
       try {
-        map.invalidateSize()
+        const container = map.getContainer()
+        const w = container?.clientWidth || 900
+        const h = container?.clientHeight || 650
+        // Guarantee world Mercator tile grid (256 * 2^z) always exceeds container dimensions (zero grey polar bars or world wrapping)
+        const viewportFloor = Math.ceil(Math.log2(Math.max(w, h, 1024) / 256)) + 1
+        // Regional smart floor: 5.5 for city/country browsing; 4.5 only when an actual cross-border route spans > 1,800 km
+        const contextualFloor = routeSpanKm > 1800 ? 4.5 : 5.5
+        const effectiveMinZoom = Math.max(contextualFloor, viewportFloor)
+        map.setMinZoom(effectiveMinZoom)
+        map.setMaxBounds(WORLD_MERCATOR_BOUNDS)
+        if (map.getZoom() < effectiveMinZoom) {
+          map.setZoom(effectiveMinZoom, { animate: false })
+        }
+      } catch {}
+    },
+    [map]
+  )
+
+  const computeSmartFraming = React.useCallback(
+    (animate = true, force = false) => {
+      try {
+        map.invalidateSize({ pan: false })
+        const container = map.getContainer()
+        const w = container?.clientWidth || 900
+        const h = container?.clientHeight || 650
+        const isCompact = h < 340 || w < 420
+
+        const all: [number, number][] = []
+        const addIfValid = (c: any) => {
+          if (isValidCoord(c)) {
+            const lonVal = c.lon !== undefined ? c.lon : c.lng
+            all.push([Number(c.lat), Number(lonVal)])
+          }
+        }
+
+        if (tripType === "multi-day" && Array.isArray(multiDayStore) && multiDayStore.length > 0) {
+          multiDayStore.forEach((day) => {
+            addIfValid(day?.pickupLoc?.coordinate)
+            day?.stops?.forEach((s: any) => addIfValid(s?.loc?.coordinate))
+            addIfValid(day?.dropoffLoc?.coordinate)
+          })
+        } else {
+          addIfValid(pickup?.coordinate)
+          stops?.forEach((s) => addIfValid(s?.loc?.coordinate))
+          addIfValid(dropoff?.coordinate)
+        }
+
+        // 1. Multi-point / Active Route Smart Framing
         if (all.length >= 2) {
           const bounds = L.latLngBounds(all)
-          if (bounds.isValid()) {
-            const pt = [40, 40] as [number, number];
-            const pb = [40, 40] as [number, number];
-            map.fitBounds(bounds, { paddingTopLeft: pt, paddingBottomRight: pb, maxZoom: 15, animate, duration: animate ? 1.2 : 0 })
+          if (routeBounds && routeBounds.isValid()) {
+            bounds.extend(routeBounds)
           }
-        } else if (all.length === 1) {
-          if (animate) map.flyTo(all[0], 15, { duration: 1.0 })
-          else map.setView(all[0], 15, { animate: false })
-        } else if (userLocation) {
-          if (animate) map.flyTo([Number(userLocation.lat) || 20, Number(userLocation.lon || userLocation.lng) || 0], 13, { duration: 1.2 })
-          else map.setView([Number(userLocation.lat) || 20, Number(userLocation.lon || userLocation.lng) || 0], 13, { animate: false })
+          if (bounds.isValid()) {
+            const sw = bounds.getSouthWest()
+            const ne = bounds.getNorthEast()
+            const spanKm = haversineSpanKm([sw.lat, sw.lng], [ne.lat, ne.lng])
+            applySmartMinZoom(spanKm)
+
+            // Distance-aware maxZoom so nearby points keep readable street context
+            const smartMaxZoom = spanKm < 1.2 ? 15.5 : spanKm <= 25 ? 14.5 : 13.5
+
+            // Overlay-aware asymmetric padding so pins & route never hide under Best Route card or controls
+            const padTopLeft: [number, number] = isCompact
+              ? [32, 32]
+              : hasRouteCard
+                ? [Math.min(240, Math.round(w * 0.26)), 92]
+                : [64, 64]
+            const padBottomRight: [number, number] = isCompact
+              ? [32, 42]
+              : [72, 76]
+
+            const viewKey = `route|${sw.lat.toFixed(4)},${sw.lng.toFixed(4)}|${ne.lat.toFixed(4)},${ne.lng.toFixed(4)}|${hasRouteCard ? 1 : 0}|${pinsLocked ? 1 : 0}|${isVehicleDetailsOpen ? 1 : 0}`
+            if (!force && lastViewKeyRef.current === viewKey) return
+            lastViewKeyRef.current = viewKey
+
+            if (spanKm < 0.08) {
+              if (animate) map.flyTo(all[0], 15.5, { duration: 0.9 })
+              else map.setView(all[0], 15.5, { animate: false })
+            } else {
+              map.fitBounds(bounds, {
+                paddingTopLeft: padTopLeft,
+                paddingBottomRight: padBottomRight,
+                maxZoom: smartMaxZoom,
+                animate,
+                duration: animate ? 0.95 : 0,
+              })
+            }
+            return
+          }
         }
-      } catch (e) {
-        // ignore Leaflet unmount issues
+
+        applySmartMinZoom(0)
+
+        // 2. Single Pin Selected (e.g. Pickup entered, awaiting Dropoff)
+        if (all.length === 1) {
+          const viewKey = `single|${all[0][0].toFixed(4)},${all[0][1].toFixed(4)}`
+          if (!force && lastViewKeyRef.current === viewKey) return
+          lastViewKeyRef.current = viewKey
+
+          if (animate) map.flyTo(all[0], 14, { duration: 0.9 })
+          else map.setView(all[0], 14, { animate: false })
+          return
+        }
+
+        // 3. Initial Stage — Automatically Display User's Connected Location Area!
+        if (isValidCoord(userLocation)) {
+          const uLat = Number(userLocation!.lat)
+          const uLon = Number(userLocation!.lon !== undefined ? userLocation!.lon : userLocation!.lng)
+          const viewKey = `gps|${uLat.toFixed(4)},${uLon.toFixed(4)}`
+          if (!force && lastViewKeyRef.current === viewKey) return
+          lastViewKeyRef.current = viewKey
+
+          if (animate) map.flyTo([uLat, uLon], 13.5, { duration: 1.0 })
+          else map.setView([uLat, uLon], 13.5, { animate: false })
+          return
+        }
+
+        if (isValidCoord(connectedArea)) {
+          const aLat = Number(connectedArea!.lat)
+          const aLon = Number(connectedArea!.lon)
+          const viewKey = `area|${aLat.toFixed(3)},${aLon.toFixed(3)}|${connectedArea?.city || ""}`
+          if (!force && lastViewKeyRef.current === viewKey) return
+          lastViewKeyRef.current = viewKey
+
+          if (animate) map.flyTo([aLat, aLon], 12, { duration: 0.95 })
+          else map.setView([aLat, aLon], 12, { animate: false })
+          return
+        }
+
+        const ccHub =
+          (countryCode && COUNTRY_FALLBACK_CENTERS[countryCode.toUpperCase()]) ||
+          (() => {
+            const tz = GisClient.getInitialTimezoneContext()
+            return { lat: tz.lat, lon: tz.lon, zoom: 12 }
+          })()
+        const viewKey = `fallback|${ccHub.lat.toFixed(3)},${ccHub.lon.toFixed(3)}`
+        if (!force && lastViewKeyRef.current === viewKey) return
+        lastViewKeyRef.current = viewKey
+        map.setView([ccHub.lat, ccHub.lon], ccHub.zoom, { animate: false })
+      } catch {
+        // Ignore transient Leaflet unmount states
       }
-    }
+    },
+    [
+      map,
+      pickup,
+      dropoff,
+      stops,
+      multiDayStore,
+      tripType,
+      userLocation,
+      connectedArea,
+      countryCode,
+      routeBounds,
+      hasRouteCard,
+      pinsLocked,
+      isVehicleDetailsOpen,
+      isValidCoord,
+      applySmartMinZoom,
+    ]
+  )
 
-    // Initial center/fly on coordinate change
-    setTimeout(() => doCenter(true), 100)
+  React.useEffect(() => {
+    const tid = setTimeout(() => computeSmartFraming(true, false), 60)
+    return () => clearTimeout(tid)
+  }, [computeSmartFraming])
 
-    // Watch for dynamic page layout changes (e.g. side-panels opening)
+  React.useEffect(() => {
+    if (!locateTrigger) return
+    computeSmartFraming(true, true)
+  }, [locateTrigger, computeSmartFraming])
+
+  React.useEffect(() => {
+    const container = map.getContainer()
+    if (!container || typeof ResizeObserver === "undefined") return
+
+    lastSizeRef.current = { w: container.clientWidth, h: container.clientHeight }
+
     const resizeObserver = new ResizeObserver(() => {
-      requestAnimationFrame(() => doCenter(false))
+      requestAnimationFrame(() => {
+        try {
+          const nextW = container.clientWidth
+          const nextH = container.clientHeight
+          map.invalidateSize({ pan: false })
+          applySmartMinZoom(0)
+          const deltaW = Math.abs(nextW - lastSizeRef.current.w)
+          const deltaH = Math.abs(nextH - lastSizeRef.current.h)
+          if (deltaW >= 24 || deltaH >= 24) {
+            lastSizeRef.current = { w: nextW, h: nextH }
+            computeSmartFraming(false, true)
+          }
+        } catch {}
+      })
     })
 
-    const container = map.getContainer()
-    if (container) {
-      resizeObserver.observe(container)
-    }
-
+    resizeObserver.observe(container)
     return () => resizeObserver.disconnect()
-  }, [pickup, dropoff, stops, userLocation, map, pinsLocked, isVehicleDetailsOpen])
+  }, [map, applySmartMinZoom, computeSmartFraming])
 
   return null
 }
@@ -340,6 +563,7 @@ function RoutingMachine({
   multiDayStore,
   onHistoryChange,
   onRouteFound,
+  onRouteBoundsFound,
   onAutoSaveTrigger,
 }: {
   pickup: PinLocation
@@ -350,6 +574,7 @@ function RoutingMachine({
   multiDayStore?: any[]
   onHistoryChange?: (histLen: number, reinstatePrev: () => void, reinstateInitial: () => void) => void
   onRouteFound?: (durationSec: number, distanceM: number, oneWayDur?: number, oneWayDist?: number) => void
+  onRouteBoundsFound?: (bounds: L.LatLngBounds | null) => void
   onAutoSaveTrigger?: () => void
 }) {
   const map = useMap()
@@ -540,6 +765,14 @@ function RoutingMachine({
       if (container) container.style.display = "none"
 
       const route = e.routes?.[0]
+      if (route?.coordinates && Array.isArray(route.coordinates) && route.coordinates.length >= 2) {
+        try {
+          const polyBounds = L.latLngBounds(route.coordinates)
+          if (polyBounds.isValid()) {
+            onRouteBoundsFound?.(polyBounds)
+          }
+        } catch {}
+      }
       if (route && onRouteFound) {
         let oneWayTime = 0;
         let oneWayDistance = 0;
@@ -583,6 +816,7 @@ function RoutingMachine({
       if (currentWps.length > 0) {
         controlRef.current.setWaypoints([])
         if (onRouteFound) onRouteFound(0, 0, undefined, undefined)
+        onRouteBoundsFound?.(null)
       }
       return
     }
@@ -605,6 +839,7 @@ function RoutingMachine({
       
       // Clear route metrics immediately while the new route is fetching
       if (onRouteFound) onRouteFound(0, 0, undefined, undefined)
+      onRouteBoundsFound?.(null)
       
       controlRef.current.setWaypoints(waypoints)
     }
@@ -624,6 +859,8 @@ export function LiveMap({
   shuttleVehicles = 1,
   multiDayStore,
   userLocation,
+  connectedArea,
+  onUserLocationDetected,
   onPickupMoved,
   onDropoffMoved,
   onStopMoved,
@@ -643,6 +880,8 @@ export function LiveMap({
   shuttleVehicles?: number
   multiDayStore?: any[]
   userLocation?: { lat: number; lon: number } | null
+  connectedArea?: { city?: string; country?: string; countryCode?: string; lat: number; lon: number } | null
+  onUserLocationDetected?: (loc: { lat: number; lon: number }) => void
   onPickupMoved?: (loc: PinLocation) => void
   onDropoffMoved?: (loc: PinLocation) => void
   isVehicleDetailsOpen?: boolean
@@ -654,9 +893,75 @@ export function LiveMap({
   distanceUnit?: string
   showRouteCard?: boolean
 }) {
-  const defaultCenter: [number, number] = userLocation
-    ? [Number(userLocation.lat) || 20, Number(userLocation.lon) || 0]
-    : [20, 0]
+  const [fallbackArea, setFallbackArea] = React.useState<{ city?: string; country?: string; countryCode?: string; lat: number; lon: number }>(() => {
+    const ccHub = countryCode ? COUNTRY_FALLBACK_CENTERS[countryCode.toUpperCase()] : undefined
+    const tz = GisClient.getInitialTimezoneContext()
+    return ccHub
+      ? { city: tz.countryCode === countryCode?.toUpperCase() ? tz.city : undefined, countryCode: countryCode?.toUpperCase(), lat: ccHub.lat, lon: ccHub.lon }
+      : { city: tz.city, country: tz.country, countryCode: tz.countryCode, lat: tz.lat, lon: tz.lon }
+  })
+  const [localUserLocation, setLocalUserLocation] = React.useState<{ lat: number; lon: number } | null>(null)
+  const [isLocating, setIsLocating] = React.useState(false)
+  const [locateTrigger, setLocateTrigger] = React.useState(0)
+  const [routeBounds, setRouteBounds] = React.useState<L.LatLngBounds | null>(null)
+  const mapInstanceRef = React.useRef<L.Map | null>(null)
+
+  // Self-sufficient connected-area detection if parent didn't pass connectedArea
+  React.useEffect(() => {
+    if (connectedArea && Number.isFinite(Number(connectedArea.lat)) && Number.isFinite(Number(connectedArea.lon))) {
+      return
+    }
+    let mounted = true
+    GisClient.detectEdgeContext()
+      .then((ctx) => {
+        if (!mounted || !ctx) return
+        setFallbackArea({
+          city: ctx.city,
+          country: ctx.country,
+          countryCode: ctx.countryCode,
+          lat: ctx.lat,
+          lon: ctx.lon,
+        })
+      })
+      .catch(() => {})
+    return () => {
+      mounted = false
+    }
+  }, [connectedArea])
+
+  const effectiveUserLocation = userLocation || localUserLocation
+  const effectiveConnectedArea =
+    connectedArea && Number.isFinite(Number(connectedArea.lat)) && Number.isFinite(Number(connectedArea.lon))
+      ? connectedArea
+      : fallbackArea
+
+  const isValidCoord = (c: any) => {
+    if (!c) return false
+    const lat = typeof c.lat === "string" ? parseFloat(c.lat) : Number(c.lat)
+    const lonRaw = c.lon !== undefined ? c.lon : c.lng
+    const lon = typeof lonRaw === "string" ? parseFloat(lonRaw) : Number(lonRaw)
+    return (
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      Math.abs(lat) <= 85.0511 &&
+      Math.abs(lon) <= 180 &&
+      !(lat === 0 && lon === 0)
+    )
+  }
+
+  const defaultCenter: [number, number] = isValidCoord(pickup?.coordinate)
+    ? [Number(pickup.coordinate.lat), Number(pickup.coordinate.lon ?? pickup.coordinate.lng)]
+    : isValidCoord(dropoff?.coordinate)
+      ? [Number(dropoff.coordinate.lat), Number(dropoff.coordinate.lon ?? dropoff.coordinate.lng)]
+      : isValidCoord(effectiveUserLocation)
+        ? [Number(effectiveUserLocation!.lat), Number(effectiveUserLocation!.lon)]
+        : [Number(effectiveConnectedArea.lat) || 25.2048, Number(effectiveConnectedArea.lon) || 55.2708]
+
+  const initialZoom = isValidCoord(pickup?.coordinate) || isValidCoord(dropoff?.coordinate)
+    ? 13.5
+    : isValidCoord(effectiveUserLocation)
+      ? 13.5
+      : 12
 
   const formatDistance = (distanceMeters: number) => {
     if (distanceUnit === 'mi') {
@@ -771,14 +1076,45 @@ export function LiveMap({
     setHistLen(len)
     reinstateRef.current = { prev, initial }
   }, [])
-  const isValidCoord = (c: any) => {
-    if (!c) return false;
-    const lat = typeof c.lat === 'string' ? parseFloat(c.lat) : Number(c.lat);
-    const lon = typeof c.lon === 'string' ? parseFloat(c.lon) : Number(c.lon);
-    return typeof lat === 'number' && typeof lon === 'number' && !isNaN(lat) && !isNaN(lon);
-  };
   const activeStops = stops?.filter(s => s.loc?.coordinate && isValidCoord(s.loc.coordinate)) ?? []
+  const hasAnyPin = isValidCoord(pickup?.coordinate) || isValidCoord(dropoff?.coordinate) || activeStops.length > 0
   const hasRoute = isValidCoord(pickup?.coordinate) && isValidCoord(dropoff?.coordinate)
+  const isRouteCardVisible = Boolean(!isStaticPreview && shouldRenderRouteCard && hasRoute && liveRouteDuration && liveRouteDistance)
+
+  const handleLocateClick = React.useCallback(() => {
+    if (typeof window === "undefined") return
+    if (navigator.geolocation) {
+      setIsLocating(true)
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setIsLocating(false)
+          const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude }
+          setLocalUserLocation(coords)
+          onUserLocationDetected?.(coords)
+          if (mapInstanceRef.current && !hasAnyPin) {
+            mapInstanceRef.current.flyTo([coords.lat, coords.lon], 14, { duration: 0.95 })
+          } else {
+            setLocateTrigger((n) => n + 1)
+          }
+        },
+        () => {
+          setIsLocating(false)
+          if (mapInstanceRef.current && !hasAnyPin) {
+            if (isValidCoord(effectiveUserLocation)) {
+              mapInstanceRef.current.flyTo([Number(effectiveUserLocation!.lat), Number(effectiveUserLocation!.lon)], 13.5, { duration: 0.9 })
+            } else if (isValidCoord(effectiveConnectedArea)) {
+              mapInstanceRef.current.flyTo([Number(effectiveConnectedArea.lat), Number(effectiveConnectedArea.lon)], 12, { duration: 0.9 })
+            }
+          } else {
+            setLocateTrigger((n) => n + 1)
+          }
+        },
+        { timeout: 5000, maximumAge: 30000 }
+      )
+    } else {
+      setLocateTrigger((n) => n + 1)
+    }
+  }, [effectiveUserLocation, effectiveConnectedArea, hasAnyPin, onUserLocationDetected])
 
   return (
     <div style={{ position: "absolute", inset: 0 }}>
@@ -831,12 +1167,24 @@ export function LiveMap({
             filter: grayscale(100%) contrast(92%) brightness(104%) !important;
             -webkit-filter: grayscale(100%) contrast(92%) brightness(104%) !important;
         }
+        @keyframes connectedAreaPulse {
+            0% { transform: scale(0.85); opacity: 0.65; }
+            70% { transform: scale(2.35); opacity: 0; }
+            100% { transform: scale(2.35); opacity: 0; }
+        }
       `}</style>
       <MapContainer
         center={defaultCenter}
-        zoom={userLocation ? 13 : 2}
+        zoom={initialZoom}
+        minZoom={5}
         maxZoom={22}
-        style={{ width: "100%", height: "100%" }}
+        zoomSnap={0.5}
+        zoomDelta={1}
+        wheelPxPerZoomLevel={90}
+        worldCopyJump={false}
+        maxBounds={WORLD_MERCATOR_BOUNDS}
+        maxBoundsViscosity={1.0}
+        style={{ width: "100%", height: "100%", background: "#e2e8f0" }}
         zoomControl={false}
       >
         {!isStaticPreview && <ZoomControl position="bottomright" />}
@@ -845,11 +1193,30 @@ export function LiveMap({
           attribution={MAP_LAYERS[mapLayer]?.getAttribution() || "Map data © Google"}
           url={MAP_LAYERS[mapLayer]?.getUrl() || MAP_LAYERS.gray.getUrl()}
           maxZoom={MAP_LAYERS[mapLayer]?.maxZoom || 22}
+          noWrap={true}
+          bounds={WORLD_MERCATOR_BOUNDS}
           className={MAP_LAYERS[mapLayer]?.getClassName() || undefined}
         />
 
-        {/* Auto-zoom */}
-        <MapController pickup={pickup} dropoff={dropoff} stops={stops} userLocation={userLocation} isVehicleDetailsOpen={isVehicleDetailsOpen} pinsLocked={pinsLocked} />
+        {/* Smart contextual zoom & bounds controller */}
+        <MapController
+          pickup={pickup}
+          dropoff={dropoff}
+          stops={stops}
+          multiDayStore={multiDayStore}
+          tripType={tripType}
+          userLocation={effectiveUserLocation}
+          connectedArea={effectiveConnectedArea}
+          countryCode={countryCode}
+          routeBounds={routeBounds}
+          hasRouteCard={isRouteCardVisible && !isRouteCardCollapsed}
+          locateTrigger={locateTrigger}
+          isVehicleDetailsOpen={isVehicleDetailsOpen}
+          pinsLocked={pinsLocked}
+          onMapInstanceReady={(m) => {
+            mapInstanceRef.current = m
+          }}
+        />
 
         {/* Start pin */}
         {isValidCoord(pickup?.coordinate) && (
@@ -882,19 +1249,46 @@ export function LiveMap({
           />
         )}
 
-        {/* User Location Dot */}
-        {userLocation && (
+        {/* Precise User GPS Dot */}
+        {isValidCoord(effectiveUserLocation) && (
           <Marker
-            position={[Number(userLocation.lat), Number(userLocation.lon)]}
+            position={[Number(effectiveUserLocation!.lat), Number(effectiveUserLocation!.lon)]}
             icon={L.divIcon({
               className: "",
-              html: `<div style="width: 16px; height: 16px; background-color: #3b82f6; border-radius: 50%; border: 3px solid white; box-shadow: 0 0 6px rgba(0,0,0,0.3);"></div>`,
-              iconSize: [16, 16],
-              iconAnchor: [8, 8]
+              html: `<div style="position:relative;width:18px;height:18px;display:flex;align-items:center;justify-content:center;">
+                <div style="position:absolute;inset:0;border-radius:50%;background:rgba(37,99,235,0.32);animation:connectedAreaPulse 2.4s ease-out infinite;"></div>
+                <div style="width:14px;height:14px;background-color:#2563eb;border-radius:50%;border:2.5px solid white;box-shadow:0 2px 6px rgba(15,23,42,0.35);position:relative;z-index:2;"></div>
+              </div>`,
+              iconSize: [18, 18],
+              iconAnchor: [9, 9]
             })}
           >
             <Popup>
               <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>Current Location</div>
+            </Popup>
+          </Marker>
+        )}
+
+        {/* Connected Area Beacon at Initial Stage (when GPS permission hasn't been granted yet) */}
+        {!isValidCoord(effectiveUserLocation) && !hasAnyPin && isValidCoord(effectiveConnectedArea) && (
+          <Marker
+            position={[Number(effectiveConnectedArea.lat), Number(effectiveConnectedArea.lon)]}
+            icon={L.divIcon({
+              className: "",
+              html: `<div style="position:relative;width:22px;height:22px;display:flex;align-items:center;justify-content:center;">
+                <div style="position:absolute;inset:0;border-radius:50%;background:rgba(37,99,235,0.25);animation:connectedAreaPulse 2.8s ease-out infinite;"></div>
+                <div style="width:12px;height:12px;background-color:#2563eb;border-radius:50%;border:2.5px solid white;box-shadow:0 2px 6px rgba(15,23,42,0.28);position:relative;z-index:2;"></div>
+              </div>`,
+              iconSize: [22, 22],
+              iconAnchor: [11, 11]
+            })}
+          >
+            <Popup>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
+                {effectiveConnectedArea.city
+                  ? `${effectiveConnectedArea.city}${effectiveConnectedArea.countryCode ? `, ${effectiveConnectedArea.countryCode}` : ""}`
+                  : "Connected Area"}
+              </div>
             </Popup>
           </Marker>
         )}
@@ -907,8 +1301,10 @@ export function LiveMap({
             stops={stops}
             tripType={tripType}
             roundTripMode={roundTripMode}
+            multiDayStore={multiDayStore}
             onHistoryChange={handleHistoryChange}
             onRouteFound={handleRouteFound}
+            onRouteBoundsFound={setRouteBounds}
             onAutoSaveTrigger={autoSaveRoute}
           />
         )}
@@ -993,14 +1389,20 @@ export function LiveMap({
               </div>
             )}
           </div>
-          <button style={{
-            width: "40px", height: "40px", borderRadius: "12px",
-            background: "white", border: "1px solid #e2e8f0",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            cursor: "pointer",
-          }}>
-            <LocateFixed style={{ width: "18px", height: "18px", color: "#64748b" }} />
+          <button
+            type="button"
+            onClick={handleLocateClick}
+            title={hasAnyPin ? "Fit route to view" : "Center on my connected location"}
+            style={{
+              width: "40px", height: "40px", borderRadius: "12px",
+              background: isLocating ? "#eff6ff" : "white",
+              border: isLocating ? "1px solid #bfdbfe" : "1px solid #e2e8f0",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.1)",
+              display: "flex", alignItems: "center", justifyContent: "center",
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+            }}>
+            <LocateFixed style={{ width: "18px", height: "18px", color: isLocating || isValidCoord(effectiveUserLocation) ? "#2563eb" : "#64748b" }} />
           </button>
         </div>)}
 

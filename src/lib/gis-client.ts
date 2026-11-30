@@ -58,7 +58,62 @@ const ISO2_COUNTRY_NAMES: Record<string, string> = {
     AE: 'United Arab Emirates', US: 'United States', ES: 'Spain', MA: 'Morocco',
     GB: 'United Kingdom', FR: 'France', DE: 'Germany', IT: 'Italy', SA: 'Saudi Arabia',
     QA: 'Qatar', KW: 'Kuwait', BH: 'Bahrain', OM: 'Oman', TR: 'Turkey', CH: 'Switzerland',
-    NL: 'Netherlands', PT: 'Portugal', EG: 'Egypt', JOR: 'Jordan',
+    NL: 'Netherlands', PT: 'Portugal', EG: 'Egypt', JO: 'Jordan', CA: 'Canada',
+    SG: 'Singapore', JP: 'Japan', AU: 'Australia', IN: 'India', BE: 'Belgium', AT: 'Austria',
+};
+
+const TIMEZONE_HUB_CATALOG: Record<string, EdgeGeoContext> = {
+    'Asia/Dubai': { countryCode: 'AE', country: 'United Arab Emirates', city: 'Dubai', lat: 25.2048, lon: 55.2708, distanceUnit: 'km' },
+    'Asia/Muscat': { countryCode: 'OM', country: 'Oman', city: 'Muscat', lat: 23.5880, lon: 58.3829, distanceUnit: 'km' },
+    'Asia/Riyadh': { countryCode: 'SA', country: 'Saudi Arabia', city: 'Riyadh', lat: 24.7136, lon: 46.6753, distanceUnit: 'km' },
+    'Asia/Qatar': { countryCode: 'QA', country: 'Qatar', city: 'Doha', lat: 25.2854, lon: 51.5310, distanceUnit: 'km' },
+    'Asia/Kuwait': { countryCode: 'KW', country: 'Kuwait', city: 'Kuwait City', lat: 29.3759, lon: 47.9774, distanceUnit: 'km' },
+    'Asia/Bahrain': { countryCode: 'BH', country: 'Bahrain', city: 'Manama', lat: 26.2285, lon: 50.5860, distanceUnit: 'km' },
+    'Asia/Amman': { countryCode: 'JO', country: 'Jordan', city: 'Amman', lat: 31.9454, lon: 35.9284, distanceUnit: 'km' },
+    'Africa/Casablanca': { countryCode: 'MA', country: 'Morocco', city: 'Casablanca', lat: 33.5731, lon: -7.5898, distanceUnit: 'km' },
+    'Africa/Cairo': { countryCode: 'EG', country: 'Egypt', city: 'Cairo', lat: 30.0444, lon: 31.2357, distanceUnit: 'km' },
+    'Europe/Madrid': { countryCode: 'ES', country: 'Spain', city: 'Madrid', lat: 40.4168, lon: -3.7038, distanceUnit: 'km' },
+    'Atlantic/Canary': { countryCode: 'ES', country: 'Spain', city: 'Las Palmas', lat: 28.1235, lon: -15.4363, distanceUnit: 'km' },
+    'Europe/London': { countryCode: 'GB', country: 'United Kingdom', city: 'London', lat: 51.5074, lon: -0.1278, distanceUnit: 'mi' },
+    'Europe/Paris': { countryCode: 'FR', country: 'France', city: 'Paris', lat: 48.8566, lon: 2.3522, distanceUnit: 'km' },
+    'Europe/Berlin': { countryCode: 'DE', country: 'Germany', city: 'Frankfurt', lat: 50.1109, lon: 8.6821, distanceUnit: 'km' },
+    'Europe/Rome': { countryCode: 'IT', country: 'Italy', city: 'Milan', lat: 45.4642, lon: 9.1900, distanceUnit: 'km' },
+    'Europe/Zurich': { countryCode: 'CH', country: 'Switzerland', city: 'Geneva', lat: 46.2044, lon: 6.1432, distanceUnit: 'km' },
+    'Europe/Amsterdam': { countryCode: 'NL', country: 'Netherlands', city: 'Amsterdam', lat: 52.3676, lon: 4.9041, distanceUnit: 'km' },
+    'Europe/Brussels': { countryCode: 'BE', country: 'Belgium', city: 'Brussels', lat: 50.8503, lon: 4.3517, distanceUnit: 'km' },
+    'Europe/Vienna': { countryCode: 'AT', country: 'Austria', city: 'Vienna', lat: 48.2082, lon: 16.3738, distanceUnit: 'km' },
+    'Europe/Lisbon': { countryCode: 'PT', country: 'Portugal', city: 'Lisbon', lat: 38.7223, lon: -9.1393, distanceUnit: 'km' },
+    'Europe/Istanbul': { countryCode: 'TR', country: 'Turkey', city: 'Istanbul', lat: 41.0082, lon: 28.9784, distanceUnit: 'km' },
+    'America/New_York': { countryCode: 'US', country: 'United States', city: 'New York', lat: 40.7128, lon: -74.0060, distanceUnit: 'mi' },
+    'America/Chicago': { countryCode: 'US', country: 'United States', city: 'Chicago', lat: 41.8781, lon: -87.6298, distanceUnit: 'mi' },
+    'America/Denver': { countryCode: 'US', country: 'United States', city: 'Denver', lat: 39.7392, lon: -104.9903, distanceUnit: 'mi' },
+    'America/Los_Angeles': { countryCode: 'US', country: 'United States', city: 'Los Angeles', lat: 34.0522, lon: -118.2437, distanceUnit: 'mi' },
+    'America/Toronto': { countryCode: 'CA', country: 'Canada', city: 'Toronto', lat: 43.6532, lon: -79.3832, distanceUnit: 'km' },
+    'Asia/Singapore': { countryCode: 'SG', country: 'Singapore', city: 'Singapore', lat: 1.3521, lon: 103.8198, distanceUnit: 'km' },
+    'Asia/Tokyo': { countryCode: 'JP', country: 'Japan', city: 'Tokyo', lat: 35.6762, lon: 139.6503, distanceUnit: 'km' },
+};
+
+const COUNTRY_DEFAULT_COORDS: Record<string, { city: string; lat: number; lon: number }> = {
+    AE: { city: 'Dubai', lat: 25.2048, lon: 55.2708 },
+    SA: { city: 'Riyadh', lat: 24.7136, lon: 46.6753 },
+    QA: { city: 'Doha', lat: 25.2854, lon: 51.5310 },
+    KW: { city: 'Kuwait City', lat: 29.3759, lon: 47.9774 },
+    BH: { city: 'Manama', lat: 26.2285, lon: 50.5860 },
+    OM: { city: 'Muscat', lat: 23.5880, lon: 58.3829 },
+    MA: { city: 'Casablanca', lat: 33.5731, lon: -7.5898 },
+    ES: { city: 'Madrid', lat: 40.4168, lon: -3.7038 },
+    GB: { city: 'London', lat: 51.5074, lon: -0.1278 },
+    FR: { city: 'Paris', lat: 48.8566, lon: 2.3522 },
+    DE: { city: 'Frankfurt', lat: 50.1109, lon: 8.6821 },
+    IT: { city: 'Milan', lat: 45.4642, lon: 9.1900 },
+    CH: { city: 'Geneva', lat: 46.2044, lon: 6.1432 },
+    NL: { city: 'Amsterdam', lat: 52.3676, lon: 4.9041 },
+    PT: { city: 'Lisbon', lat: 38.7223, lon: -9.1393 },
+    TR: { city: 'Istanbul', lat: 41.0082, lon: 28.9784 },
+    EG: { city: 'Cairo', lat: 30.0444, lon: 31.2357 },
+    US: { city: 'New York', lat: 40.7128, lon: -74.0060 },
+    CA: { city: 'Toronto', lat: 43.6532, lon: -79.3832 },
+    SG: { city: 'Singapore', lat: 1.3521, lon: 103.8198 },
 };
 
 interface GazetteerLandmark {
@@ -267,33 +322,149 @@ export class GisClient {
     private static baseUrl = process.env.NEXT_PUBLIC_GIS_API_URL ? `${process.env.NEXT_PUBLIC_GIS_API_URL}/api/v1/gis` : 'http://localhost:4000/api/v1/gis';
 
     /**
-     * Zero-Cost Edge Geo-Context Detector (Cloudflare Edge Headers + Go ML Geo-Engine)
+     * 0ms Synchronous Initial Connected Area Estimate (Browser IANA Timezone -> Hub Coordinates)
+     */
+    static getInitialTimezoneContext(): EdgeGeoContext {
+        if (typeof window !== 'undefined') {
+            try {
+                const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+                if (tz && TIMEZONE_HUB_CATALOG[tz]) {
+                    return { ...TIMEZONE_HUB_CATALOG[tz] };
+                }
+            } catch {}
+        }
+        return {
+            countryCode: 'AE',
+            country: 'United Arab Emirates',
+            city: 'Dubai',
+            lat: 25.2048,
+            lon: 55.2708,
+            distanceUnit: 'km',
+        };
+    }
+
+    /**
+     * Multi-Tier Connected User Location Detector (Zero-Hanging <= 1.5s SLA per tier)
+     * 1. Same-origin Edge / Go ML Geo-Engine (/api/gis/context)
+     * 2. Direct IPv4/IPv6 client city precision (ipwho.is)
+     * 3. Secondary IP city fallback (ipapi.co/json/)
+     * 4. Deterministic Browser IANA Timezone hub fallback
      */
     static async detectEdgeContext(): Promise<EdgeGeoContext | null> {
         if (typeof window === 'undefined') return null;
-        const ctrl = new AbortController();
-        const tid = setTimeout(() => ctrl.abort(), 1800);
-        try {
-            const res = await fetch('/api/gis/context', { signal: ctrl.signal, cache: 'no-store' });
-            if (!res.ok) return null;
-            const data = await res.json();
-            if (data && data.countryCode) {
-                return {
-                    countryCode: String(data.countryCode).toUpperCase(),
-                    country: data.country || ISO2_COUNTRY_NAMES[String(data.countryCode).toUpperCase()] || data.countryCode,
-                    city: data.city || 'Dubai',
-                    lat: Number(data.lat || 25.2048),
-                    lon: Number(data.lon || 55.2708),
-                    currency: data.currency,
-                    distanceUnit: data.distanceUnit === 'mi' ? 'mi' : 'km',
-                };
+
+        const buildValidatedContext = (
+            rawCc: string,
+            rawCountry?: string,
+            rawCity?: string,
+            rawLat?: any,
+            rawLon?: any,
+            rawUnit?: string,
+            rawCurrency?: string
+        ): EdgeGeoContext | null => {
+            const cc = normalizeIso2(rawCc);
+            if (!cc) return null;
+            const fallbackHub = COUNTRY_DEFAULT_COORDS[cc];
+            const parsedLat = Number(rawLat);
+            const parsedLon = Number(rawLon);
+            const hasValidCoords =
+                Number.isFinite(parsedLat) &&
+                Number.isFinite(parsedLon) &&
+                Math.abs(parsedLat) <= 85 &&
+                Math.abs(parsedLon) <= 180 &&
+                !(parsedLat === 0 && parsedLon === 0);
+
+            return {
+                countryCode: cc,
+                country: rawCountry || ISO2_COUNTRY_NAMES[cc] || cc,
+                city: (rawCity || '').trim() || fallbackHub?.city || 'Dubai',
+                lat: hasValidCoords ? parsedLat : (fallbackHub?.lat ?? 25.2048),
+                lon: hasValidCoords ? parsedLon : (fallbackHub?.lon ?? 55.2708),
+                currency: rawCurrency,
+                distanceUnit: rawUnit === 'mi' || cc === 'US' || cc === 'GB' ? 'mi' : 'km',
+            };
+        };
+
+        // Tier 1: Same-origin Edge / Go ML Geo-Context
+        {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 1400);
+            try {
+                const res = await fetch('/api/gis/context', { signal: ctrl.signal, cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    const resolved = buildValidatedContext(
+                        data?.countryCode,
+                        data?.country,
+                        data?.city,
+                        data?.lat,
+                        data?.lon,
+                        data?.distanceUnit,
+                        data?.currency
+                    );
+                    if (resolved) return resolved;
+                }
+            } catch {
+                // Proceed to Tier 2
+            } finally {
+                clearTimeout(tid);
             }
-        } catch {
-            // Silent fallback
-        } finally {
-            clearTimeout(tid);
         }
-        return null;
+
+        // Tier 2: Direct Client IPv4/IPv6 City Geo (ipwho.is — CORS-friendly, no API key)
+        {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 1400);
+            try {
+                const res = await fetch('https://ipwho.is/', { signal: ctrl.signal, cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.success !== false && data.country_code) {
+                        const resolved = buildValidatedContext(
+                            data.country_code,
+                            data.country,
+                            data.city,
+                            data.latitude,
+                            data.longitude
+                        );
+                        if (resolved) return resolved;
+                    }
+                }
+            } catch {
+                // Proceed to Tier 3
+            } finally {
+                clearTimeout(tid);
+            }
+        }
+
+        // Tier 3: Secondary IP City Geo (ipapi.co)
+        {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 1300);
+            try {
+                const res = await fetch('https://ipapi.co/json/', { signal: ctrl.signal, cache: 'no-store' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data && data.country_code) {
+                        const resolved = buildValidatedContext(
+                            data.country_code,
+                            data.country_name,
+                            data.city,
+                            data.latitude,
+                            data.longitude
+                        );
+                        if (resolved) return resolved;
+                    }
+                }
+            } catch {
+                // Proceed to Tier 4
+            } finally {
+                clearTimeout(tid);
+            }
+        }
+
+        // Tier 4: Deterministic Browser IANA Timezone Hub
+        return this.getInitialTimezoneContext();
     }
 
     /**

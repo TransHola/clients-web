@@ -162,6 +162,7 @@ export function BookingPanel({
   onCountryCodeChange,
   onDistanceUnitChange,
   onMultiDayStoreChange,
+  onAreaContextChange,
 }: {
   onPickupChange?: (loc: any) => void
   onDropoffChange?: (loc: any) => void
@@ -179,14 +180,33 @@ export function BookingPanel({
   onCountryCodeChange?: (cc: string) => void
   onDistanceUnitChange?: (unit: string) => void
   onMultiDayStoreChange?: (store: any[]) => void
+  onAreaContextChange?: (ctx: GeoContext) => void
 }) {
   const router = useRouter()
   const [activeStep, setActiveStep] = React.useState<"search" | "quotation" | "timeline">("search")
 
-  // Global Context
-  const [clientGeoContext, setClientGeoContext] = React.useState<GeoContext>({
-    city: "Dubai", country: "United Arab Emirates", countryCode: "AE", lat: 25.2048, lon: 55.2708
+  // Global Context — initialized synchronously from browser timezone hub so first paint reflects connected region
+  const [clientGeoContext, setClientGeoContext] = React.useState<GeoContext>(() => {
+    const initial = GisClient.getInitialTimezoneContext()
+    return {
+      city: initial.city,
+      country: initial.country,
+      countryCode: initial.countryCode,
+      lat: initial.lat,
+      lon: initial.lon,
+      distanceUnit: initial.distanceUnit,
+    }
   })
+
+  React.useEffect(() => {
+    if (
+      onAreaContextChange &&
+      Number.isFinite(Number(clientGeoContext.lat)) &&
+      Number.isFinite(Number(clientGeoContext.lon))
+    ) {
+      onAreaContextChange(clientGeoContext)
+    }
+  }, [clientGeoContext.city, clientGeoContext.country, clientGeoContext.countryCode, clientGeoContext.lat, clientGeoContext.lon, onAreaContextChange])
 
   React.useEffect(() => {
     if (onCountryCodeChange && clientGeoContext.countryCode) {
@@ -251,20 +271,6 @@ export function BookingPanel({
 
   React.useEffect(() => {
     setMounted(true)
-    fetch('https://ipapi.co/json/')
-      .then(res => res.json())
-      .then(data => {
-        if (data && data.city && data.country_name) {
-          setClientGeoContext({
-            city: data.city,
-            country: data.country_name,
-            countryCode: data.country_code,
-            lat: data.latitude,
-            lon: data.longitude
-          })
-        }
-      })
-      .catch(err => console.warn("IP location fallback failed (likely blocked by browser)", err.message))
   }, [])
 
   // Track original typed addresses for reinstate
@@ -1295,8 +1301,13 @@ export function BookingPanel({
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
         const { latitude: lat, longitude: lon } = pos.coords
+        onUserLocationDetected?.({ lat, lon })
+        const ctrl = new AbortController()
+        const tid = setTimeout(() => ctrl.abort(), 2500)
         try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&accept-language=en`)
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&accept-language=en`, {
+            signal: ctrl.signal,
+          })
           const data = await res.json()
           const address = data.display_name || `${lat.toFixed(5)}, ${lon.toFixed(5)}`
           const loc = { address, coordinate: { lat, lon }, isAutoDetected: !isManual }
@@ -1320,6 +1331,8 @@ export function BookingPanel({
           setPickupValue(address)
           setPickupLoc(loc)
           if (onPickupChange) onPickupChange(loc)
+        } finally {
+          clearTimeout(tid)
         }
       },
       () => { },

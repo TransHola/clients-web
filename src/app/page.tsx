@@ -6,6 +6,8 @@ import { PortalAccessGuard } from "@/components/layout/portal-access-guard"
 import { BookingPanel } from "@/components/booking/booking-panel"
 import { LiveMapWrapper } from "@/components/map/live-map-wrapper"
 import { VehicleDetailsPanel } from "@/components/booking/vehicle-details-panel"
+import { GisClient } from "@/lib/gis-client"
+import type { GeoContext } from "@/components/booking/city-selector-modal"
 import type { PinLocation, StopLocation } from "@/components/map/live-map"
 
 export default function Home() {
@@ -14,26 +16,60 @@ export default function Home() {
   const [returnLoc, setReturnLoc] = React.useState<any>(null)
   const [stops, setStops] = React.useState<StopLocation[]>([])
   const [userLocation, setUserLocation] = React.useState<{ lat: number; lon: number } | null>(null)
+  const [connectedArea, setConnectedArea] = React.useState<GeoContext>(() => {
+    const initial = GisClient.getInitialTimezoneContext()
+    return {
+      city: initial.city,
+      country: initial.country,
+      countryCode: initial.countryCode,
+      lat: initial.lat,
+      lon: initial.lon,
+      distanceUnit: initial.distanceUnit,
+    }
+  })
   const [bookingStep, setBookingStep] = React.useState<"search" | "quotation" | "timeline">("search")
   const [selectedQuote, setSelectedQuote] = React.useState<any | null>(null)
   const [tripType, setTripType] = React.useState<string>("oneway")
   const [shuttleVehicles, setShuttleVehicles] = React.useState<number>(1)
   const [multiDayStore, setMultiDayStore] = React.useState<any[]>([])
-  const [countryCode, setCountryCode] = React.useState<string>("AE")
-  const [distanceUnit, setDistanceUnit] = React.useState<string>("km")
+  const [countryCode, setCountryCode] = React.useState<string>(() => GisClient.getInitialTimezoneContext().countryCode || "AE")
+  const [distanceUnit, setDistanceUnit] = React.useState<string>(() => GisClient.getInitialTimezoneContext().distanceUnit || "km")
 
   // Track the "pinned" (drag-adjusted) locations separately from the typed ones
   const [pickupPinned, setPickupPinned] = React.useState<PinLocation | null>(null)
   const [dropoffPinned, setDropoffPinned] = React.useState<PinLocation | null>(null)
 
-  // Detect user location on mount
+  // Detect user location (Edge/IP area immediately + precise GPS if granted) on mount
   React.useEffect(() => {
-    if (!navigator.geolocation) return
-    navigator.geolocation.getCurrentPosition(
-      (pos) => setUserLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
-      () => {},
-      { timeout: 8000 }
-    )
+    let active = true
+    GisClient.detectEdgeContext()
+      .then((ctx) => {
+        if (!active || !ctx) return
+        setConnectedArea((prev) => ({
+          ...prev,
+          city: ctx.city,
+          country: ctx.country,
+          countryCode: ctx.countryCode,
+          lat: ctx.lat,
+          lon: ctx.lon,
+          distanceUnit: ctx.distanceUnit || prev.distanceUnit,
+        }))
+      })
+      .catch(() => {})
+
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!active) return
+          setUserLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude })
+        },
+        () => {},
+        { timeout: 6000, maximumAge: 60000 }
+      )
+    }
+    return () => {
+      active = false
+    }
   }, [])
 
   // When typed location changes → clear any previous pin adjustment
@@ -124,6 +160,7 @@ export default function Home() {
               onCountryCodeChange={setCountryCode}
               onDistanceUnitChange={setDistanceUnit}
               onMultiDayStoreChange={setMultiDayStore}
+              onAreaContextChange={setConnectedArea}
             />
           </div>
         </div>
@@ -140,6 +177,8 @@ export default function Home() {
               shuttleVehicles={shuttleVehicles}
               multiDayStore={multiDayStore}
               userLocation={userLocation}
+              connectedArea={connectedArea}
+              onUserLocationDetected={setUserLocation}
               countryCode={countryCode}
               distanceUnit={distanceUnit}
               onPickupMoved={handlePickupMoved}

@@ -16,6 +16,8 @@ export const LiveMapWrapper = dynamic(
   shuttleVehicles?: number
   multiDayStore?: any[]
   userLocation?: { lat: number; lon: number } | null
+  connectedArea?: { city?: string; country?: string; countryCode?: string; lat: number; lon: number } | null
+  onUserLocationDetected?: (loc: { lat: number; lon: number }) => void
   onPickupMoved?: (loc: PinLocation) => void
   onDropoffMoved?: (loc: PinLocation) => void
   onStopMoved?: (id: string, loc: PinLocation) => void
