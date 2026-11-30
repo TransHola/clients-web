@@ -170,17 +170,25 @@ export interface ShuttleHudData {
   hasLateReturnNotice: boolean
   choice: {
     hasMidLoopRemainder: boolean
+    activeSelection: 'less' | 'extra' | 'keep_stop' | 'keep_finish' | 'exact'
+    anchorEndTimeFormatted: string
     fitLoops: number
+    currentTargetLoops: number
     lessDiffMins: number
     extraDiffMins: number
     exactLessFinishFormatted: string
     exactExtraFinishFormatted: string
     pickerLessTimeFormatted: string
     pickerExtraTimeFormatted: string
+    prevLoopCount: number | null
+    prevLoopFinishFormatted: string
+    nextLoopCount: number
+    nextLoopFinishFormatted: string
     allOvertimeAllowed: boolean
     onSelectLessDuration: () => void
     onSelectExtraDuration: () => void
     onKeepScheduleSetOvertime: (allow: boolean) => void
+    onSelectExactLoops: (loops: number) => void
   } | null
   staggered: boolean
   manualIntervalMin: number | null

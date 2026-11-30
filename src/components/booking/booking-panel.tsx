@@ -1005,6 +1005,8 @@ export function BookingPanel({
   const [shuttleVehicleEndings, setShuttleVehicleEndings] = React.useState<Record<number, string>>({})
   const [shuttleWaypoints, setShuttleWaypoints] = React.useState<{ id: string, name: string, cumulativeSec: number, cumulativeDistM?: number }[]>([])
   const [shuttleReturnSec, setShuttleReturnSec] = React.useState<number | null>(null)
+  const [shuttleChoiceAnchor, setShuttleChoiceAnchor] = React.useState<{ date: string; time: string } | null>(null)
+  const isHudChoiceUpdatingRef = React.useRef(false)
   const [shuttleRouteMetrics, setShuttleRouteMetrics] = React.useState<{
     isClosedCircuit: boolean
     outboundSec: number
@@ -2125,7 +2127,22 @@ export function BookingPanel({
     setEndDate(finalDate)
     setEndTime(finalTime)
     setAtaAutoFixed(forced)
+    setShuttleChoiceAnchor({ date: finalDate, time: finalTime })
   }
+
+  // Keep shuttleChoiceAnchor synced when endTime initializes or changes outside HUD quick-choice clicks
+  React.useEffect(() => {
+    if (tripType !== 'shuttle' || !endTime) return
+    if (isHudChoiceUpdatingRef.current) {
+      isHudChoiceUpdatingRef.current = false
+      return
+    }
+    const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate || ''
+    setShuttleChoiceAnchor((prev) => {
+      if (!prev) return { date: endDate || activeDate, time: endTime }
+      return { date: endDate || activeDate, time: endTime }
+    })
+  }, [tripType, endTime, endDate, startDate, activeDayIdx, multiDayStore])
 
   const vehicle = getVehicleRecommendation(passengers)
   const _localD = new Date()
@@ -2345,11 +2362,25 @@ export function BookingPanel({
     let choiceObj: ShuttleHudData['choice'] = null
     if (activeDate && startTime && endTime) {
       const staggerOffsetMins = vCount > 1 && shuttleStaggered ? (vCount - 1) * staggerMins : 0
-      const fitLoops = Math.max(1, Math.floor(Math.max(0, simDurMins - staggerOffsetMins) / roundTripMins))
+      const anchorTime = shuttleChoiceAnchor?.time || endTime
+      const anchorDate = shuttleChoiceAnchor?.date || endDate || activeDate
+
+      const [sH, sM] = startTime.split(':').map(Number)
+      const [aH, aM] = anchorTime.split(':').map(Number)
+      const sMin = (sH || 0) * 60 + (sM || 0)
+      let aMin = (aH || 0) * 60 + (aM || 0)
+      if (aMin <= sMin) aMin += 1440
+      if (anchorDate && activeDate && anchorDate > activeDate) {
+        const dDiff = Math.max(1, Math.round((Date.parse(anchorDate) - Date.parse(activeDate)) / 86400000))
+        if (dDiff > 1) aMin += (dDiff - 1) * 1440
+      }
+      const anchorDurMins = Math.max(roundTripMins, aMin - sMin)
+
+      const fitLoops = Math.max(1, Math.floor(Math.max(0, anchorDurMins - staggerOffsetMins) / roundTripMins))
       const lessTotalMins = staggerOffsetMins + fitLoops * roundTripMins
       const extraTotalMins = staggerOffsetMins + (fitLoops + 1) * roundTripMins
-      const lessDiffMins = Math.max(0, simDurMins - lessTotalMins)
-      const extraDiffMins = Math.max(1, extraTotalMins - simDurMins)
+      const lessDiffMins = Math.max(0, anchorDurMins - lessTotalMins)
+      const extraDiffMins = Math.max(1, extraTotalMins - anchorDurMins)
 
       const exactLessFinish = addSecondsToDatetime(activeDate, startTime, lessTotalMins * 60)
       const exactExtraFinish = addSecondsToDatetime(activeDate, startTime, extraTotalMins * 60)
@@ -2359,37 +2390,85 @@ export function BookingPanel({
       const pickerExtraEnd = addSecondsToDatetime(activeDate, startTime, roundedExtraMins * 60)
       const allOvertimeAllowed = Array.from({ length: vCount }).every((_, idx) => shuttleVehicleOvertimes[idx] ?? true)
 
+      const currentTargetLoops = Math.max(1, Math.round(loopsPerBus))
+      const prevLoopCount = currentTargetLoops > 1 ? currentTargetLoops - 1 : null
+      const prevLoopTotalMins = prevLoopCount ? staggerOffsetMins + prevLoopCount * roundTripMins : 0
+      const prevLoopFinish = prevLoopCount ? addSecondsToDatetime(activeDate, startTime, prevLoopTotalMins * 60) : { date: activeDate, time: startTime }
+      const nextLoopCount = currentTargetLoops + 1
+      const nextLoopTotalMins = staggerOffsetMins + nextLoopCount * roundTripMins
+      const nextLoopFinish = addSecondsToDatetime(activeDate, startTime, nextLoopTotalMins * 60)
+
       const applyAllVehicleOvertimes = (allow: boolean) => {
         const next: Record<number, boolean> = {}
         for (let i = 0; i < vCount; i++) next[i] = allow
         setShuttleVehicleOvertimes(next)
       }
 
+      const selectExactLoops = (targetLoops: number) => {
+        const clamped = Math.max(1, Math.min(48, Math.round(targetLoops)))
+        const exactMins = staggerOffsetMins + clamped * roundTripMins
+        const roundedPickerMins = Math.ceil(exactMins / 15) * 15
+        const pickerEnd = addSecondsToDatetime(activeDate, startTime, roundedPickerMins * 60)
+        applyAllVehicleOvertimes(false)
+        setAtaAutoFixed(false)
+        isHudChoiceUpdatingRef.current = true
+        setEndDate(pickerEnd.date)
+        setEndTime(pickerEnd.time)
+      }
+
+      const hasMidLoopRemainder = lessDiffMins > 5
+      let activeSelection: NonNullable<ShuttleHudData['choice']>['activeSelection'] = 'exact'
+      if (hasMidLoopRemainder) {
+        if (endTime === anchorTime && !allOvertimeAllowed) {
+          activeSelection = 'keep_stop'
+        } else if (endTime === anchorTime && allOvertimeAllowed) {
+          activeSelection = 'keep_finish'
+        } else if (currentTargetLoops === fitLoops && !allOvertimeAllowed) {
+          activeSelection = 'less'
+        } else if (currentTargetLoops === fitLoops + 1 && !allOvertimeAllowed) {
+          activeSelection = 'extra'
+        }
+      }
+
       choiceObj = {
-        hasMidLoopRemainder: lessDiffMins > 5,
+        hasMidLoopRemainder,
+        activeSelection,
+        anchorEndTimeFormatted: formatTimeStr(anchorTime),
         fitLoops,
+        currentTargetLoops,
         lessDiffMins,
         extraDiffMins,
         exactLessFinishFormatted: formatTimeStr(exactLessFinish.time),
         exactExtraFinishFormatted: formatTimeStr(exactExtraFinish.time),
         pickerLessTimeFormatted: formatTimeStr(pickerLessEnd.time),
         pickerExtraTimeFormatted: formatTimeStr(pickerExtraEnd.time),
+        prevLoopCount,
+        prevLoopFinishFormatted: prevLoopCount ? formatTimeStr(prevLoopFinish.time) : '',
+        nextLoopCount,
+        nextLoopFinishFormatted: formatTimeStr(nextLoopFinish.time),
         allOvertimeAllowed,
         onSelectLessDuration: () => {
           applyAllVehicleOvertimes(false)
           setAtaAutoFixed(false)
+          isHudChoiceUpdatingRef.current = true
           setEndDate(pickerLessEnd.date)
           setEndTime(pickerLessEnd.time)
         },
         onSelectExtraDuration: () => {
-          applyAllVehicleOvertimes(true)
+          applyAllVehicleOvertimes(false)
           setAtaAutoFixed(false)
+          isHudChoiceUpdatingRef.current = true
           setEndDate(pickerExtraEnd.date)
           setEndTime(pickerExtraEnd.time)
         },
         onKeepScheduleSetOvertime: (allow: boolean) => {
           applyAllVehicleOvertimes(allow)
+          setAtaAutoFixed(false)
+          isHudChoiceUpdatingRef.current = true
+          setEndDate(anchorDate)
+          setEndTime(anchorTime)
         },
+        onSelectExactLoops: selectExactLoops,
       }
     }
 
@@ -2454,6 +2533,7 @@ export function BookingPanel({
     shuttleWaypoints,
     shuttleVehicleEndings,
     shuttleVehicleOvertimes,
+    shuttleChoiceAnchor,
     routeDistance,
     today,
   ])

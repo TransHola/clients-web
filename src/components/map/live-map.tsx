@@ -2304,104 +2304,221 @@ export function LiveMap({
                       </div>
                     </div>
 
-                    {/* Interactive Loop Duration Choice (Less vs Extra Duration) */}
-                    {shuttleHud.choice && (
-                      shuttleHud.choice.hasMidLoopRemainder ? (
+                    {/* Persistent Interactive Shuttle Finish Selector (Never disappears so user can change mind anytime) */}
+                    {shuttleHud.choice && (() => {
+                      const ch = shuttleHud.choice
+                      const isLessActive = ch.activeSelection === "less"
+                      const isExtraActive = ch.activeSelection === "extra"
+                      const isKeepStopActive = ch.activeSelection === "keep_stop"
+                      const isKeepFinishActive = ch.activeSelection === "keep_finish"
+
+                      return (
                         <div style={{ padding: "8px 10px", borderRadius: "10px", background: "#f5f3ff", border: "1px solid #c4b5fd" }}>
                           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", marginBottom: "6px" }}>
                             <span style={{ fontSize: "10px", fontWeight: 800, color: "#4c1d95" }}>
-                              Choose Shuttle Finish ({shuttleHud.selectedEndTimeFormatted} selected)
+                              ⏱️ Shuttle Finish Option {ch.hasMidLoopRemainder ? `(Ref: ${ch.anchorEndTimeFormatted})` : `· Finishes ${shuttleHud.estFleetFinishFormatted}`}
                             </span>
-                          </div>
-                          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
-                            <button
-                              type="button"
-                              onClick={shuttleHud.choice.onSelectLessDuration}
-                              style={{
-                                padding: "5px 7px",
-                                borderRadius: "8px",
-                                border: !shuttleHud.choice.allOvertimeAllowed ? "1.5px solid #6d28d9" : "1px solid #c4b5fd",
-                                background: !shuttleHud.choice.allOvertimeAllowed ? "#6d28d9" : "#ffffff",
-                                color: !shuttleHud.choice.allOvertimeAllowed ? "#ffffff" : "#4c1d95",
-                                cursor: "pointer",
-                                textAlign: "left",
-                              }}
-                            >
-                              <div style={{ fontSize: "10.5px", fontWeight: 800, lineHeight: 1.2 }}>
-                                {shuttleHud.choice.fitLoops} Loop{shuttleHud.choice.fitLoops === 1 ? "" : "s"} · {shuttleHud.choice.pickerLessTimeFormatted}
-                              </div>
-                              <div style={{ fontSize: "9.5px", fontWeight: 600, opacity: 0.88, marginTop: "1px" }}>
-                                -{formatSmartWaitDuration(shuttleHud.choice.lessDiffMins)} shorter
-                              </div>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={shuttleHud.choice.onSelectExtraDuration}
-                              style={{
-                                padding: "5px 7px",
-                                borderRadius: "8px",
-                                border: "1px solid #0f172a",
-                                background: "#0f172a",
-                                color: "#ffffff",
-                                cursor: "pointer",
-                                textAlign: "left",
-                              }}
-                            >
-                              <div style={{ fontSize: "10.5px", fontWeight: 800, lineHeight: 1.2 }}>
-                                {shuttleHud.choice.fitLoops + 1} Loops · {shuttleHud.choice.pickerExtraTimeFormatted}
-                              </div>
-                              <div style={{ fontSize: "9.5px", fontWeight: 600, color: "#cbd5e1", marginTop: "1px" }}>
-                                +{formatSmartWaitDuration(shuttleHud.choice.extraDiffMins)} extra
-                              </div>
-                            </button>
-                          </div>
-                          <div style={{ marginTop: "6px", paddingTop: "5px", borderTop: "1px dashed #ddd6fe", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px", flexWrap: "wrap", fontSize: "9.5px", color: "#5b21b6" }}>
-                            <span style={{ fontWeight: 700 }}>Keep {shuttleHud.selectedEndTimeFormatted}:</span>
-                            <div style={{ display: "inline-flex", background: "#ede9fe", borderRadius: "6px", padding: "1.5px", gap: "2px" }}>
+                            {/* Always-available − / + Loop Stepper */}
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "#ede9fe", padding: "1.5px 5px", borderRadius: "999px" }}>
                               <button
                                 type="button"
-                                onClick={() => shuttleHud.choice?.onKeepScheduleSetOvertime(false)}
+                                disabled={!ch.prevLoopCount}
+                                onClick={() => ch.prevLoopCount && ch.onSelectExactLoops(ch.prevLoopCount)}
+                                title={ch.prevLoopCount ? `Switch to ${ch.prevLoopCount} loops (${ch.prevLoopFinishFormatted})` : "Minimum 1 loop"}
                                 style={{
+                                  width: "16px",
+                                  height: "16px",
+                                  borderRadius: "50%",
                                   border: "none",
-                                  borderRadius: "4px",
-                                  padding: "2px 6px",
-                                  fontSize: "9px",
-                                  fontWeight: 800,
-                                  cursor: "pointer",
-                                  background: !shuttleHud.choice.allOvertimeAllowed ? "#ffffff" : "transparent",
-                                  color: !shuttleHud.choice.allOvertimeAllowed ? "#4c1d95" : "#6d28d9",
-                                  boxShadow: !shuttleHud.choice.allOvertimeAllowed ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+                                  outline: "none",
+                                  background: ch.prevLoopCount ? "#ffffff" : "transparent",
+                                  color: ch.prevLoopCount ? "#5b21b6" : "#a78bfa",
+                                  fontSize: "12px",
+                                  fontWeight: 900,
+                                  lineHeight: 1,
+                                  cursor: ch.prevLoopCount ? "pointer" : "not-allowed",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
                                 }}
                               >
-                                Stop {shuttleHud.choice.exactLessFinishFormatted}
+                                −
                               </button>
+                              <span style={{ fontSize: "9.5px", fontWeight: 800, color: "#4c1d95", padding: "0 2px", whiteSpace: "nowrap" }}>
+                                {ch.currentTargetLoops} {ch.currentTargetLoops === 1 ? "Loop" : "Loops"}
+                              </span>
                               <button
                                 type="button"
-                                onClick={() => shuttleHud.choice?.onKeepScheduleSetOvertime(true)}
+                                onClick={() => ch.onSelectExactLoops(ch.nextLoopCount)}
+                                title={`Switch to ${ch.nextLoopCount} loops (${ch.nextLoopFinishFormatted})`}
                                 style={{
+                                  width: "16px",
+                                  height: "16px",
+                                  borderRadius: "50%",
                                   border: "none",
-                                  borderRadius: "4px",
-                                  padding: "2px 6px",
-                                  fontSize: "9px",
-                                  fontWeight: 800,
+                                  outline: "none",
+                                  background: "#ffffff",
+                                  color: "#5b21b6",
+                                  fontSize: "12px",
+                                  fontWeight: 900,
+                                  lineHeight: 1,
                                   cursor: "pointer",
-                                  background: shuttleHud.choice.allOvertimeAllowed ? "#ffffff" : "transparent",
-                                  color: shuttleHud.choice.allOvertimeAllowed ? "#4c1d95" : "#6d28d9",
-                                  boxShadow: shuttleHud.choice.allOvertimeAllowed ? "0 1px 2px rgba(0,0,0,0.06)" : "none",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
                                 }}
                               >
-                                Finish {formatOrdinal(shuttleHud.choice.fitLoops + 1)} Loop
+                                +
                               </button>
                             </div>
                           </div>
-                        </div>
-                      ) : (
-                        <div style={{ padding: "5px 9px", borderRadius: "8px", background: "#f0fdf4", border: "1px solid #bbf7d0", fontSize: "10px", fontWeight: 700, color: "#15803d", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                          <span>✓ Exact Loop Alignment ({shuttleHud.choice.fitLoops} Loop{shuttleHud.choice.fitLoops === 1 ? "" : "s"})</span>
-                          <span>Finishes {shuttleHud.choice.exactLessFinishFormatted}</span>
+
+                          {ch.hasMidLoopRemainder ? (
+                            <>
+                              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                                <button
+                                  type="button"
+                                  onClick={ch.onSelectLessDuration}
+                                  style={{
+                                    padding: "5.5px 8px",
+                                    borderRadius: "8px",
+                                    outline: "none",
+                                    border: isLessActive ? "1.5px solid #6d28d9" : "1px solid #c4b5fd",
+                                    background: isLessActive ? "#6d28d9" : "#ffffff",
+                                    color: isLessActive ? "#ffffff" : "#4c1d95",
+                                    cursor: "pointer",
+                                    textAlign: "left",
+                                    boxShadow: isLessActive ? "0 2px 6px rgba(109,40,217,0.22)" : "none",
+                                  }}
+                                >
+                                  <div style={{ fontSize: "10.5px", fontWeight: 800, lineHeight: 1.2 }}>
+                                    {isLessActive ? "✓ " : ""}{ch.fitLoops} Loop{ch.fitLoops === 1 ? "" : "s"} · {ch.exactLessFinishFormatted}
+                                  </div>
+                                  <div style={{ fontSize: "9.5px", fontWeight: 600, opacity: 0.9, marginTop: "1px" }}>
+                                    -{formatSmartWaitDuration(ch.lessDiffMins)} shorter
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={ch.onSelectExtraDuration}
+                                  style={{
+                                    padding: "5.5px 8px",
+                                    borderRadius: "8px",
+                                    outline: "none",
+                                    border: isExtraActive ? "1.5px solid #0f172a" : "1px solid #cbd5e1",
+                                    background: isExtraActive ? "#0f172a" : "#ffffff",
+                                    color: isExtraActive ? "#ffffff" : "#0f172a",
+                                    cursor: "pointer",
+                                    textAlign: "left",
+                                    boxShadow: isExtraActive ? "0 2px 6px rgba(15,23,42,0.2)" : "none",
+                                  }}
+                                >
+                                  <div style={{ fontSize: "10.5px", fontWeight: 800, lineHeight: 1.2 }}>
+                                    {isExtraActive ? "✓ " : ""}{ch.fitLoops + 1} Loops · {ch.exactExtraFinishFormatted}
+                                  </div>
+                                  <div style={{ fontSize: "9.5px", fontWeight: 600, color: isExtraActive ? "#cbd5e1" : "#64748b", marginTop: "1px" }}>
+                                    +{formatSmartWaitDuration(ch.extraDiffMins)} extra
+                                  </div>
+                                </button>
+                              </div>
+                              <div style={{ marginTop: "6px", paddingTop: "5px", borderTop: "1px dashed #ddd6fe", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "4px", flexWrap: "wrap", fontSize: "9.5px", color: "#5b21b6" }}>
+                                <span style={{ fontWeight: 700 }}>Keep {ch.anchorEndTimeFormatted}:</span>
+                                <div style={{ display: "inline-flex", background: "#ede9fe", borderRadius: "6px", padding: "1.5px", gap: "2px" }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => ch.onKeepScheduleSetOvertime(false)}
+                                    style={{
+                                      border: "none",
+                                      outline: "none",
+                                      borderRadius: "4px",
+                                      padding: "2px 6px",
+                                      fontSize: "9px",
+                                      fontWeight: 800,
+                                      cursor: "pointer",
+                                      background: isKeepStopActive ? "#ffffff" : "transparent",
+                                      color: isKeepStopActive ? "#4c1d95" : "#6d28d9",
+                                      boxShadow: isKeepStopActive ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                                    }}
+                                  >
+                                    {isKeepStopActive ? "✓ " : ""}Stop {ch.exactLessFinishFormatted}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => ch.onKeepScheduleSetOvertime(true)}
+                                    style={{
+                                      border: "none",
+                                      outline: "none",
+                                      borderRadius: "4px",
+                                      padding: "2px 6px",
+                                      fontSize: "9px",
+                                      fontWeight: 800,
+                                      cursor: "pointer",
+                                      background: isKeepFinishActive ? "#ffffff" : "transparent",
+                                      color: isKeepFinishActive ? "#4c1d95" : "#6d28d9",
+                                      boxShadow: isKeepFinishActive ? "0 1px 2px rgba(0,0,0,0.08)" : "none",
+                                    }}
+                                  >
+                                    {isKeepFinishActive ? "✓ " : ""}Finish {formatOrdinal(ch.fitLoops + 1)} Loop
+                                  </button>
+                                </div>
+                              </div>
+                            </>
+                          ) : (
+                            <div style={{ display: "grid", gridTemplateColumns: ch.prevLoopCount ? "1fr 1fr 1fr" : "1fr 1fr", gap: "5px" }}>
+                              {ch.prevLoopCount && (
+                                <button
+                                  type="button"
+                                  onClick={() => ch.prevLoopCount && ch.onSelectExactLoops(ch.prevLoopCount)}
+                                  style={{
+                                    padding: "5px 6px",
+                                    borderRadius: "7px",
+                                    outline: "none",
+                                    border: "1px solid #c4b5fd",
+                                    background: "#ffffff",
+                                    color: "#4c1d95",
+                                    cursor: "pointer",
+                                    textAlign: "center",
+                                  }}
+                                >
+                                  <div style={{ fontSize: "10px", fontWeight: 800 }}>{ch.prevLoopCount} {ch.prevLoopCount === 1 ? "Loop" : "Loops"}</div>
+                                  <div style={{ fontSize: "9px", fontWeight: 600, color: "#6d28d9" }}>End {ch.prevLoopFinishFormatted}</div>
+                                </button>
+                              )}
+                              <div
+                                style={{
+                                  padding: "5px 6px",
+                                  borderRadius: "7px",
+                                  border: "1.5px solid #6d28d9",
+                                  background: "#6d28d9",
+                                  color: "#ffffff",
+                                  textAlign: "center",
+                                }}
+                              >
+                                <div style={{ fontSize: "10px", fontWeight: 800 }}>✓ {ch.currentTargetLoops} {ch.currentTargetLoops === 1 ? "Loop" : "Loops"}</div>
+                                <div style={{ fontSize: "9px", fontWeight: 600, opacity: 0.92 }}>End {shuttleHud.estFleetFinishFormatted}</div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => ch.onSelectExactLoops(ch.nextLoopCount)}
+                                style={{
+                                  padding: "5px 6px",
+                                  borderRadius: "7px",
+                                  outline: "none",
+                                  border: "1px solid #0f172a",
+                                  background: "#ffffff",
+                                  color: "#0f172a",
+                                  cursor: "pointer",
+                                  textAlign: "center",
+                                }}
+                              >
+                                <div style={{ fontSize: "10px", fontWeight: 800 }}>{ch.nextLoopCount} Loops</div>
+                                <div style={{ fontSize: "9px", fontWeight: 600, color: "#475569" }}>End {ch.nextLoopFinishFormatted}</div>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )
-                    )}
+                    })()}
 
                     {/* Collapsible Vehicle Dispatch Drawer */}
                     <div style={{ borderRadius: "10px", border: "1px solid #e2e8f0", background: "#f8fafc", overflow: "hidden" }}>
@@ -2413,6 +2530,7 @@ export function LiveMap({
                           padding: "7px 10px",
                           background: "transparent",
                           border: "none",
+                          outline: "none",
                           cursor: "pointer",
                           display: "flex",
                           alignItems: "center",
