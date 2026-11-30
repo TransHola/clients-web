@@ -845,7 +845,7 @@ export function BookingPanel({
   const smartGroupWaitThresholds = React.useMemo(() => {
     const pax = Math.max(1, Number(passengers) || 1)
     if (isShuttle) {
-      return { pax, minPickup: 5, minDropoff: 5, minStop: 5, minCharterHrs: 2 }
+      return { pax, minPickup: 1, minDropoff: 1, minStop: 1, defaultPickup: 5, defaultDropoff: 5, defaultStop: 2, minCharterHrs: 2 }
     }
     let minPickup = 10
     let minDropoff = 10
@@ -861,23 +861,23 @@ export function BookingPanel({
     if (airportRe.test(pickupValue || '')) minPickup += 10
     if (airportRe.test(dropoffValue || '')) minDropoff += 5
     const minCharterHrs = pax >= 30 ? 5 : pax >= 8 ? 4 : 2
-    return { pax, minPickup, minDropoff, minStop, minCharterHrs }
+    return { pax, minPickup, minDropoff, minStop, defaultPickup: minPickup, defaultDropoff: minDropoff, defaultStop: Math.max(30, minStop), minCharterHrs }
   }, [passengers, pickupValue, dropoffValue, isShuttle])
 
   React.useEffect(() => {
-    const { minPickup, minDropoff, minStop } = smartGroupWaitThresholds
+    const { minPickup, minDropoff, minStop, defaultPickup, defaultDropoff } = smartGroupWaitThresholds
     if (!isPickupWaitCustom || pickupWaitMin < minPickup) {
-      setPickupWaitMin(minPickup)
+      setPickupWaitMin(defaultPickup)
     }
     if (!isDropoffWaitCustom || dropoffWaitMin < minDropoff) {
-      setDropoffWaitMin(minDropoff)
+      setDropoffWaitMin(defaultDropoff)
     }
     setStops(prev =>
       prev.some(s => (s.stopDurationMin || 0) < minStop)
-        ? prev.map(s => (s.stopDurationMin || 0) < minStop ? { ...s, stopDurationMin: minStop } : s)
+        ? prev.map(s => (s.stopDurationMin || 0) < minStop ? { ...s, stopDurationMin: isShuttle ? 2 : minStop } : s)
         : prev
     )
-  }, [smartGroupWaitThresholds, isPickupWaitCustom, isDropoffWaitCustom])
+  }, [smartGroupWaitThresholds, isPickupWaitCustom, isDropoffWaitCustom, isShuttle])
   const [shuttleTotalSec, setShuttleTotalSec] = React.useState<number | null>(null)
   const [shuttleLoading, setShuttleLoading] = React.useState(false)
   const [manualShuttleInterval, setManualShuttleInterval] = React.useState<number | null>(null)
@@ -1240,7 +1240,7 @@ export function BookingPanel({
         id: Date.now().toString(),
         address: '',
         loc: null,
-        stopDurationMin: Math.max(30, smartGroupWaitThresholds.minStop),
+        stopDurationMin: isShuttle ? 2 : Math.max(30, smartGroupWaitThresholds.minStop),
         waitConfirmed: true,
         isManualWait: false,
       },
@@ -1512,7 +1512,7 @@ export function BookingPanel({
           String(pickupLoc.address || '').trim().toLowerCase() === String(dropoffLoc.address || '').trim().toLowerCase()))
     )
 
-    if (tripType === 'roundtrip' && roundTripMode === 'continuous' && waypoints.length >= 2 && !isLoopSameOriginDest) {
+    if (((tripType === 'roundtrip' && roundTripMode === 'continuous') || tripType === 'shuttle') && waypoints.length >= 2 && !isLoopSameOriginDest) {
       waypoints.push(pickupLoc?.coordinate)
     }
 
@@ -1594,9 +1594,9 @@ export function BookingPanel({
         let cumulativeWps = [];
 
         // Fetch each leg sequentially (Origin -> Stops -> Destination)
-        // Shuttle stops use quick loop boarding (5m origin turnaround + per-stop boarding wait)
-        const originTurnaroundSec = 5 * 60;
-        let totalSec = originTurnaroundSec;
+        // Non-stop Round-Trip Shuttle: default 5 min at Start/End and 2 min at Stops
+        const startWaitSec = Math.max(1, pickupWaitMin || 5) * 60;
+        let totalSec = startWaitSec;
         for (let i = 0; i < waypoints.length - 1; i++) {
           const result = await GisClient.getRoute([waypoints[i], waypoints[i + 1]], 'driving')
           const route = result?.routes?.[0] ?? result?.route ?? result
@@ -1604,15 +1604,13 @@ export function BookingPanel({
           totalSec += Math.ceil(legSec * 1.15) // 15% traffic buffer per leg
 
           if (i < stops.length) {
-            const stopWaitMin = stops[i]?.isManualWait ? (stops[i]?.stopDurationMin ?? 10) : Math.min(15, stops[i]?.stopDurationMin ?? 10);
+            const stopWaitMin = Math.max(1, stops[i]?.stopDurationMin ?? 2);
             totalSec += stopWaitMin * 60;
             const wpId = stops[i].id;
             const wpName = stops[i].loc?.address?.split(',')[0] || `Stop ${i + 1}`;
             cumulativeWps.push({ id: wpId, name: wpName, cumulativeSec: totalSec });
           }
         }
-        setShuttleWaypoints(cumulativeWps);
-        setShuttleTotalSec(totalSec)
 
         // Check if Origin and Destination are already the same location (closed shuttle circuit)
         const firstWp = waypoints[0]
@@ -1622,12 +1620,17 @@ export function BookingPanel({
           Math.abs(Number(firstWp.lon) - Number(lastWp.lon)) < 0.0012
 
         if (isClosedCircuit) {
-          // Outbound chain already returned to Origin — no duplicate return leg
+          // Outbound chain already returned to Origin; include any extra destination dwell beyond start dwell
+          const extraHubSec = Math.max(0, ((dropoffWaitMin || 5) - (pickupWaitMin || 5)) * 60)
+          setShuttleWaypoints(cumulativeWps)
+          setShuttleTotalSec(totalSec + extraHubSec)
           setShuttleReturnSec(0)
         } else {
-          // Fetch Return Leg (Destination -> Origin)
-          const destTurnaroundMin = isDropoffWaitCustom ? dropoffWaitMin : Math.min(10, dropoffWaitMin || 10);
-          let returnSec = destTurnaroundMin * 60;
+          setShuttleWaypoints(cumulativeWps)
+          setShuttleTotalSec(totalSec)
+          // Fetch Non-Stop Return Leg (Destination [5m default] -> Origin)
+          const endWaitSec = Math.max(1, dropoffWaitMin || 5) * 60
+          let returnSec = endWaitSec
           const retResult = await GisClient.getRoute([lastWp, firstWp], 'driving')
           const retRoute = retResult?.routes?.[0] ?? retResult?.route ?? retResult
           const retLegSec: number = retRoute?.duration ?? retRoute?.legs?.[0]?.duration ?? 0
@@ -1966,18 +1969,18 @@ export function BookingPanel({
       targetDate = `${nextDay.getFullYear()}-${String(nextDay.getMonth() + 1).padStart(2, '0')}-${String(nextDay.getDate()).padStart(2, '0')}`;
     }
 
-    let fleetMinRequiredSec = shuttleTotalSec;
+    const oneWayMins = Math.ceil(shuttleTotalSec / 60);
+    const returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
+    const roundTripMins = oneWayMins + returnMins;
+    let fleetMinRequiredMins = roundTripMins;
     if (shuttleVehicles > 1) {
-      let oneWayMins = Math.ceil(shuttleTotalSec / 60);
-      let returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
-      let roundTripMins = oneWayMins + returnMins;
       let staggerMins = manualShuttleInterval || (shuttleStaggered ? Math.ceil(roundTripMins / shuttleVehicles) : 0);
-      fleetMinRequiredSec = shuttleTotalSec + ((shuttleVehicles - 1) * staggerMins * 60);
+      fleetMinRequiredMins = roundTripMins + ((shuttleVehicles - 1) * staggerMins);
     }
+    const roundedMinLoopMins = Math.ceil(fleetMinRequiredMins / 15) * 15;
+    const minEnd = addSecondsToDatetime(activeDate, startTime, roundedMinLoopMins * 60)
 
-    const minEnd = addSecondsToDatetime(activeDate, startTime, fleetMinRequiredSec)
-
-    // Unconditionally ensure end bounds can never bypass the absolute shuttle physics minimum
+    // Ensure End Time is at least 1 complete non-stop round-trip shuttle loop
     if (!endDate || !endTime || isEndBeforeAta(targetDate, endTime, minEnd.date, minEnd.time)) {
       setEndDate(minEnd.date)
       setEndTime(minEnd.time)
@@ -2028,7 +2031,11 @@ export function BookingPanel({
         finalDate = activeDate;
       }
 
-      const minEnd = addSecondsToDatetime(activeDate, startTime, shuttleTotalSec)
+      const oneWayMins = Math.ceil(shuttleTotalSec / 60);
+      const returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
+      const fullLoopMins = oneWayMins + returnMins;
+      const roundedMinLoopMins = Math.ceil(fullLoopMins / 15) * 15;
+      const minEnd = addSecondsToDatetime(activeDate, startTime, roundedMinLoopMins * 60)
       if (isEndBeforeAta(finalDate, finalTime, minEnd.date, minEnd.time)) {
         finalDate = minEnd.date;
         finalTime = minEnd.time;
@@ -2686,7 +2693,16 @@ export function BookingPanel({
                     </div>
                   </button>
 
-                  <button onClick={() => { setShowReturn(false); setIsShuttle(true); setHasSelectedTripType(true); }} style={{ padding: '24px', borderRadius: '20px', background: 'white', border: '2px solid #e2e8f0', textAlign: 'left', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 6px rgba(0,0,0,0.02)', display: 'flex', alignItems: 'center', gap: '16px' }}>
+                  <button onClick={() => {
+                    setShowReturn(false);
+                    setIsShuttle(true);
+                    setHasSelectedTripType(true);
+                    setIsPickupWaitCustom(false);
+                    setIsDropoffWaitCustom(false);
+                    setPickupWaitMin(5);
+                    setDropoffWaitMin(5);
+                    setStops(prev => prev.map(s => ({ ...s, stopDurationMin: 2, isManualWait: false })));
+                  }} style={{ padding: '24px', borderRadius: '20px', background: 'white', border: '2px solid #e2e8f0', textAlign: 'left', cursor: 'pointer', transition: 'all 0.2s', boxShadow: '0 4px 6px rgba(0,0,0,0.02)', display: 'flex', alignItems: 'center', gap: '16px' }}>
                     <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: '#ecfdf5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#059669', fontSize: '24px', flexShrink: 0 }}>↺</div>
                     <div>
                       <h3 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>Shuttle Service</h3>
@@ -2705,9 +2721,9 @@ export function BookingPanel({
                       setIsShuttle(false)
                       setEndDate('')
                       setEndTime('')
-                      // Reset Round-Trip auto-split excursion waits back to standard transfer stop waits
+                      setIsPickupWaitCustom(false)
+                      setIsDropoffWaitCustom(false)
                       setStops(prev => prev.map(s => s.isManualWait ? s : { ...s, stopDurationMin: 15, isManualWait: false }))
-                      if (!isDropoffWaitCustom) setDropoffWaitMin(15)
                     }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
@@ -2728,6 +2744,8 @@ export function BookingPanel({
                       setShowReturn(true)
                       setIsShuttle(false)
                       setRoundTripMode('continuous')
+                      setIsPickupWaitCustom(false)
+                      setIsDropoffWaitCustom(false)
                     }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
@@ -2747,16 +2765,18 @@ export function BookingPanel({
                     onClick={() => {
                       setIsShuttle(true)
                       setShowReturn(false)
-                      // Carry over vehicle count from passenger group if user already unlocked the form
                       if (!shuttleVehicleInput.trim() && passengerInput.trim()) {
                         const paxCount = Math.max(1, parseInt(passengerInput, 10) || 1)
                         const recVehicles = Math.max(1, Math.ceil(paxCount / 56))
                         setShuttleVehicles(recVehicles)
                         setShuttleVehicleInput(String(recVehicles))
                       }
-                      // Reset multi-hour Round-Trip auto-split waits to brisk 10-min Shuttle boarding stops
-                      setStops(prev => prev.map(s => s.isManualWait ? s : { ...s, stopDurationMin: 10, isManualWait: false }))
-                      if (!isDropoffWaitCustom) setDropoffWaitMin(10)
+                      // Non-stop Round-Trip Shuttle defaults: 5 min at Start/End, 2 min at Stops
+                      setIsPickupWaitCustom(false)
+                      setIsDropoffWaitCustom(false)
+                      setPickupWaitMin(5)
+                      setDropoffWaitMin(5)
+                      setStops(prev => prev.map(s => ({ ...s, stopDurationMin: 2, isManualWait: false })))
                     }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
@@ -3339,6 +3359,173 @@ export function BookingPanel({
                         )}
                       </div>
 
+                      {/* Smart Non-Stop Round-Trip Shuttle Duration Choice Assistant (Less vs. Extra Duration) */}
+                      {tripType === 'shuttle' && shuttleTotalSec && startTime && endTime && (() => {
+                        const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate;
+                        if (!activeDate) return null;
+
+                        const oneWayMins = Math.ceil(shuttleTotalSec / 60);
+                        const returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
+                        const fullLoopMins = Math.max(5, oneWayMins + returnMins);
+                        const staggerMins = manualShuttleInterval || (shuttleStaggered && shuttleVehicles > 1 ? Math.ceil(fullLoopMins / shuttleVehicles) : 0);
+                        const staggerOffsetMins = shuttleVehicles > 1 && shuttleStaggered ? (shuttleVehicles - 1) * staggerMins : 0;
+
+                        const [sH, sM] = startTime.split(':').map(Number);
+                        const [eH, eM] = endTime.split(':').map(Number);
+                        const startMins = (sH || 0) * 60 + (sM || 0);
+                        let endMins = (eH || 0) * 60 + (eM || 0);
+                        if (endMins <= startMins) endMins += 1440;
+                        const selectedMins = Math.max(0, endMins - startMins);
+
+                        const fitLoops = Math.max(1, Math.floor(Math.max(0, selectedMins - staggerOffsetMins) / fullLoopMins));
+                        const lessTotalMins = staggerOffsetMins + fitLoops * fullLoopMins;
+                        const extraTotalMins = staggerOffsetMins + (fitLoops + 1) * fullLoopMins;
+
+                        const lessDiffMins = Math.max(0, selectedMins - lessTotalMins);
+                        const extraDiffMins = Math.max(1, extraTotalMins - selectedMins);
+
+                        const exactLessFinish = addSecondsToDatetime(activeDate, startTime, lessTotalMins * 60);
+                        const exactExtraFinish = addSecondsToDatetime(activeDate, startTime, extraTotalMins * 60);
+
+                        const roundedLessMins = Math.ceil(lessTotalMins / 15) * 15;
+                        const roundedExtraMins = Math.ceil(extraTotalMins / 15) * 15;
+                        const pickerLessEnd = addSecondsToDatetime(activeDate, startTime, roundedLessMins * 60);
+                        const pickerExtraEnd = addSecondsToDatetime(activeDate, startTime, roundedExtraMins * 60);
+
+                        const allOvertimeAllowed = Array.from({ length: Math.max(1, shuttleVehicles) }).every((_, idx) => shuttleVehicleOvertimes[idx] ?? true);
+
+                        const applyAllVehicleOvertimes = (allow: boolean) => {
+                          const next: Record<number, boolean> = {};
+                          for (let i = 0; i < Math.max(1, shuttleVehicles); i++) {
+                            next[i] = allow;
+                          }
+                          setShuttleVehicleOvertimes(next);
+                        };
+
+                        if (ataAutoFixed) {
+                          return (
+                            <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', fontSize: '11px', color: '#1e3a8a', lineHeight: 1.45 }}>
+                              <div style={{ fontWeight: 800, color: '#1e40af', marginBottom: '2px' }}>
+                                ⚡ Minimum 1 Round-Trip Shuttle Loop Required ({formatTimeStr(endTime)})
+                              </div>
+                              <div>
+                                1 complete non-stop shuttle loop takes <b>{formatSmartWaitDuration(fullLoopMins)}</b> ({formatSmartWaitDuration(pickupWaitMin)} Start/End · {stops.length > 0 ? `${formatSmartWaitDuration(stops[0]?.stopDurationMin ?? 2)} Stops` : 'direct loop'}), so End Time was adjusted to {formatTimeStr(endTime)}.
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        if (lessDiffMins <= 5) {
+                          return (
+                            <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '12px', background: '#f5f3ff', border: '1px solid #ddd6fe', fontSize: '11px', color: '#4c1d95', lineHeight: 1.45 }}>
+                              <div style={{ fontWeight: 800, marginBottom: '2px' }}>
+                                ↺ Non-Stop Shuttle Active · {fitLoops} Full Round-Trip Loop{fitLoops > 1 ? 's' : ''} ({formatSmartWaitDuration(fullLoopMins)} / loop)
+                              </div>
+                              <div style={{ color: '#5b21b6' }}>
+                                Continuous non-stop loops ({formatSmartWaitDuration(pickupWaitMin)} Start/End{stops.length > 0 ? ` · ${formatSmartWaitDuration(stops[0]?.stopDurationMin ?? 2)} Stops` : ''}) finish right on schedule at <b>{formatTimeStr(exactLessFinish.time)}</b>.
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '12px', background: '#f5f3ff', border: '1.5px solid #c4b5fd', fontSize: '11px', color: '#3b0764', lineHeight: 1.45 }}>
+                            <div style={{ fontWeight: 800, color: '#5b21b6', marginBottom: '3px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                              <span>↺ Non-Stop Shuttle Loop Choice ({formatSmartWaitDuration(fullLoopMins)} / loop)</span>
+                              <span style={{ fontSize: '10px', fontWeight: 700, color: '#6d28d9', background: '#ede9fe', padding: '1px 7px', borderRadius: '999px' }}>
+                                {formatSmartWaitDuration(pickupWaitMin)} Start/End{stops.length > 0 ? ` · ${formatSmartWaitDuration(stops[0]?.stopDurationMin ?? 2)} Stops` : ''}
+                              </span>
+                            </div>
+                            <div style={{ color: '#4c1d95', marginBottom: '8px' }}>
+                              Continuous non-stop shuttling completes <b>{fitLoops} loop{fitLoops > 1 ? 's' : ''}</b> by <b>{formatTimeStr(exactLessFinish.time)}</b> (<b>{formatSmartWaitDuration(lessDiffMins)} less</b>) or <b>{fitLoops + 1} loops</b> by <b>{formatTimeStr(exactExtraFinish.time)}</b> (<b>+{formatSmartWaitDuration(extraDiffMins)} extra</b>). Choose your preferred finish:
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  applyAllVehicleOvertimes(false);
+                                  setAtaAutoFixed(false);
+                                  setEndDate(pickerLessEnd.date);
+                                  setEndTime(pickerLessEnd.time);
+                                }}
+                                style={{
+                                  padding: '5px 10px',
+                                  borderRadius: '8px',
+                                  border: !allOvertimeAllowed ? '1.5px solid #6d28d9' : '1px solid #c4b5fd',
+                                  background: !allOvertimeAllowed ? '#6d28d9' : '#ffffff',
+                                  color: !allOvertimeAllowed ? '#ffffff' : '#5b21b6',
+                                  fontSize: '10.5px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Less Duration · {formatTimeStr(pickerLessEnd.time)} (-{formatSmartWaitDuration(lessDiffMins)} · {fitLoops} Loop{fitLoops > 1 ? 's' : ''})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  applyAllVehicleOvertimes(true);
+                                  setAtaAutoFixed(false);
+                                  setEndDate(pickerExtraEnd.date);
+                                  setEndTime(pickerExtraEnd.time);
+                                }}
+                                style={{
+                                  padding: '5px 10px',
+                                  borderRadius: '8px',
+                                  border: '1px solid #0f172a',
+                                  background: '#0f172a',
+                                  color: '#ffffff',
+                                  fontSize: '10.5px',
+                                  fontWeight: 800,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Extra Duration · {formatTimeStr(pickerExtraEnd.time)} (+{formatSmartWaitDuration(extraDiffMins)} · {fitLoops + 1} Loops)
+                              </button>
+                            </div>
+                            <div style={{ marginTop: '7px', paddingTop: '6px', borderTop: '1px dashed #ddd6fe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap', fontSize: '10px', color: '#5b21b6' }}>
+                              <span>Keep <b>{formatTimeStr(endTime)}</b> selected:</span>
+                              <div style={{ display: 'inline-flex', background: '#ede9fe', borderRadius: '6px', padding: '2px', gap: '2px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => applyAllVehicleOvertimes(false)}
+                                  style={{
+                                    border: 'none',
+                                    borderRadius: '4px',
+                                    padding: '2px 7px',
+                                    fontSize: '9.5px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                    background: !allOvertimeAllowed ? '#ffffff' : 'transparent',
+                                    color: !allOvertimeAllowed ? '#5b21b6' : '#6d28d9',
+                                    boxShadow: !allOvertimeAllowed ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                                  }}
+                                >
+                                  Stop at {formatTimeStr(exactLessFinish.time)} (No Extra)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => applyAllVehicleOvertimes(true)}
+                                  style={{
+                                    border: 'none',
+                                    borderRadius: '4px',
+                                    padding: '2px 7px',
+                                    fontSize: '9.5px',
+                                    fontWeight: 800,
+                                    cursor: 'pointer',
+                                    background: allOvertimeAllowed ? '#ffffff' : 'transparent',
+                                    color: allOvertimeAllowed ? '#5b21b6' : '#6d28d9',
+                                    boxShadow: allOvertimeAllowed ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
+                                  }}
+                                >
+                                  Finish {fitLoops + 1}th Loop (+{formatSmartWaitDuration(extraDiffMins)})
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {/* Smart Proactive Charter Schedule & Auto-Split Stop Wait Assistant */}
                       {(() => {
                         if (!routeDuration || !startTime || !endTime || (tripType !== 'roundtrip' && tripType !== 'multi-day')) return null;
@@ -3578,23 +3765,21 @@ export function BookingPanel({
                         />
                       </div>
 
-                      {/* Pickup Wait Time Controls inline */}
-                      {tripType !== 'shuttle' && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '8px' }}>
-                          <SmartWaitStepper
-                            valueMin={pickupWaitMin}
-                            minFloor={smartGroupWaitThresholds.minPickup}
-                            maxCeil={720}
-                            ariaLabel="Pickup boarding wait duration"
-                            onChange={(newMin) => {
-                              const minP = smartGroupWaitThresholds.minPickup;
-                              const validNewMin = Math.min(720, Math.max(minP, newMin));
-                              setIsPickupWaitCustom(validNewMin > minP);
-                              setPickupWaitMin(validNewMin);
-                            }}
-                          />
-                        </div>
-                      )}
+                      {/* Pickup Wait Time Controls inline (5 min default on Shuttle, group boarding min on One Way / Round Trip) */}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '8px' }}>
+                        <SmartWaitStepper
+                          valueMin={pickupWaitMin}
+                          minFloor={smartGroupWaitThresholds.minPickup}
+                          maxCeil={720}
+                          ariaLabel="Pickup boarding wait duration"
+                          onChange={(newMin) => {
+                            const minP = smartGroupWaitThresholds.minPickup;
+                            const validNewMin = Math.min(720, Math.max(minP, newMin));
+                            setIsPickupWaitCustom(validNewMin !== smartGroupWaitThresholds.defaultPickup);
+                            setPickupWaitMin(validNewMin);
+                          }}
+                        />
+                      </div>
                     </div>
 
                     {/* Pickup Depart Message */}
@@ -3620,7 +3805,7 @@ export function BookingPanel({
                                     Arrive {formatTimeStr(activeTimeStr)}
                                   </span>
                                   <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 700, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '1px 7px', borderRadius: '999px' }}>
-                                    ⏱ {formatHumanWaitLabel(pickupWaitMin)} Boarding ({smartGroupWaitThresholds.pax} Pax)
+                                    ⏱ {formatHumanWaitLabel(pickupWaitMin)} {tripType === 'shuttle' ? 'Start Turnaround' : `Boarding (${smartGroupWaitThresholds.pax} Pax)`}
                                   </span>
                                   <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700 }}>
                                     Depart {formatTimeStr(result.time)}{daySuffix}
@@ -3712,7 +3897,7 @@ export function BookingPanel({
                                   </span>
                                 )}
                                 <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 800, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '1px 7px', borderRadius: '999px' }}>
-                                  ⏱ Stop Wait: {formatHumanWaitLabel(stop.stopDurationMin)}{stop.isManualWait ? '' : ' · Auto-split'}
+                                  ⏱ Stop Wait: {formatHumanWaitLabel(stop.stopDurationMin)}{stop.isManualWait || tripType === 'one-way' || tripType === 'shuttle' ? '' : ' · Auto-split'}
                                 </span>
                                 {stop.loc && legInfo?.departEta && (
                                   <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700 }}>

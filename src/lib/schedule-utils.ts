@@ -43,13 +43,17 @@ export function stepSmartWaitDuration(
   let next = cur
 
   if (dir > 0) {
-    if (cur < 60) {
+    if (cur < 10) {
+      next = cur + 1
+    } else if (cur < 60) {
       next = Math.min(60, Math.floor(cur / 5) * 5 + 5)
     } else {
       next = Math.floor(cur / 30) * 30 + 30
     }
   } else {
-    if (cur <= 60) {
+    if (cur <= 10) {
+      next = cur - 1
+    } else if (cur <= 60) {
       next = Math.ceil(cur / 5) * 5 - 5
     } else {
       next = Math.max(60, Math.ceil(cur / 30) * 30 - 30)

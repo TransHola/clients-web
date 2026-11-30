@@ -16,7 +16,7 @@ interface SmartWaitStepperProps {
   ariaLabel?: string
 }
 
-const PRESET_MINUTES = [15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 360]
+const PRESET_MINUTES = [2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 360]
 
 export function SmartWaitStepper({
   valueMin,
