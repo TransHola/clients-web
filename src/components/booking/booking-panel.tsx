@@ -279,6 +279,7 @@ export function BookingPanel({
   const [passengerInput, setPassengerInput] = React.useState("")
   const [shuttleVehicles, setShuttleVehicles] = React.useState(1)
   const [shuttleVehicleInput, setShuttleVehicleInput] = React.useState("")
+  const [isShuttle, setIsShuttle] = React.useState(false)
   const paxInputRef = React.useRef<HTMLInputElement>(null)
   const [isDatePopoverOpen, setIsDatePopoverOpen] = React.useState(false)
   const [pulseField, setPulseField] = React.useState<"pax" | "date" | null>(null)
@@ -843,6 +844,9 @@ export function BookingPanel({
 
   const smartGroupWaitThresholds = React.useMemo(() => {
     const pax = Math.max(1, Number(passengers) || 1)
+    if (isShuttle) {
+      return { pax, minPickup: 5, minDropoff: 5, minStop: 5, minCharterHrs: 2 }
+    }
     let minPickup = 10
     let minDropoff = 10
     let minStop = 10
@@ -858,7 +862,7 @@ export function BookingPanel({
     if (airportRe.test(dropoffValue || '')) minDropoff += 5
     const minCharterHrs = pax >= 30 ? 5 : pax >= 8 ? 4 : 2
     return { pax, minPickup, minDropoff, minStop, minCharterHrs }
-  }, [passengers, pickupValue, dropoffValue])
+  }, [passengers, pickupValue, dropoffValue, isShuttle])
 
   React.useEffect(() => {
     const { minPickup, minDropoff, minStop } = smartGroupWaitThresholds
@@ -974,7 +978,6 @@ export function BookingPanel({
   const [activeDayIdx, setActiveDayIdx] = React.useState(0)
   const isSwappingRef = React.useRef(false)
 
-  const [isShuttle, setIsShuttle] = React.useState(false)
   const [shuttleStaggered, setShuttleStaggered] = React.useState(true)
   const [shuttleVehicleOvertimes, setShuttleVehicleOvertimes] = React.useState<Record<number, boolean>>({})
   const [shuttleVehicleEndings, setShuttleVehicleEndings] = React.useState<Record<number, string>>({})
@@ -1591,7 +1594,9 @@ export function BookingPanel({
         let cumulativeWps = [];
 
         // Fetch each leg sequentially (Origin -> Stops -> Destination)
-        let totalSec = pickupWaitMin * 60; // Initial wait at origin
+        // Shuttle stops use quick loop boarding (5m origin turnaround + per-stop boarding wait)
+        const originTurnaroundSec = 5 * 60;
+        let totalSec = originTurnaroundSec;
         for (let i = 0; i < waypoints.length - 1; i++) {
           const result = await GisClient.getRoute([waypoints[i], waypoints[i + 1]], 'driving')
           const route = result?.routes?.[0] ?? result?.route ?? result
@@ -1599,7 +1604,8 @@ export function BookingPanel({
           totalSec += Math.ceil(legSec * 1.15) // 15% traffic buffer per leg
 
           if (i < stops.length) {
-            totalSec += (stops[i]?.stopDurationMin ?? 0) * 60;
+            const stopWaitMin = stops[i]?.isManualWait ? (stops[i]?.stopDurationMin ?? 10) : Math.min(15, stops[i]?.stopDurationMin ?? 10);
+            totalSec += stopWaitMin * 60;
             const wpId = stops[i].id;
             const wpName = stops[i].loc?.address?.split(',')[0] || `Stop ${i + 1}`;
             cumulativeWps.push({ id: wpId, name: wpName, cumulativeSec: totalSec });
@@ -1608,13 +1614,26 @@ export function BookingPanel({
         setShuttleWaypoints(cumulativeWps);
         setShuttleTotalSec(totalSec)
 
-        // Fetch Return Leg (Destination -> Origin)
-        let returnSec = dropoffWaitMin * 60; // Wait at destination before returning
-        const retResult = await GisClient.getRoute([waypoints[waypoints.length - 1], waypoints[0]], 'driving')
-        const retRoute = retResult?.routes?.[0] ?? retResult?.route ?? retResult
-        const retLegSec: number = retRoute?.duration ?? retRoute?.legs?.[0]?.duration ?? 0
-        returnSec += Math.ceil(retLegSec * 1.15)
-        setShuttleReturnSec(returnSec)
+        // Check if Origin and Destination are already the same location (closed shuttle circuit)
+        const firstWp = waypoints[0]
+        const lastWp = waypoints[waypoints.length - 1]
+        const isClosedCircuit =
+          Math.abs(Number(firstWp.lat) - Number(lastWp.lat)) < 0.0012 &&
+          Math.abs(Number(firstWp.lon) - Number(lastWp.lon)) < 0.0012
+
+        if (isClosedCircuit) {
+          // Outbound chain already returned to Origin — no duplicate return leg
+          setShuttleReturnSec(0)
+        } else {
+          // Fetch Return Leg (Destination -> Origin)
+          const destTurnaroundMin = isDropoffWaitCustom ? dropoffWaitMin : Math.min(10, dropoffWaitMin || 10);
+          let returnSec = destTurnaroundMin * 60;
+          const retResult = await GisClient.getRoute([lastWp, firstWp], 'driving')
+          const retRoute = retResult?.routes?.[0] ?? retResult?.route ?? retResult
+          const retLegSec: number = retRoute?.duration ?? retRoute?.legs?.[0]?.duration ?? 0
+          returnSec += Math.ceil(retLegSec * 1.15)
+          setShuttleReturnSec(returnSec)
+        }
 
       } catch {
         setShuttleTotalSec(null)
@@ -1950,7 +1969,7 @@ export function BookingPanel({
     let fleetMinRequiredSec = shuttleTotalSec;
     if (shuttleVehicles > 1) {
       let oneWayMins = Math.ceil(shuttleTotalSec / 60);
-      let returnMins = Math.ceil((shuttleReturnSec || shuttleTotalSec || 0) / 60);
+      let returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
       let roundTripMins = oneWayMins + returnMins;
       let staggerMins = manualShuttleInterval || (shuttleStaggered ? Math.ceil(roundTripMins / shuttleVehicles) : 0);
       fleetMinRequiredSec = shuttleTotalSec + ((shuttleVehicles - 1) * staggerMins * 60);
@@ -2686,6 +2705,9 @@ export function BookingPanel({
                       setIsShuttle(false)
                       setEndDate('')
                       setEndTime('')
+                      // Reset Round-Trip auto-split excursion waits back to standard transfer stop waits
+                      setStops(prev => prev.map(s => s.isManualWait ? s : { ...s, stopDurationMin: 15, isManualWait: false }))
+                      if (!isDropoffWaitCustom) setDropoffWaitMin(15)
                     }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
@@ -2725,6 +2747,16 @@ export function BookingPanel({
                     onClick={() => {
                       setIsShuttle(true)
                       setShowReturn(false)
+                      // Carry over vehicle count from passenger group if user already unlocked the form
+                      if (!shuttleVehicleInput.trim() && passengerInput.trim()) {
+                        const paxCount = Math.max(1, parseInt(passengerInput, 10) || 1)
+                        const recVehicles = Math.max(1, Math.ceil(paxCount / 56))
+                        setShuttleVehicles(recVehicles)
+                        setShuttleVehicleInput(String(recVehicles))
+                      }
+                      // Reset multi-hour Round-Trip auto-split waits to brisk 10-min Shuttle boarding stops
+                      setStops(prev => prev.map(s => s.isManualWait ? s : { ...s, stopDurationMin: 10, isManualWait: false }))
+                      if (!isDropoffWaitCustom) setDropoffWaitMin(10)
                     }}
                     style={{
                       display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
@@ -3073,14 +3105,22 @@ export function BookingPanel({
                     )}
                   </div>
 
-                  {tripType === 'shuttle' && shuttleTotalSec && shuttleVehicles > 0 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 10px', borderRadius: '8px', background: '#f5f3ff', border: '1px solid #ddd6fe', marginTop: '12px' }}>
-                      <span style={{ fontSize: '13px' }}>⚡</span>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#5b21b6' }}>
-                        Tightest loop: ~{Math.ceil(shuttleTotalSec / 60)} min between pickups with {shuttleVehicles} vehicle{shuttleVehicles > 1 ? 's' : ''}
-                      </span>
-                    </div>
-                  )}
+                  {tripType === 'shuttle' && hasEnteredValidPax && shuttleTotalSec && shuttleVehicles > 0 && (() => {
+                    const oneWayMins = Math.ceil(shuttleTotalSec / 60);
+                    const returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
+                    const fullLoopMins = oneWayMins + returnMins;
+                    const headwayMins = Math.max(2, Math.ceil(fullLoopMins / shuttleVehicles));
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '7px 10px', borderRadius: '8px', background: '#f5f3ff', border: '1px solid #ddd6fe', marginTop: '12px' }}>
+                        <span style={{ fontSize: '13px' }}>⚡</span>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#5b21b6' }}>
+                          {shuttleVehicles > 1
+                            ? `Tightest loop: ~${formatSmartWaitDuration(headwayMins)} between pickups with ${shuttleVehicles} vehicles`
+                            : `Tightest loop: ~${formatSmartWaitDuration(fullLoopMins)} per full loop with 1 vehicle`}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   {/* Daily Tabs Row */}
                   {(multiDayStore.length > 1 || (!isShuttle && startDate)) && (
@@ -4014,7 +4054,7 @@ export function BookingPanel({
                                 const actDate = multiDayStore[activeDayIdx]?.dateStr || startDate;
                                 let simDurMins = 0;
                                 let oneWayMins = Math.ceil(shuttleTotalSec / 60);
-                                let returnMins = Math.ceil((shuttleReturnSec || shuttleTotalSec || 0) / 60);
+                                let returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
                                 let roundTripMins = oneWayMins + returnMins;
                                 let staggerMins = manualShuttleInterval || (shuttleStaggered && shuttleVehicles > 1 ? Math.ceil(roundTripMins / shuttleVehicles) : 0);
 
@@ -4048,6 +4088,20 @@ export function BookingPanel({
                                   }
 
                                   while (vTime < simDurMins) {
+                                    if (returnMins === 0) {
+                                      const isLateReturnAllowed = shuttleVehicleOvertimes[v] ?? true;
+                                      if (vTime + oneWayMins <= simDurMins) {
+                                        vTime += oneWayMins;
+                                        vLegs++;
+                                      } else {
+                                        if (isLateReturnAllowed) {
+                                          vTime += oneWayMins;
+                                          vLegs++;
+                                        }
+                                        break;
+                                      }
+                                      continue;
+                                    }
                                     const isReturnLeg = (vLegs % 2) === 1;
                                     const legDuration = isReturnLeg ? returnMins : oneWayMins;
                                     const isLateReturnAllowed = shuttleVehicleOvertimes[v] ?? true;
@@ -4203,14 +4257,13 @@ export function BookingPanel({
                                               <p style={{ fontSize: '10px', color: '#64748b', margin: '2px 0 0' }}>{manualShuttleInterval ? "Using your manual override" : "Using automated AI estimated ETA"}</p>
                                             </div>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                              <input className="no-spinner"
-                                                type="number"
-                                                min={1}
-                                                value={manualShuttleInterval || (shuttleStaggered && shuttleVehicles > 1 ? Math.ceil(shuttleTotalSec / 60 / shuttleVehicles) : Math.ceil(shuttleTotalSec / 60))}
-                                                onChange={(e) => setManualShuttleInterval(Number(e.target.value) || null)}
-                                                style={{ width: '50px', height: '30px', textAlign: 'center', borderRadius: '6px', border: '1.5px solid #e2e8f0', fontSize: '13px', fontWeight: 700, color: '#0f172a', outline: 'none' }}
+                                              <SmartWaitStepper
+                                                valueMin={manualShuttleInterval || (shuttleStaggered && shuttleVehicles > 1 ? Math.max(2, Math.ceil(roundTripMins / shuttleVehicles)) : roundTripMins)}
+                                                minFloor={5}
+                                                maxCeil={720}
+                                                ariaLabel="Shuttle pickup interval"
+                                                onChange={(nextMin) => setManualShuttleInterval(nextMin)}
                                               />
-                                              <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>min</span>
                                               {manualShuttleInterval && (
                                                 <button
                                                   onClick={() => setManualShuttleInterval(null)}
@@ -4312,7 +4365,7 @@ export function BookingPanel({
                                           <div style={{ flex: 1 }}>
                                             {(() => {
                                               const oneWayMins = Math.ceil((shuttleTotalSec || 0) / 60);
-                                              const returnMins = Math.ceil((shuttleReturnSec || shuttleTotalSec || 0) / 60);
+                                              const returnMins = shuttleReturnSec !== null ? Math.ceil(shuttleReturnSec / 60) : oneWayMins;
                                               const roundTripMins = oneWayMins + returnMins;
                                               const staggerMins = manualShuttleInterval || (shuttleStaggered && shuttleVehicles > 1 ? Math.ceil(roundTripMins / shuttleVehicles) : roundTripMins);
 
@@ -4323,11 +4376,11 @@ export function BookingPanel({
                                                       <p style={{ fontSize: '12px', margin: 0, fontWeight: 700, color: '#5b21b6', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'help' }}>
                                                         {shuttleVehicles > 1 ? (
                                                           <>
-                                                            Pickup Frequency: ~<span style={{ fontWeight: 900 }}>{staggerMins} min</span> between each bus
+                                                            Pickup Frequency: ~<span style={{ fontWeight: 900 }}>{formatSmartWaitDuration(staggerMins)}</span> between each bus
                                                           </>
                                                         ) : (
                                                           <>
-                                                            Full Loop Duration: ~<span style={{ fontWeight: 900 }}>{roundTripMins} min</span> (Start to End and back)
+                                                            Full Loop Duration: ~<span style={{ fontWeight: 900 }}>{formatSmartWaitDuration(roundTripMins)}</span> (Start to End and back)
                                                           </>
                                                         )}
                                                         <Info className="w-3 h-3 text-violet-400" />
@@ -4340,8 +4393,8 @@ export function BookingPanel({
                                                   {shuttleVehicles > 1 && (
                                                     <p style={{ fontSize: '10px', margin: '2px 0 0', color: '#7c3aed' }}>
                                                       {shuttleStaggered
-                                                        ? `(${roundTripMins} min for full loop ÷ ${shuttleVehicles} vehicles starting one by one)`
-                                                        : `(${roundTripMins} min for full loop with ${shuttleVehicles} vehicles starting together)`
+                                                        ? `(${formatSmartWaitDuration(roundTripMins)} for full loop ÷ ${shuttleVehicles} vehicles starting one by one)`
+                                                        : `(${formatSmartWaitDuration(roundTripMins)} for full loop with ${shuttleVehicles} vehicles starting together)`
                                                       }
                                                     </p>
                                                   )}
