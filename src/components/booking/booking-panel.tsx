@@ -180,10 +180,12 @@ export function BookingPanel({
   onMultiDayStoreChange,
   onAreaContextChange,
   onItineraryLockedChange,
+  onClientPhysicalLocationChange,
 }: {
   onPickupChange?: (loc: any) => void
   onDropoffChange?: (loc: any) => void
   onUserLocationDetected?: (loc: { lat: number; lon: number }) => void
+  onClientPhysicalLocationChange?: (loc: { lat: number; lon: number; displayLabel?: string; buildingName?: string }) => void
   pickupPinMoved?: { address: string; name?: string; coordinate: any } | null
   dropoffPinMoved?: { address: string; name?: string; coordinate: any } | null
   onReinstatePickup?: () => void
@@ -1337,11 +1339,16 @@ export function BookingPanel({
   }, [tripType])
 
   const detectLocation = React.useCallback((isManual = false) => {
-    if (!navigator.geolocation) return
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude: rawLat, longitude: rawLon } = pos.coords
-        const snapped = await GisClient.snapToDrivableRoad(rawLat, rawLon, clientGeoContext)
+    GisClient.locateClientAndPickupCurb(isManual, clientGeoContext)
+      .then((res) => {
+        if (!res) return
+        const snapped = res.pickupCurb
+        onClientPhysicalLocationChange?.({
+          lat: res.clientPosition.lat,
+          lon: res.clientPosition.lon,
+          displayLabel: res.clientPosition.displayLabel,
+          buildingName: res.clientPosition.buildingName,
+        })
         onUserLocationDetected?.({ lat: snapped.lat, lon: snapped.lon })
         const loc = {
           address: snapped.address,
@@ -1365,11 +1372,9 @@ export function BookingPanel({
         }
 
         if (onPickupChange) onPickupChange(loc)
-      },
-      () => { },
-      { timeout: 6000 }
-    )
-  }, [onPickupChange, onUserLocationDetected, clientGeoContext])
+      })
+      .catch(() => {})
+  }, [onPickupChange, onUserLocationDetected, onClientPhysicalLocationChange, clientGeoContext])
 
   const [detectedPhysicalContext, setDetectedPhysicalContext] = React.useState<{ city: string; country: string; countryCode: string; lat: number; lon: number } | null>(null)
 
@@ -1423,10 +1428,17 @@ export function BookingPanel({
         .catch(() => {})
         .finally(() => {
           if (!hasSavedDraft && navigator.geolocation) {
-            // Detect connected coordinates & snap to drivable road for map preview without pre-filling locked itinerary
-            navigator.geolocation.getCurrentPosition(
-              async (pos) => {
-                const snapped = await GisClient.snapToDrivableRoad(pos.coords.latitude, pos.coords.longitude);
+            // Atomic Client + Curb Locator (shared with page.tsx — guarantees "● You" and Initial Start Pin NEVER diverge!)
+            GisClient.locateClientAndPickupCurb(false)
+              .then((res) => {
+                if (!res) return;
+                const snapped = res.pickupCurb;
+                onClientPhysicalLocationChange?.({
+                  lat: res.clientPosition.lat,
+                  lon: res.clientPosition.lon,
+                  displayLabel: res.clientPosition.displayLabel,
+                  buildingName: res.clientPosition.buildingName,
+                });
                 onUserLocationDetected?.({ lat: snapped.lat, lon: snapped.lon });
                 if (snapped.city || snapped.countryCode) {
                   setDetectedPhysicalContext(prev => ({
@@ -1449,10 +1461,8 @@ export function BookingPanel({
                     };
                   });
                 }
-              },
-              () => {},
-              { timeout: 5000, maximumAge: 60000 }
-            );
+              })
+              .catch(() => {});
           }
         });
     }

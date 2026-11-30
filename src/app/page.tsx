@@ -64,62 +64,32 @@ export default function Home() {
       })
       .catch(() => {})
 
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          if (!active) return
-          // 100% Water-Proof & Building-Aware Localization: NEVER pass raw unverified GPS coords to map!
-          const mesh = await GisClient.fetchCurbMesh(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
-          if (!active) return
-          if (mesh && mesh.primaryPickup && mesh.clientPosition) {
-            setClientPhysicalLocation({
-              lat: mesh.clientPosition.lat,
-              lon: mesh.clientPosition.lon,
-              displayLabel: mesh.clientPosition.displayLabel,
-              buildingName: mesh.clientPosition.buildingName,
-            })
-            setUserLocation({ lat: mesh.primaryPickup.lat, lon: mesh.primaryPickup.lon })
-            if (mesh.city || mesh.countryCode) {
-              setConnectedArea((prev) => ({
-                ...prev,
-                city: mesh.city || prev.city,
-                country: mesh.country || prev.country,
-                countryCode: mesh.countryCode || prev.countryCode,
-                lat: mesh.primaryPickup.lat,
-                lon: mesh.primaryPickup.lon,
-              }))
-              if (mesh.countryCode) {
-                setCountryCode(mesh.countryCode)
-              }
-            }
-            return
+    // Single Atomic Client + Curb Locator (shared with BookingPanel so "● You" and Start Pin NEVER diverge!)
+    GisClient.locateClientAndPickupCurb(false)
+      .then((res) => {
+        if (!active || !res) return
+        setClientPhysicalLocation({
+          lat: res.clientPosition.lat,
+          lon: res.clientPosition.lon,
+          displayLabel: res.clientPosition.displayLabel,
+          buildingName: res.clientPosition.buildingName,
+        })
+        setUserLocation({ lat: res.pickupCurb.lat, lon: res.pickupCurb.lon })
+        if (res.city || res.countryCode) {
+          setConnectedArea((prev) => ({
+            ...prev,
+            city: res.city || prev.city,
+            country: res.country || prev.country,
+            countryCode: res.countryCode || prev.countryCode,
+            lat: res.pickupCurb.lat,
+            lon: res.pickupCurb.lon,
+          }))
+          if (res.countryCode) {
+            setCountryCode(res.countryCode)
           }
-          const snapped = await GisClient.snapToDrivableRoad(pos.coords.latitude, pos.coords.longitude)
-          if (!active) return
-          setClientPhysicalLocation({
-            lat: snapped.lat,
-            lon: snapped.lon,
-            displayLabel: snapped.name ? `You · ${snapped.name.split("·")[0].trim()}` : "You",
-          })
-          setUserLocation({ lat: snapped.lat, lon: snapped.lon })
-          if (snapped.city || snapped.countryCode) {
-            setConnectedArea((prev) => ({
-              ...prev,
-              city: snapped.city || prev.city,
-              country: snapped.country || prev.country,
-              countryCode: snapped.countryCode || prev.countryCode,
-              lat: snapped.lat,
-              lon: snapped.lon,
-            }))
-            if (snapped.countryCode) {
-              setCountryCode(snapped.countryCode)
-            }
-          }
-        },
-        () => {},
-        { timeout: 6000, maximumAge: 60000 }
-      )
-    }
+        }
+      })
+      .catch(() => {})
     return () => {
       active = false
     }
@@ -200,6 +170,7 @@ export default function Home() {
               onPickupChange={handlePickupChange}
               onDropoffChange={handleDropoffChange}
               onUserLocationDetected={setUserLocation}
+              onClientPhysicalLocationChange={setClientPhysicalLocation}
               pickupPinMoved={pickupPinned}
               dropoffPinMoved={dropoffPinned}
               onReinstatePickup={reinstatePickup}
@@ -234,6 +205,7 @@ export default function Home() {
               clientPhysicalLocation={clientPhysicalLocation}
               connectedArea={connectedArea}
               onUserLocationDetected={setUserLocation}
+              onClientPhysicalLocationChange={setClientPhysicalLocation}
               countryCode={countryCode}
               distanceUnit={distanceUnit}
               onPickupMoved={handlePickupMoved}

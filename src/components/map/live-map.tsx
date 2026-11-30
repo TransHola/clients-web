@@ -213,7 +213,7 @@ function makeVehiclePickupBannerIcon(
   isGliding: boolean
 ): L.DivIcon {
   const cleanStreet = escapeAttrHtml((streetName || "Verified Pickup Curb").split(",")[0].trim())
-  const showWalk = walkMeters >= 8 && walkMeters <= 900
+  const showWalk = walkMeters >= 8 && walkMeters <= 150
   const walkText = showWalk ? `🚶 ${formatWalkHuman(walkMeters, walkSec)}` : "✓ Direct Curb"
   const borderCol = isGliding ? "#10b981" : "#0f172a"
   const html = `
@@ -1009,6 +1009,7 @@ export function LiveMap({
   clientPhysicalLocation,
   connectedArea,
   onUserLocationDetected,
+  onClientPhysicalLocationChange,
   onPickupMoved,
   onDropoffMoved,
   onStopMoved,
@@ -1031,6 +1032,7 @@ export function LiveMap({
   clientPhysicalLocation?: { lat: number; lon: number; displayLabel?: string; buildingName?: string } | null
   connectedArea?: { city?: string; country?: string; countryCode?: string; lat: number; lon: number } | null
   onUserLocationDetected?: (loc: { lat: number; lon: number }) => void
+  onClientPhysicalLocationChange?: (loc: { lat: number; lon: number; displayLabel?: string; buildingName?: string }) => void
   onPickupMoved?: (loc: PinLocation) => void
   onDropoffMoved?: (loc: PinLocation) => void
   isVehicleDetailsOpen?: boolean
@@ -1425,7 +1427,7 @@ export function LiveMap({
       const cLat = proj.clientPosition.lat
       const cLon = proj.clientPosition.lon
       const distMeters = haversineSpanKm([cLat, cLon], [sLat, sLon]) * 1000
-      if (distMeters >= 8 && distMeters <= 450) {
+      if (distMeters >= 8 && distMeters <= 150) {
         setManualClientDropPos({
           lat: cLat,
           lon: cLon,
@@ -1442,7 +1444,7 @@ export function LiveMap({
   // Compute Unified Land-Verified Client Pin <-> Vehicle Pickup Curb Relationship
   const clientCurbIndicator = React.useMemo(() => {
     if (liveDragCurbState) {
-      const showWalk = liveDragCurbState.walkMeters >= 8 && liveDragCurbState.walkMeters <= 450
+      const showWalk = liveDragCurbState.walkMeters >= 8 && liveDragCurbState.walkMeters <= 150
       return {
         isDragging: true,
         clientCoord: [liveDragCurbState.cursorLat, liveDragCurbState.cursorLon] as [number, number],
@@ -1474,7 +1476,7 @@ export function LiveMap({
         streetName: streetHeadline,
         walkMeters: dM,
         walkSec: Math.max(15, Math.round(dM / 1.32)),
-        showWalkingTether: dM >= 8 && dM <= 450,
+        showWalkingTether: dM >= 8 && dM <= 150,
       }
     }
 
@@ -1488,7 +1490,7 @@ export function LiveMap({
         streetName: streetHeadline,
         walkMeters: dM,
         walkSec: dM >= 8 ? Math.max(15, Math.round(dM / 1.32)) : 0,
-        showWalkingTether: dM >= 8 && dM <= 450,
+        showWalkingTether: dM >= 8 && dM <= 150,
       }
     }
 
@@ -1518,67 +1520,48 @@ export function LiveMap({
     if (typeof window === "undefined") return
     if (navigator.geolocation) {
       setIsLocating(true)
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          setManualClientDropPos(null)
-          const mesh = await GisClient.fetchCurbMesh(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
-          if (mesh && mesh.primaryPickup && mesh.clientPosition) {
-            setActiveCurbMesh(mesh)
-            setLocalPhysicalLocation({
-              lat: mesh.clientPosition.lat,
-              lon: mesh.clientPosition.lon,
-              displayLabel: mesh.clientPosition.displayLabel,
-              buildingName: mesh.clientPosition.buildingName,
-            })
-            setIsLocating(false)
-            const coords = { lat: mesh.primaryPickup.lat, lon: mesh.primaryPickup.lon }
-            setLocalUserLocation(coords)
-            onUserLocationDetected?.(coords)
+      GisClient.locateClientAndPickupCurb(true, effectiveConnectedArea)
+        .then((res) => {
+          setIsLocating(false)
+          if (!res) {
             if (mapInstanceRef.current && !hasAnyPin) {
-              mapInstanceRef.current.flyTo([coords.lat, coords.lon], 15.5, { duration: 0.95 })
+              if (isValidCoord(effectiveUserLocation)) {
+                mapInstanceRef.current.flyTo([Number(effectiveUserLocation!.lat), Number(effectiveUserLocation!.lon)], 13.5, { duration: 0.9 })
+              } else if (isValidCoord(effectiveConnectedArea)) {
+                mapInstanceRef.current.flyTo([Number(effectiveConnectedArea.lat), Number(effectiveConnectedArea.lon)], 12, { duration: 0.9 })
+              }
             } else {
               setLocateTrigger((n) => n + 1)
             }
             return
           }
-          const snapped = await GisClient.snapToDrivableRoad(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            effectiveConnectedArea
-          )
-          setLocalPhysicalLocation({
-            lat: snapped.lat,
-            lon: snapped.lon,
-            displayLabel: snapped.name ? `You · ${snapped.name.split("·")[0].trim()}` : "You",
-          })
-          setIsLocating(false)
-          const coords = { lat: snapped.lat, lon: snapped.lon }
+          setManualClientDropPos(null)
+          if (res.mesh) setActiveCurbMesh(res.mesh)
+          const cPos = {
+            lat: res.clientPosition.lat,
+            lon: res.clientPosition.lon,
+            displayLabel: res.clientPosition.displayLabel,
+            buildingName: res.clientPosition.buildingName,
+          }
+          setLocalPhysicalLocation(cPos)
+          onClientPhysicalLocationChange?.(cPos)
+          const coords = { lat: res.pickupCurb.lat, lon: res.pickupCurb.lon }
           setLocalUserLocation(coords)
           onUserLocationDetected?.(coords)
           if (mapInstanceRef.current && !hasAnyPin) {
-            mapInstanceRef.current.flyTo([coords.lat, coords.lon], 15, { duration: 0.95 })
+            mapInstanceRef.current.flyTo([coords.lat, coords.lon], 15.5, { duration: 0.95 })
           } else {
             setLocateTrigger((n) => n + 1)
           }
-        },
-        () => {
+        })
+        .catch(() => {
           setIsLocating(false)
-          if (mapInstanceRef.current && !hasAnyPin) {
-            if (isValidCoord(effectiveUserLocation)) {
-              mapInstanceRef.current.flyTo([Number(effectiveUserLocation!.lat), Number(effectiveUserLocation!.lon)], 13.5, { duration: 0.9 })
-            } else if (isValidCoord(effectiveConnectedArea)) {
-              mapInstanceRef.current.flyTo([Number(effectiveConnectedArea.lat), Number(effectiveConnectedArea.lon)], 12, { duration: 0.9 })
-            }
-          } else {
-            setLocateTrigger((n) => n + 1)
-          }
-        },
-        { timeout: 5000, maximumAge: 30000 }
-      )
+          setLocateTrigger((n) => n + 1)
+        })
     } else {
       setLocateTrigger((n) => n + 1)
     }
-  }, [effectiveUserLocation, effectiveConnectedArea, hasAnyPin, onUserLocationDetected])
+  }, [effectiveUserLocation, effectiveConnectedArea, hasAnyPin, onUserLocationDetected, onClientPhysicalLocationChange])
 
   return (
     <div style={{ position: "absolute", inset: 0 }}>
@@ -1683,7 +1666,7 @@ export function LiveMap({
         />
 
         {/* ── LAND-VERIFIED CLIENT POSITION ("You · Building") & VEHICLE PICKUP CURB INDICATORS (0% Water Guaranteed) ── */}
-        {clientCurbIndicator?.clientCoord && (clientCurbIndicator.walkMeters >= 8 || clientCurbIndicator.isDragging) && (
+        {clientCurbIndicator?.clientCoord && ((clientCurbIndicator.walkMeters >= 8 && clientCurbIndicator.walkMeters <= 150) || clientCurbIndicator.isDragging) && (
           <Marker
             position={clientCurbIndicator.clientCoord}
             icon={makeClientPositionIcon(clientCurbIndicator.clientLabel)}

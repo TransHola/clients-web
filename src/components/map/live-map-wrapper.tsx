@@ -19,6 +19,7 @@ export const LiveMapWrapper = dynamic(
   clientPhysicalLocation?: { lat: number; lon: number; displayLabel?: string; buildingName?: string } | null
   connectedArea?: { city?: string; country?: string; countryCode?: string; lat: number; lon: number } | null
   onUserLocationDetected?: (loc: { lat: number; lon: number }) => void
+  onClientPhysicalLocationChange?: (loc: { lat: number; lon: number; displayLabel?: string; buildingName?: string }) => void
   onPickupMoved?: (loc: PinLocation) => void
   onDropoffMoved?: (loc: PinLocation) => void
   onStopMoved?: (id: string, loc: PinLocation) => void

@@ -117,6 +117,15 @@ export interface CurbMeshResponse {
     ways: CurbRoadWay[];
 }
 
+export interface AtomicClientAndCurbResult {
+    clientPosition: SmartClientAnchor;
+    pickupCurb: SnappedDrivablePoint;
+    mesh?: CurbMeshResponse;
+    city?: string;
+    country?: string;
+    countryCode?: string;
+}
+
 const ISO3_TO_ISO2: Record<string, string> = {
     ARE: 'AE', USA: 'US', ESP: 'ES', MAR: 'MA', GBR: 'GB', FRA: 'FR', DEU: 'DE', ITA: 'IT',
     CHE: 'CH', NLD: 'NL', BEL: 'BE', AUT: 'AT', PRT: 'PT', TUR: 'TR', SAU: 'SA', QAT: 'QA',
@@ -293,6 +302,22 @@ function normalizeSearchText(input?: string): string {
     return s;
 }
 
+function cleanLatinStreet(raw?: string): string {
+    if (!raw) return '';
+    const trimmed = String(raw).trim();
+    if (!trimmed) return '';
+    if (/[A-Za-z]/.test(trimmed)) {
+        const latinParts = trimmed
+            .split(/[\/;|·-]/)
+            .map(p => p.trim())
+            .filter(p => /[A-Za-z]/.test(p));
+        if (latinParts.length > 0) return latinParts[0];
+        return trimmed;
+    }
+    // Pure non-Latin script (e.g. Arabic OSRM tag "شارع المجلس") — strip so English Photon/Nominatim names populate
+    return '';
+}
+
 function sanitizeEnglishAddress(raw: string, query: string): string {
     if (!raw) return raw;
     const userTypedArabic = /[\u0600-\u06FF]/.test(query);
@@ -392,6 +417,8 @@ const SNAP_CURB_CACHE = new Map<string, SnappedDrivablePoint>();
 const SNAP_INFLIGHT_CACHE = new Map<string, Promise<SnappedDrivablePoint>>();
 const CURB_MESH_TILES = new Map<string, CurbMeshResponse>();
 const CURB_MESH_INFLIGHT = new Map<string, Promise<CurbMeshResponse | null>>();
+let LAST_ATOMIC_LOCATE: { ts: number; result: AtomicClientAndCurbResult } | null = null;
+let ATOMIC_LOCATE_INFLIGHT: Promise<AtomicClientAndCurbResult | null> | null = null;
 
 function curbTileKey(lat: number, lon: number): string {
     const gLat = Math.floor(lat * 200) / 200 + 0.0025;
@@ -570,7 +597,7 @@ export class GisClient {
 
         if (!isOnLand) {
             wasWaterCorrected = true;
-            const searchRad = Math.max(180, Math.min(380, accuracyM * 1.5));
+            const searchRad = Math.max(95, Math.min(280, accuracyM * 1.45));
             const bMatch = findBestBuilding(lat, lon, searchRad, true).best || findBestBuilding(lat, lon, 140, false).best;
             if (bMatch) {
                 clientLat = bMatch.lat;
@@ -606,17 +633,19 @@ export class GisClient {
             }
             if (minD < 1e11) {
                 const suit = way.s || 0.9;
-                const curbBldg = matchedBldgName || findBestBuilding(pLat, pLon, 52, true).best?.name || '';
+                const nearB = findBestBuilding(pLat, pLon, 60, true).best;
+                const curbBldg = matchedBldgName || nearB?.name || '';
+                const stClean = cleanLatinStreet(way.n) || cleanLatinStreet(nearB?.street) || '';
                 cands.push({
                     lat: pLat,
                     lon: pLon,
                     distM: minD,
                     bearingDeg: Math.round(pBrg * 10) / 10,
                     buildingName: curbBldg,
-                    streetName: way.n || '',
+                    streetName: stClean,
                     highway: way.h || 'residential',
                     suitability: suit,
-                    cost: minD + (1 - suit) * 95,
+                    cost: minD + (1 - suit) * 14,
                 });
             }
         }
@@ -626,17 +655,19 @@ export class GisClient {
             const rawSt = sp.buildingName && sp.streetName.startsWith(sp.buildingName)
                 ? sp.streetName.replace(sp.buildingName, '').replace(/^[·,\s-]+/, '')
                 : sp.streetName;
-            const curbBldg = matchedBldgName || sp.buildingName || findBestBuilding(sp.lat, sp.lon, 52, true).best?.name || '';
+            const nearB = findBestBuilding(sp.lat, sp.lon, 60, true).best;
+            const curbBldg = matchedBldgName || sp.buildingName || nearB?.name || '';
+            const stClean = cleanLatinStreet(rawSt) || cleanLatinStreet(nearB?.street) || '';
             cands.push({
                 lat: sp.lat,
                 lon: sp.lon,
                 distM: dM,
                 bearingDeg: sp.bearingDeg || 0,
                 buildingName: curbBldg,
-                streetName: rawSt,
+                streetName: stClean,
                 highway: 'residential',
                 suitability: sp.suitability || 0.92,
-                cost: dM + (1 - (sp.suitability || 0.92)) * 85,
+                cost: dM + (1 - (sp.suitability || 0.92)) * 12,
             });
         }
 
@@ -650,10 +681,10 @@ export class GisClient {
             if (spots.length > 0 && c.distM > Math.max(300, spots[0].walkDistanceMeters + 180)) continue;
 
             const bForSpot = spots.length === 0 ? c.buildingName : (findBestBuilding(c.lat, c.lon, 48, true).best?.name || '');
-            const stOnly = c.streetName.trim();
+            const stOnly = cleanLatinStreet(c.streetName);
             const headline = bForSpot && stOnly && !bForSpot.toLowerCase().includes(stOnly.toLowerCase())
                 ? `${bForSpot} · ${stOnly}`
-                : (bForSpot || stOnly || (bestTile.district ? `${bestTile.district} Curb` : 'Verified Street Curb'));
+                : (bForSpot || stOnly || (bestTile.district ? `${bestTile.district} Curb` : (bestTile.city ? `${bestTile.city} Curb` : 'Verified Street Curb')));
             const addrParts = [bForSpot, stOnly, bestTile.district, bestTile.city, bestTile.country]
                 .filter(Boolean)
                 .filter((v, idx, arr) => arr.findIndex(x => String(x).toLowerCase() === String(v).toLowerCase()) === idx);
@@ -683,6 +714,20 @@ export class GisClient {
             clientLon = spots[0].lon;
             spots[0].walkDistanceMeters = 0;
             spots[0].walkDurationSec = 0;
+        } else if (wasWaterCorrected && spots[0].walkDistanceMeters > 95) {
+            const curbB = findBestBuilding(spots[0].lat, spots[0].lon, 60, true).best;
+            if (curbB) {
+                clientLat = curbB.lat;
+                clientLon = curbB.lon;
+                matchedBldgName = curbB.name;
+            } else {
+                clientLat = spots[0].lat;
+                clientLon = spots[0].lon;
+                matchedBldgName = spots[0].buildingName || '';
+            }
+            const newW = Math.round(haversineKm(clientLat, clientLon, spots[0].lat, spots[0].lon) * 1000);
+            spots[0].walkDistanceMeters = newW;
+            spots[0].walkDurationSec = newW >= 6 ? Math.max(15, Math.round(newW / 1.32)) : 0;
         }
 
         return {
@@ -703,7 +748,110 @@ export class GisClient {
     }
 
     /**
-     * State-of-the-Art Drivable Road Curb Snapper (Uber/Careem-grade Water & Off-Road Elimination)
+     * Single Atomic Browser Geolocation + Building/Curb Resolver shared across Page, BookingPanel, and LiveMap.
+     * Guarantees "● You" and the Initial/Located Vehicle Pickup Curb NEVER diverge across canals or emit non-English street names!
+     */
+    static async locateClientAndPickupCurb(
+        forceFresh = false,
+        fallbackContext?: { lat?: number; lon?: number; city?: string; country?: string; countryCode?: string }
+    ): Promise<AtomicClientAndCurbResult | null> {
+        if (typeof window === 'undefined' || !navigator.geolocation) return null;
+        if (!forceFresh && LAST_ATOMIC_LOCATE && Date.now() - LAST_ATOMIC_LOCATE.ts < 20000) {
+            return LAST_ATOMIC_LOCATE.result;
+        }
+        if (!forceFresh && ATOMIC_LOCATE_INFLIGHT) {
+            return ATOMIC_LOCATE_INFLIGHT;
+        }
+
+        const job = new Promise<AtomicClientAndCurbResult | null>((resolve) => {
+            navigator.geolocation.getCurrentPosition(
+                async (pos) => {
+                    try {
+                        const rawLat = pos.coords.latitude;
+                        const rawLon = pos.coords.longitude;
+                        const acc = pos.coords.accuracy || 60;
+                        const mesh = await this.fetchCurbMesh(rawLat, rawLon, acc);
+                        if (mesh && mesh.primaryPickup && mesh.clientPosition) {
+                            const p = mesh.primaryPickup;
+                            let cPos = { ...mesh.clientPosition };
+                            const gapM = haversineKm(cPos.lat, cPos.lon, p.lat, p.lon) * 1000;
+                            // Ironclad Coupling: NEVER allow auto-detected "You" and Vehicle Pickup Curb to be > 95m apart!
+                            if (gapM > 95) {
+                                cPos = {
+                                    ...cPos,
+                                    lat: p.lat,
+                                    lon: p.lon,
+                                    buildingName: p.buildingName || cPos.buildingName,
+                                    displayLabel: (p.buildingName || cPos.buildingName) ? `You · ${p.buildingName || cPos.buildingName}` : 'You',
+                                };
+                            }
+                            const resolvedCity = mesh.city || fallbackContext?.city;
+                            const resolvedCountry = mesh.country || fallbackContext?.country;
+                            const resolvedCc = mesh.countryCode || fallbackContext?.countryCode;
+                            const cleanName = p.streetName && p.streetName !== 'Verified Street Curb'
+                                ? p.streetName
+                                : (mesh.district ? `${mesh.district} Curb` : (resolvedCity ? `${resolvedCity} Curb` : 'Current Location'));
+                            const cleanAddr = p.address && !/^\d+\.\d+/.test(p.address)
+                                ? sanitizeEnglishAddress(p.address, '')
+                                : [cleanName, resolvedCity, resolvedCountry].filter(Boolean).join(', ');
+                            const res: AtomicClientAndCurbResult = {
+                                clientPosition: cPos,
+                                pickupCurb: {
+                                    lat: p.lat,
+                                    lon: p.lon,
+                                    address: cleanAddr,
+                                    name: cleanName,
+                                    city: resolvedCity,
+                                    country: resolvedCountry,
+                                    countryCode: resolvedCc,
+                                    distanceMovedMeters: Math.round(haversineKm(cPos.lat, cPos.lon, p.lat, p.lon) * 1000),
+                                    isSnappedToRoad: true,
+                                },
+                                mesh,
+                                city: resolvedCity,
+                                country: resolvedCountry,
+                                countryCode: resolvedCc,
+                            };
+                            LAST_ATOMIC_LOCATE = { ts: Date.now(), result: res };
+                            resolve(res);
+                            return;
+                        }
+
+                        const snapped = await this.snapToDrivableRoad(rawLat, rawLon, fallbackContext);
+                        const shortLabel = snapped.name ? snapped.name.split('·')[0].trim() : '';
+                        const res: AtomicClientAndCurbResult = {
+                            clientPosition: {
+                                lat: snapped.lat,
+                                lon: snapped.lon,
+                                buildingName: shortLabel || undefined,
+                                displayLabel: shortLabel ? `You · ${shortLabel}` : 'You',
+                                wasWaterCorrected: true,
+                                isOnSolidLand: true,
+                            },
+                            pickupCurb: snapped,
+                            city: snapped.city || fallbackContext?.city,
+                            country: snapped.country || fallbackContext?.country,
+                            countryCode: snapped.countryCode || fallbackContext?.countryCode,
+                        };
+                        LAST_ATOMIC_LOCATE = { ts: Date.now(), result: res };
+                        resolve(res);
+                    } catch {
+                        resolve(null);
+                    }
+                },
+                () => resolve(null),
+                { timeout: 6000, maximumAge: forceFresh ? 0 : 45000, enableHighAccuracy: true }
+            );
+        }).finally(() => {
+            ATOMIC_LOCATE_INFLIGHT = null;
+        });
+
+        ATOMIC_LOCATE_INFLIGHT = job;
+        return job;
+    }
+
+    /**
+     * State-of-the-Art Drivable Road Curb Snapper (100% Free OpenStreetMap Water & Off-Road Elimination)
      * Guarantees pins NEVER appear in the sea, canals, rivers, beaches, or non-drivable terrain:
      * 1. Projects raw (lat, lon) onto the nearest motor-vehicle road edge via OSRM Driving Graph (/nearest/v1/driving)
      * 2. Verifies & refines street curb + address via ArcGIS Street-Only Reverse Geocoder (PointAddress/StreetAddress/StreetName/StreetInt)
@@ -753,15 +901,23 @@ export class GisClient {
         // Stage 0: TransHola Go CurbMesh Spatial Vector Engine (0ms from local vector mesh cache, ~120ms warm pod)
         try {
             const mesh = await this.fetchCurbMesh(lat, lon);
-            if (mesh && mesh.primaryPickup && mesh.primaryPickup.streetName && mesh.primaryPickup.streetName !== 'Verified Street Curb') {
+            if (mesh && mesh.primaryPickup) {
                 const p = mesh.primaryPickup;
+                const resolvedCity = mesh.city || fallbackContext?.city;
+                const resolvedCountry = mesh.country || fallbackContext?.country;
+                const cleanName = p.streetName && p.streetName !== 'Verified Street Curb'
+                    ? p.streetName
+                    : (mesh.district ? `${mesh.district} Curb` : (resolvedCity ? `${resolvedCity} Curb` : 'Verified Street Curb'));
+                const cleanAddr = p.address && !/^\d+\.\d+/.test(p.address)
+                    ? sanitizeEnglishAddress(p.address, '')
+                    : [cleanName, resolvedCity, resolvedCountry].filter(Boolean).join(', ');
                 const result: SnappedDrivablePoint = {
                     lat: p.lat,
                     lon: p.lon,
-                    address: p.address,
-                    name: p.streetName,
-                    city: mesh.city || fallbackContext?.city,
-                    country: mesh.country || fallbackContext?.country,
+                    address: cleanAddr || p.address,
+                    name: cleanName,
+                    city: resolvedCity,
+                    country: resolvedCountry,
                     countryCode: mesh.countryCode || fallbackContext?.countryCode,
                     distanceMovedMeters: p.walkDistanceMeters,
                     isSnappedToRoad: true,
@@ -794,14 +950,14 @@ export class GisClient {
                     const pool = landRoads.length > 0 ? landRoads : wps;
                     if (pool.length > 0) {
                         const minD = Number(pool[0]?.distance || 0);
-                        // Prefer a named street within 90m of the closest road edge so we avoid unnamed pier/ramp stubs
+                        // Only prefer a Latin-named street within 25m so we NEVER jump across a canal for an Arabic/distant road!
                         const best =
-                            pool.find(w => w?.name && String(w.name).trim().length > 0 && Number(w.distance || 0) <= minD + 90) ||
+                            pool.find(w => cleanLatinStreet(w?.name).length > 0 && Number(w.distance || 0) <= minD + 25) ||
                             pool[0];
                         if (Array.isArray(best?.location) && best.location.length >= 2 && Number(best.distance || 0) <= 25000) {
                             roadLon = Number(best.location[0]);
                             roadLat = Number(best.location[1]);
-                            osrmRoadName = String(best.name || '').trim();
+                            osrmRoadName = cleanLatinStreet(best.name);
                             osrmDistanceM = Number(best.distance || 0);
                             osrmSucceeded = true;
                         }
@@ -827,6 +983,7 @@ export class GisClient {
                     const landFeats = feats.filter((f: any) => {
                         const k = String(f?.properties?.osm_key || '').toLowerCase();
                         const v = String(f?.properties?.osm_value || '').toLowerCase();
+                        if (NOISE_OSM_VALUES.has(v) || v === 'recycling') return false;
                         return k !== 'waterway' && k !== 'water' && !(k === 'natural' && ['water', 'bay', 'sea', 'ocean', 'coastline', 'strait', 'wetland'].includes(v));
                     });
                     if (landFeats.length > 0) {
