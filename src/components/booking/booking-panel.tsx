@@ -16,6 +16,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { format, parseISO } from "date-fns"
+import { SmartWaitStepper } from "./smart-wait-stepper"
+import { formatSmartWaitDuration } from "@/lib/schedule-utils"
 
 type ServiceMode = "scheduled" | "asap"
 
@@ -30,7 +32,7 @@ function getVehicleRecommendation(pax: number): { label: string; count: number; 
 function formatDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600)
   const m = Math.floor((seconds % 3600) / 60)
-  if (h > 0) return `${h}h ${m}m`
+  if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h} hr`
   return `${m} min`
 }
 
@@ -1624,13 +1626,7 @@ export function BookingPanel({
   }, [tripType, pickupLoc, dropoffLoc, stops, pickupWaitMin, dropoffWaitMin])
 
   const formatHumanWaitLabel = React.useCallback((mins: number) => {
-    const safe = Math.max(0, Math.round(mins))
-    if (safe >= 60) {
-      const h = Math.floor(safe / 60)
-      const m = safe % 60
-      return m > 0 ? `${h}h ${m}m` : `${h} hr`
-    }
-    return `${safe}m`
+    return formatSmartWaitDuration(mins)
   }, [])
 
   const isSamePickupAndDropoff = React.useMemo(() => {
@@ -3525,43 +3521,18 @@ export function BookingPanel({
                       {/* Pickup Wait Time Controls inline */}
                       {tripType !== 'shuttle' && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '8px' }}>
-                          {(() => {
-                            const isHr = pickupWaitUnit === 'hr';
-                            const displayVal = isHr ? parseFloat((pickupWaitMin / 60).toFixed(2)) : pickupWaitMin;
-                            const step = isHr ? 0.5 : 5;
-                            const toMin = (v: number) => isHr ? Math.round(v * 60) : Math.round(v);
-
-                            const handleWaitChange = (newMin: number) => {
+                          <SmartWaitStepper
+                            valueMin={pickupWaitMin}
+                            minFloor={smartGroupWaitThresholds.minPickup}
+                            maxCeil={720}
+                            ariaLabel="Pickup boarding wait duration"
+                            onChange={(newMin) => {
                               const minP = smartGroupWaitThresholds.minPickup;
                               const validNewMin = Math.min(720, Math.max(minP, newMin));
                               setIsPickupWaitCustom(validNewMin > minP);
                               setPickupWaitMin(validNewMin);
-                            };
-
-                            return (
-                              <div style={{
-                                height: '28px', padding: '0 4px 0 8px', borderRadius: '8px',
-                                border: '1px solid #ddd6fe', background: 'white', boxSizing: 'border-box',
-                                display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '130px'
-                              }}>
-                                <div style={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}>
-                                  <input className="no-spinner" type="number" value={displayVal} min={isHr ? 0.5 : smartGroupWaitThresholds.minPickup} step={step} onChange={(e) => handleWaitChange(toMin(parseFloat(e.target.value) || 0))} style={{ width: '46px', border: 'none', outline: 'none', fontSize: '12px', fontWeight: 800, color: '#0f172a', background: 'transparent', textAlign: 'center' }} />
-                                  <Tooltip>
-                                    <TooltipTrigger onClick={() => setPickupWaitUnit(isHr ? 'min' : 'hr')} style={{ padding: '0 4px', fontSize: '10px', fontWeight: 800, border: 'none', cursor: 'pointer', background: 'transparent', color: '#7c3aed', display: 'flex', alignItems: 'center', height: '100%' }}>
-                                      {isHr ? 'hr' : 'min'}
-                                    </TooltipTrigger>
-                                    <TooltipContent>
-                                      <p>Switch to hour or minute</p>
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                                  <button onClick={() => handleWaitChange(toMin(displayVal - step))} style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#ede9fe', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#5b21b6', fontSize: '14px', lineHeight: 1, fontWeight: 500 }}>−</button>
-                                  <button onClick={() => handleWaitChange(toMin(displayVal + step))} style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#ede9fe', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#5b21b6', fontSize: '14px', lineHeight: 1, fontWeight: 500 }}>+</button>
-                                </div>
-                              </div>
-                            );
-                          })()}
+                            }}
+                          />
                         </div>
                       )}
                     </div>
@@ -3589,7 +3560,7 @@ export function BookingPanel({
                                     Arrive {formatTimeStr(activeTimeStr)}
                                   </span>
                                   <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 700, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '1px 7px', borderRadius: '999px' }}>
-                                    ⏱ {pickupWaitMin}m Boarding ({smartGroupWaitThresholds.pax} Pax)
+                                    ⏱ {formatHumanWaitLabel(pickupWaitMin)} Boarding ({smartGroupWaitThresholds.pax} Pax)
                                   </span>
                                   <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700 }}>
                                     Depart {formatTimeStr(result.time)}{daySuffix}
@@ -3643,14 +3614,12 @@ export function BookingPanel({
                               </div>
                               {/* Wait Time Controls inline */}
                               <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '4px' }}>
-                                {(() => {
-                                  const unit = stopDurationUnit[stop.id] || 'min';
-                                  const isHr = unit === 'hr';
-                                  const displayVal = isHr ? parseFloat((stop.stopDurationMin / 60).toFixed(2)) : stop.stopDurationMin;
-                                  const step = isHr ? 0.5 : 5;
-                                  const toMin = (v: number) => isHr ? Math.round(v * 60) : Math.round(v);
-
-                                  const handleWaitChange = (newMin: number) => {
+                                <SmartWaitStepper
+                                  valueMin={stop.stopDurationMin}
+                                  minFloor={smartGroupWaitThresholds.minStop}
+                                  maxCeil={720}
+                                  ariaLabel={`Stop ${idx + 1} waiting duration`}
+                                  onChange={(newMin) => {
                                     const minS = smartGroupWaitThresholds.minStop;
                                     const validNewMin = Math.min(720, Math.max(minS, newMin));
                                     const nextStops = stops.map(s =>
@@ -3667,32 +3636,8 @@ export function BookingPanel({
                                         announceSource: `Stop #${idx + 1} set to ${formatHumanWaitLabel(validNewMin)}`,
                                       });
                                     }
-                                  };
-
-                                  return (
-                                    <div style={{
-                                      height: '28px', padding: '0 4px 0 8px', borderRadius: '8px',
-                                      border: '1px solid #ddd6fe', background: 'white', boxSizing: 'border-box',
-                                      display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '130px'
-                                    }}>
-                                      <div style={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}>
-                                        <input className="no-spinner" type="number" value={displayVal} min={0} step={step} onChange={(e) => handleWaitChange(toMin(parseFloat(e.target.value) || 0))} style={{ width: '46px', border: 'none', outline: 'none', fontSize: '12px', fontWeight: 800, color: '#0f172a', background: 'transparent', textAlign: 'center' }} />
-                                        <Tooltip>
-                                          <TooltipTrigger onClick={() => setStopDurationUnit((prev: any) => ({ ...prev, [stop.id]: isHr ? 'min' : 'hr' }))} style={{ padding: '0 4px', fontSize: '10px', fontWeight: 800, border: 'none', cursor: 'pointer', background: 'transparent', color: '#7c3aed', display: 'flex', alignItems: 'center', height: '100%' }}>
-                                            {isHr ? 'hr' : 'min'}
-                                          </TooltipTrigger>
-                                          <TooltipContent>
-                                            <p>Switch to hour or minute</p>
-                                          </TooltipContent>
-                                        </Tooltip>
-                                      </div>
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                                        <button onClick={() => handleWaitChange(toMin(displayVal - step))} style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#ede9fe', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#5b21b6', fontSize: '14px', lineHeight: 1, fontWeight: 500 }}>−</button>
-                                        <button onClick={() => handleWaitChange(toMin(displayVal + step))} style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#ede9fe', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#5b21b6', fontSize: '14px', lineHeight: 1, fontWeight: 500 }}>+</button>
-                                      </div>
-                                    </div>
-                                  );
-                                })()}
+                                  }}
+                                />
                               </div>
 
                               <button onClick={() => removeStop(stop.id)} title="Remove stop" style={{ width: '26px', height: '26px', borderRadius: '50%', border: '1.5px solid #fecaca', background: '#fff5f5', cursor: 'pointer', color: '#ef4444', fontSize: '15px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
@@ -3796,13 +3741,12 @@ export function BookingPanel({
                     {/* Destination Wait Time Controls inline */}
                     {(tripType !== 'one-way') && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '4px' }}>
-                        {(() => {
-                          const isHr = dropoffWaitUnit === 'hr';
-                          const displayVal = isHr ? parseFloat((dropoffWaitMin / 60).toFixed(2)) : dropoffWaitMin;
-                          const step = isHr ? 0.5 : 5;
-                          const toMin = (v: number) => isHr ? Math.round(v * 60) : Math.round(v);
-
-                          const handleWaitChange = (newMin: number) => {
+                        <SmartWaitStepper
+                          valueMin={dropoffWaitMin}
+                          minFloor={smartGroupWaitThresholds.minDropoff}
+                          maxCeil={720}
+                          ariaLabel="Destination waiting duration"
+                          onChange={(newMin) => {
                             const minD = smartGroupWaitThresholds.minDropoff;
                             const validNewMin = Math.min(720, Math.max(minD, newMin));
                             setIsDropoffWaitCustom(true);
@@ -3818,32 +3762,8 @@ export function BookingPanel({
                                 announceSource: `Destination wait set to ${formatHumanWaitLabel(validNewMin)}`,
                               });
                             }
-                          };
-
-                          return (
-                            <div style={{
-                              height: '28px', padding: '0 4px 0 8px', borderRadius: '8px',
-                              border: '1px solid #ddd6fe', background: 'white', boxSizing: 'border-box',
-                              display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '130px'
-                            }}>
-                              <div style={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}>
-                                <input className="no-spinner" type="number" value={displayVal} min={isHr ? 0.5 : smartGroupWaitThresholds.minDropoff} step={step} onChange={(e) => handleWaitChange(toMin(parseFloat(e.target.value) || 0))} style={{ width: '46px', border: 'none', outline: 'none', fontSize: '12px', fontWeight: 800, color: '#0f172a', background: 'transparent', textAlign: 'center' }} />
-                                <Tooltip>
-                                  <TooltipTrigger onClick={() => setDropoffWaitUnit(isHr ? 'min' : 'hr')} style={{ padding: '0 4px', fontSize: '10px', fontWeight: 800, border: 'none', cursor: 'pointer', background: 'transparent', color: '#7c3aed', display: 'flex', alignItems: 'center', height: '100%' }}>
-                                    {isHr ? 'hr' : 'min'}
-                                  </TooltipTrigger>
-                                  <TooltipContent>
-                                    <p>Switch to hour or minute</p>
-                                  </TooltipContent>
-                                </Tooltip>
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
-                                <button onClick={() => handleWaitChange(toMin(displayVal - step))} style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#ede9fe', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#5b21b6', fontSize: '14px', lineHeight: 1, fontWeight: 500 }}>−</button>
-                                <button onClick={() => handleWaitChange(toMin(displayVal + step))} style={{ width: '20px', height: '20px', borderRadius: '50%', background: '#ede9fe', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#5b21b6', fontSize: '14px', lineHeight: 1, fontWeight: 500 }}>+</button>
-                              </div>
-                            </div>
-                          );
-                        })()}
+                          }}
+                        />
                       </div>
                     )}
                   </div>

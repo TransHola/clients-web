@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { MapPin, Navigation, Compass, CalendarDays, Clock, Users, ArrowDown, Flag } from "lucide-react"
-import { computeWaypointTimings } from "@/lib/schedule-utils"
+import { computeWaypointTimings, formatSmartWaitDuration } from "@/lib/schedule-utils"
 
 export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onActiveDayChange }: { bookingDetails: any, activeDayIdx?: number, onActiveDayChange?: (idx: number) => void }) {
   if (!bookingDetails) return <div className="p-8 text-center text-muted-foreground">No itinerary details available</div>
@@ -164,12 +164,12 @@ export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onAct
                     )}
                     {wp.boardingWaitMin > 0 && (
                       <div className="flex items-center gap-1.5 text-xs font-bold text-violet-700 bg-violet-50 border border-violet-200 w-fit px-2.5 py-1 rounded-md shadow-sm">
-                        <ArrowDown className="w-3.5 h-3.5 text-violet-600" /> {wp.boardingWaitMin} min boarding
+                        <ArrowDown className="w-3.5 h-3.5 text-violet-600" /> {formatSmartWaitDuration(wp.boardingWaitMin)} boarding
                       </div>
                     )}
                     {wp.stopDurationMin > 0 && (
                       <div className="flex items-center gap-1.5 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-100 w-fit px-2.5 py-1 rounded-md shadow-sm">
-                        <ArrowDown className="w-3.5 h-3.5 text-blue-500" /> {wp.stopDurationMin} min wait
+                        <ArrowDown className="w-3.5 h-3.5 text-blue-500" /> {formatSmartWaitDuration(wp.stopDurationMin)} wait
                       </div>
                     )}
                     {wp.departTime && (

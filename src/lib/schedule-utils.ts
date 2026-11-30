@@ -11,6 +11,102 @@
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
+/**
+ * Formats waiting/layover durations smartly:
+ * - Less than 60 minutes (< 1h): displayed in minutes, e.g. "25 min", "45 min"
+ * - 60 minutes or more (>= 1h): displayed in hours, e.g. "1 hr", "2 hr", "4h 10m", "4h 5m"
+ */
+export function formatSmartWaitDuration(mins?: number | null): string {
+  const safe = Math.max(0, Math.round(Number(mins) || 0))
+  if (safe >= 60) {
+    const h = Math.floor(safe / 60)
+    const m = safe % 60
+    return m > 0 ? `${h}h ${m}m` : `${h} hr`
+  }
+  return `${safe} min`
+}
+
+/**
+ * Steps waiting duration smartly:
+ * - Under 1 hour (< 60 min): steps in 5-minute increments (e.g. 25 min -> 30 min -> ... -> 55 min -> 1 hr)
+ * - 1 hour and above (>= 60 min): snaps/steps cleanly on 30-minute half-hour marks
+ *   (e.g. 4h 10m -> + -> 4h 30m -> 5 hr; 4h 10m -> − -> 4 hr -> 3h 30m -> ... -> 1 hr -> 55 min)
+ */
+export function stepSmartWaitDuration(
+  currentMins: number,
+  dir: 1 | -1,
+  minFloor = 5,
+  maxCeil = 720
+): number {
+  const floor = Math.max(1, Math.round(minFloor))
+  const cur = Math.max(floor, Math.round(Number(currentMins) || floor))
+  let next = cur
+
+  if (dir > 0) {
+    if (cur < 60) {
+      next = Math.min(60, Math.floor(cur / 5) * 5 + 5)
+    } else {
+      next = Math.floor(cur / 30) * 30 + 30
+    }
+  } else {
+    if (cur <= 60) {
+      next = Math.ceil(cur / 5) * 5 - 5
+    } else {
+      next = Math.max(60, Math.ceil(cur / 30) * 30 - 30)
+    }
+  }
+
+  return Math.min(maxCeil, Math.max(floor, next))
+}
+
+/**
+ * Parses flexible human input ("2", "2.5", "2h 30m", "2:30", "45", "45m", "3 hr") into minutes.
+ */
+export function parseSmartWaitDurationInput(
+  rawInput: string,
+  unitHint: 'min' | 'hr',
+  minFloor = 5,
+  maxCeil = 720
+): number | null {
+  const s = String(rawInput || '').trim().toLowerCase()
+  if (!s) return null
+
+  // 1. Colon format "H:MM" (e.g. "2:30" -> 150m)
+  const colonMatch = s.match(/^(\d+)\s*:\s*(\d{1,2})$/)
+  if (colonMatch) {
+    const total = parseInt(colonMatch[1], 10) * 60 + parseInt(colonMatch[2], 10)
+    return Math.min(maxCeil, Math.max(minFloor, total))
+  }
+
+  // 2. Combined or explicit unit tokens e.g. "4h 10m", "2.5h", "3 hr", "45m", "45 min"
+  const hrMatch = s.match(/(\d+(?:\.\d+)?)\s*h(?:r|rs|our|ours)?/)
+  const minMatch = s.match(/(\d+(?:\.\d+)?)\s*m(?:in|ins|inute|inutes)?/)
+  if (hrMatch || minMatch) {
+    const hMins = hrMatch ? Math.round(parseFloat(hrMatch[1]) * 60) : 0
+    const mMins = minMatch ? Math.round(parseFloat(minMatch[1])) : 0
+    return Math.min(maxCeil, Math.max(minFloor, hMins + mMins))
+  }
+
+  // 3. Plain number e.g. "3", "2.5", "45", "90"
+  const num = parseFloat(s)
+  if (!Number.isFinite(num) || num <= 0) return null
+
+  let candidateMins: number
+  if (!Number.isInteger(num)) {
+    // Decimals like "1.5" or "2.5" always represent hours
+    candidateMins = Math.round(num * 60)
+  } else if (unitHint === 'hr') {
+    // In hour mode: 1..12 = hours (e.g. "3" -> 3 hr); >= 15 = minutes (e.g. "45" -> 45 min)
+    candidateMins = num <= 12 ? num * 60 : num
+  } else {
+    // In minute mode: if someone types 1..12 and minFloor >= 15, treat 1..12 as hours only if explicitly small?
+    // Keep minute mode predictable: >= 10 is minutes; 1..9 (< 10m charter floor) is hours (e.g. typing "2" -> 2 hr)
+    candidateMins = num < 10 && minFloor >= 10 ? num * 60 : num
+  }
+
+  return Math.min(maxCeil, Math.max(minFloor, Math.round(candidateMins)))
+}
+
 export function normalizeDateIso(raw?: any): string {
   if (!raw) return ''
   const s = String(raw).trim()

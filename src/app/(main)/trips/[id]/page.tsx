@@ -56,7 +56,7 @@ import {
 } from "lucide-react"
 
 import { createClient } from "@/lib/supabase/client"
-import { resolveTripSchedule } from "@/lib/schedule-utils"
+import { resolveTripSchedule, formatSmartWaitDuration } from "@/lib/schedule-utils"
 
 import {
    DropdownMenu,
@@ -1254,7 +1254,7 @@ export default function BookingDetailsProfile() {
                                                          Stop {sIdx + 1}
                                                       </span>
                                                       <span className="text-[11px] font-medium text-muted-foreground">
-                                                         ⏱ Wait: {stop.stopDurationMin || 1} min
+                                                         ⏱ Wait: {formatSmartWaitDuration(stop.stopDurationMin || 1)}
                                                       </span>
                                                       <a
                                                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name || stop.address)}`}

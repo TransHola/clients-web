@@ -7,6 +7,7 @@ import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import "leaflet-routing-machine"
 import { GisClient, type CurbMeshResponse, type RecommendedPickupSpot } from "@/lib/gis-client"
+import { formatSmartWaitDuration } from "@/lib/schedule-utils"
 
 const WORLD_MERCATOR_BOUNDS: L.LatLngBoundsExpression = [
   [-85.0511, -180],
@@ -527,7 +528,7 @@ function DraggableStopMarker({
           <ModernPinCardContent
             roleTag={`Stop ${index + 1}`}
             accentColor="#c084fc"
-            badgeText={`⏱ ${stop.stopDurationMin}m wait`}
+            badgeText={`⏱ ${formatSmartWaitDuration(stop.stopDurationMin)} wait`}
             headline={headline}
             compact={true}
           />
@@ -537,7 +538,7 @@ function DraggableStopMarker({
         <ModernPinCardContent
           roleTag={`Stop ${index + 1}`}
           accentColor="#c084fc"
-          badgeText={`⏱ ${stop.stopDurationMin}m wait`}
+          badgeText={`⏱ ${formatSmartWaitDuration(stop.stopDurationMin)} wait`}
           headline={headline}
           fullAddress={loc.address}
           hintText={hint}
