@@ -122,43 +122,92 @@ export interface SavedRoute {
   stops: StopLocation[]
 }
 
-// ─── Custom Uber-style SVG markers ────────────────────────────────────────────
+// ─── Unified Modern Luxury Badge Markers (Start [▶], End [⚑], Dual [▶|⚑], Stop [1..N]) ───
 function makePin(type: "start" | "stop" | "end" | "dual", label?: string | number) {
   if (type === "dual") {
-    const dualHtml = `<div style="position:relative;display:inline-flex;align-items:center;background:#0f172a;border:2px solid #ffffff;border-radius:15px;box-shadow:0 4px 14px rgba(0,0,0,0.35);height:28px;padding:1px;cursor:grab;user-select:none;box-sizing:border-box;"><div style="display:flex;align-items:center;justify-content:center;width:21px;height:24px;padding-left:1px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="#ffffff"><circle cx="12" cy="12" r="7"/></svg></div><div style="width:1px;height:14px;background:rgba(255,255,255,0.25);"></div><div style="display:flex;align-items:center;justify-content:center;width:23px;height:24px;background:#2563eb;border-radius:12px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="#ffffff"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></div><div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #0f172a;"></div></div>`
+    const dualHtml = `
+      <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
+        <div class="transhola-pin-shell transhola-dual-badge" style="position:relative;display:inline-flex;align-items:center;background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);border:2.5px solid #ffffff;border-radius:16px;box-shadow:0 8px 20px rgba(15,23,42,0.38),0 2px 6px rgba(15,23,42,0.22);height:30px;padding:1.5px;box-sizing:border-box;">
+          <div style="display:flex;align-items:center;justify-content:center;width:23px;height:23px;padding-left:1px;">
+            <svg width="10.5" height="10.5" viewBox="0 0 24 24" fill="#ffffff"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          </div>
+          <div style="width:1px;height:14px;background:rgba(255,255,255,0.26);"></div>
+          <div style="display:flex;align-items:center;justify-content:center;width:24px;height:23px;background:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);border-radius:12px;">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="#ffffff"><path d="M4 2v20h2.2V14h12.8l-2.4-4.5L19 4H6.2V2H4z"/></svg>
+          </div>
+          <div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5.5px solid transparent;border-right:5.5px solid transparent;border-top:6px solid #0f172a;filter:drop-shadow(0 2px 2px rgba(15,23,42,0.28));"></div>
+        </div>
+        <span style="margin-top:4px;width:8px;height:4px;border-radius:999px;background:rgba(15,23,42,0.28);display:block;"></span>
+      </div>
+    `
     return L.divIcon({
-      className: "",
+      className: "transhola-marker-root",
       html: dualHtml,
-      iconSize: [48, 34],
-      iconAnchor: [24, 34],
-      popupAnchor: [0, -36],
+      iconSize: [54, 40],
+      iconAnchor: [27, 38],
+      popupAnchor: [0, -38],
+      tooltipAnchor: [0, -36],
     })
   }
-  let svg = ""
+
   if (type === "start") {
-    svg = `<svg width="32" height="40" viewBox="0 0 32 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M16 0C7.163 0 0 7.163 0 16c0 11 16 24 16 24S32 27 32 16C32 7.163 24.837 0 16 0z" fill="#0f172a"/>
-      <circle cx="16" cy="16" r="7" fill="white"/>
-    </svg>`
-  } else if (type === "end") {
-    svg = `<svg width="32" height="40" viewBox="0 0 32 40" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M16 0C7.163 0 0 7.163 0 16c0 11 16 24 16 24S32 27 32 16C32 7.163 24.837 0 16 0z" fill="#2563eb"/>
-      <rect x="10" y="10" width="12" height="12" rx="2" fill="white"/>
-    </svg>`
-  } else {
-    // Numbered shuttle / intermediate stop — purple
-    svg = `<svg width="30" height="38" viewBox="0 0 30 38" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M15 0C6.716 0 0 6.716 0 15c0 10.313 15 23 15 23S30 25.313 30 15C30 6.716 23.284 0 15 0z" fill="#7c3aed"/>
-      <circle cx="15" cy="15" r="9" fill="white" fill-opacity="0.2"/>
-      <text x="15" y="20" font-family="Arial" font-size="11" font-weight="900" text-anchor="middle" fill="white">${label}</text>
-    </svg>`
+    const startHtml = `
+      <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
+        <div class="transhola-pin-shell" style="position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);border:2.5px solid #ffffff;border-radius:16px;box-shadow:0 8px 20px rgba(15,23,42,0.38),0 2px 6px rgba(15,23,42,0.22);width:34px;height:30px;box-sizing:border-box;">
+          <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="#ffffff" style="margin-left:1.5px;"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          <span style="position:absolute;top:4px;right:4px;width:5px;height:5px;border-radius:999px;background:#10b981;box-shadow:0 0 6px rgba(16,185,129,0.8);"></span>
+          <div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5.5px solid transparent;border-right:5.5px solid transparent;border-top:6px solid #0f172a;filter:drop-shadow(0 2px 2px rgba(15,23,42,0.28));"></div>
+        </div>
+        <span style="margin-top:4px;width:8px;height:4px;border-radius:999px;background:rgba(15,23,42,0.28);display:block;"></span>
+      </div>
+    `
+    return L.divIcon({
+      className: "transhola-marker-root",
+      html: startHtml,
+      iconSize: [36, 40],
+      iconAnchor: [18, 38],
+      popupAnchor: [0, -38],
+      tooltipAnchor: [0, -36],
+    })
   }
+
+  if (type === "end") {
+    const endHtml = `
+      <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
+        <div class="transhola-pin-shell" style="position:relative;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);border:2.5px solid #ffffff;border-radius:16px;box-shadow:0 8px 20px rgba(37,99,235,0.42),0 2px 6px rgba(15,23,42,0.2);width:34px;height:30px;box-sizing:border-box;">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="#ffffff" style="margin-left:1px;"><path d="M4 2v20h2.2V14h12.8l-2.4-4.5L19 4H6.2V2H4z"/></svg>
+          <div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5.5px solid transparent;border-right:5.5px solid transparent;border-top:6px solid #1d4ed8;filter:drop-shadow(0 2px 2px rgba(37,99,235,0.3));"></div>
+        </div>
+        <span style="margin-top:4px;width:8px;height:4px;border-radius:999px;background:rgba(37,99,235,0.28);display:block;"></span>
+      </div>
+    `
+    return L.divIcon({
+      className: "transhola-marker-root",
+      html: endHtml,
+      iconSize: [36, 40],
+      iconAnchor: [18, 38],
+      popupAnchor: [0, -38],
+      tooltipAnchor: [0, -36],
+    })
+  }
+
+  // Numbered shuttle / intermediate stop — Electric Violet capsule badge
+  const stopHtml = `
+    <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
+      <div class="transhola-pin-shell" style="position:relative;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#7c3aed 0%,#6d28d9 100%);border:2.5px solid #ffffff;border-radius:15px;box-shadow:0 8px 18px rgba(124,58,237,0.38),0 2px 6px rgba(15,23,42,0.18);min-width:30px;height:28px;padding:0 7px;box-sizing:border-box;">
+        <span style="color:#ffffff;font-size:11.5px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1;">${label ?? 1}</span>
+        <div style="position:absolute;bottom:-5.5px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:5.5px solid #6d28d9;"></div>
+      </div>
+      <span style="margin-top:3.5px;width:7px;height:3.5px;border-radius:999px;background:rgba(124,58,237,0.28);display:block;"></span>
+    </div>
+  `
   return L.divIcon({
-    className: "",
-    html: svg,
-    iconSize: type === "stop" ? [30, 38] : [32, 40],
-    iconAnchor: type === "stop" ? [15, 38] : [16, 40],
-    popupAnchor: [0, -44],
+    className: "transhola-marker-root",
+    html: stopHtml,
+    iconSize: [32, 37],
+    iconAnchor: [16, 35],
+    popupAnchor: [0, -35],
+    tooltipAnchor: [0, -33],
   })
 }
 
@@ -187,22 +236,20 @@ function formatWalkHuman(walkMeters: number, walkSec: number): string {
   return `${mins} min · ${Math.round(walkMeters)}m`
 }
 
-function makeClientPositionIcon(displayText: string): L.DivIcon {
-  const safeText = escapeAttrHtml(displayText || "You")
+function makeClientPositionIcon(): L.DivIcon {
   const html = `
-    <div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
-      <span style="position:absolute;width:30px;height:30px;border-radius:999px;background:rgba(14,165,233,0.26);animation:connectedAreaPulse 2.1s ease-out infinite;"></span>
-      <span style="position:relative;width:16px;height:16px;border-radius:999px;background:linear-gradient(135deg,#0284c7,#2563eb);border:3px solid #ffffff;box-shadow:0 3px 10px rgba(2,132,199,0.55);display:block;"></span>
-      <span style="position:absolute;top:-23px;left:50%;transform:translateX(-50%);background:#0f172a;color:#ffffff;font-size:9.5px;font-weight:800;letter-spacing:0.03em;padding:2px 8px;border-radius:999px;white-space:nowrap;max-width:190px;overflow:hidden;text-overflow:ellipsis;box-shadow:0 2px 8px rgba(15,23,42,0.32);border:1px solid rgba(255,255,255,0.24);">
-        ● ${safeText}
-      </span>
+    <div class="transhola-client-beacon" style="position:relative;width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
+      <span style="position:absolute;width:30px;height:30px;border-radius:999px;background:rgba(14,165,233,0.24);animation:connectedAreaPulse 2.2s ease-out infinite;pointer-events:none;"></span>
+      <span class="transhola-client-dot" style="position:relative;width:15px;height:15px;border-radius:999px;background:linear-gradient(135deg,#0ea5e9,#2563eb);border:2.5px solid #ffffff;box-shadow:0 3px 12px rgba(2,132,199,0.55);display:block;transition:transform 0.18s cubic-bezier(0.16,1,0.3,1);"></span>
     </div>
   `
   return L.divIcon({
-    className: "",
+    className: "transhola-marker-root",
     html,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
+    iconSize: [34, 34],
+    iconAnchor: [17, 17],
+    popupAnchor: [0, -16],
+    tooltipAnchor: [0, -14],
   })
 }
 
@@ -215,14 +262,14 @@ function makeVehiclePickupBannerIcon(
   const cleanStreet = escapeAttrHtml((streetName || "Verified Pickup Curb").split(",")[0].trim())
   const showWalk = walkMeters >= 8 && walkMeters <= 150
   const walkText = showWalk ? `🚶 ${formatWalkHuman(walkMeters, walkSec)}` : "✓ Direct Curb"
-  const borderCol = isGliding ? "#10b981" : "#0f172a"
+  const borderCol = isGliding ? "#10b981" : "rgba(255,255,255,0.18)"
   const html = `
     <div style="pointer-events:none;transform:translate(-50%,-100%);display:inline-flex;flex-direction:column;align-items:center;">
-      <div style="background:rgba(15,23,42,0.95);backdrop-filter:blur(8px);color:#ffffff;padding:5px 10px;border-radius:12px;border:1.5px solid ${borderCol};box-shadow:0 8px 20px rgba(15,23,42,0.26);display:flex;flex-direction:column;gap:1px;min-width:136px;max-width:225px;">
+      <div style="background:rgba(15,23,42,0.96);backdrop-filter:blur(12px);color:#ffffff;padding:6px 11px;border-radius:13px;border:1.5px solid ${borderCol};box-shadow:0 12px 28px rgba(15,23,42,0.34);display:flex;flex-direction:column;gap:2px;min-width:148px;max-width:240px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
           <span style="display:inline-flex;align-items:center;gap:4px;font-size:9px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#34d399;">
             <span style="width:6px;height:6px;border-radius:999px;background:#10b981;display:inline-block;"></span>
-            Vehicle Pickup
+            Snapping Curb
           </span>
           <span style="font-size:9.5px;font-weight:800;color:#bae6fd;background:rgba(14,165,233,0.18);padding:1px 6px;border-radius:999px;white-space:nowrap;">
             ${walkText}
@@ -242,63 +289,77 @@ function makeVehiclePickupBannerIcon(
   })
 }
 
-function makeStopOrDropoffBannerIcon(roleTag: string, placeName: string, accentColor: string): L.DivIcon {
-  const cleanName = escapeAttrHtml((placeName || roleTag).split(",")[0].trim())
-  const html = `
-    <div style="pointer-events:none;transform:translate(-50%,-100%);display:inline-flex;flex-direction:column;align-items:center;">
-      <div style="background:rgba(15,23,42,0.93);backdrop-filter:blur(8px);color:#ffffff;padding:4px 9px;border-radius:10px;border:1.5px solid ${accentColor};box-shadow:0 6px 16px rgba(15,23,42,0.24);display:flex;flex-direction:column;gap:1px;min-width:110px;max-width:210px;">
-        <span style="display:inline-flex;align-items:center;gap:4px;font-size:8.5px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:${accentColor};">
-          <span style="width:5px;height:5px;border-radius:999px;background:${accentColor};display:inline-block;"></span>
-          ${escapeAttrHtml(roleTag)}
-        </span>
-        <span style="font-size:11px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-          ${cleanName}
-        </span>
-      </div>
-    </div>
-  `
-  return L.divIcon({
-    className: "",
-    html,
-    iconSize: [0, 0],
-    iconAnchor: [0, 43],
-  })
-}
-
-function makeWalkingMidpointPillIcon(walkMeters: number, walkSec: number): L.DivIcon {
-  const txt = formatWalkHuman(walkMeters, walkSec)
-  const html = `
-    <div style="pointer-events:none;transform:translate(-50%,-50%);background:#ffffff;color:#0f172a;padding:2px 8px;border-radius:999px;border:1.5px solid #0284c7;box-shadow:0 3px 10px rgba(2,132,199,0.22);font-size:10px;font-weight:800;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;">
-      <span>🚶</span><span>${txt}</span>
-    </div>
-  `
-  return L.divIcon({
-    className: "",
-    html,
-    iconSize: [0, 0],
-    iconAnchor: [0, 0],
-  })
-}
-
 function makeRecommendedCurbDotIcon(): L.DivIcon {
   const html = `
-    <div style="width:20px;height:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;" title="Recommended Vehicle Pickup Curb">
-      <span style="width:13px;height:13px;border-radius:999px;background:#ffffff;border:3.5px solid #10b981;box-shadow:0 2px 8px rgba(16,185,129,0.45);display:block;transition:transform 0.15s ease;"></span>
+    <div class="transhola-curb-dot-wrap" style="width:22px;height:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;">
+      <span class="transhola-curb-dot" style="width:12px;height:12px;border-radius:999px;background:#ffffff;border:3px solid #10b981;box-shadow:0 3px 10px rgba(16,185,129,0.45);display:block;transition:transform 0.18s cubic-bezier(0.16,1,0.3,1);"></span>
     </div>
   `
   return L.divIcon({
-    className: "",
+    className: "transhola-marker-root",
     html,
-    iconSize: [20, 20],
-    iconAnchor: [10, 10],
+    iconSize: [22, 22],
+    iconAnchor: [11, 11],
+    tooltipAnchor: [0, -10],
   })
 }
 
-// ─── Draggable start/end/dual marker ──────────────────────────────────────────
+function ModernPinCardContent({
+  roleTag,
+  accentColor,
+  badgeText,
+  headline,
+  fullAddress,
+  hintText,
+  compact = false,
+}: {
+  roleTag: string
+  accentColor: string
+  badgeText?: string
+  headline: string
+  fullAddress?: string
+  hintText?: string
+  compact?: boolean
+}) {
+  const showFull = !compact && fullAddress && fullAddress.trim().toLowerCase() !== headline.trim().toLowerCase()
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: compact ? "2px" : "4px", minWidth: compact ? "150px" : "195px", maxWidth: "260px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "9.5px", fontWeight: 800, letterSpacing: "0.06em", textTransform: "uppercase", color: accentColor }}>
+          <span style={{ width: "6px", height: "6px", borderRadius: "999px", background: accentColor, display: "inline-block", flexShrink: 0 }} />
+          {roleTag}
+        </span>
+        {badgeText && (
+          <span style={{ fontSize: "9.5px", fontWeight: 800, color: "#bae6fd", background: "rgba(14,165,233,0.18)", padding: "1.5px 7px", borderRadius: "999px", whiteSpace: "nowrap" }}>
+            {badgeText}
+          </span>
+        )}
+      </div>
+      <div style={{ fontSize: compact ? "12px" : "12.5px", fontWeight: 700, color: "#f8fafc", lineHeight: 1.3, whiteSpace: compact ? "nowrap" : "normal", overflow: "hidden", textOverflow: "ellipsis" }}>
+        {headline}
+      </div>
+      {showFull && (
+        <div style={{ fontSize: "10.5px", color: "#94a3b8", lineHeight: 1.35 }}>
+          {fullAddress}
+        </div>
+      )}
+      {hintText && (
+        <div style={{ fontSize: "10px", color: "#cbd5e1", opacity: 0.82, paddingTop: compact ? "1px" : "2px", borderTop: compact ? "none" : "1px solid rgba(255,255,255,0.08)" }}>
+          {hintText}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── Draggable start/end/dual marker (Hover & Click Only Address Card UX) ─────
 function DraggableMarker({
   location,
   type,
   roleLabel,
+  headlineOverride,
+  walkMeters = 0,
+  walkSec = 0,
   onMoved,
   onDragMove,
   onDragFinish,
@@ -307,6 +368,9 @@ function DraggableMarker({
   location: PinLocation
   type: "start" | "end" | "dual"
   roleLabel?: string
+  headlineOverride?: string
+  walkMeters?: number
+  walkSec?: number
   onMoved: (loc: PinLocation) => void
   onDragMove?: (lat: number, lon: number) => void
   onDragFinish?: (rawDropLat: number, rawDropLon: number, snappedLoc: PinLocation) => void
@@ -315,10 +379,18 @@ function DraggableMarker({
   const markerRef = React.useRef<L.Marker>(null)
   const rafRef = React.useRef<number | null>(null)
   const [isDragging, setIsDragging] = React.useState(false)
+  const [isPopupOpen, setIsPopupOpen] = React.useState(false)
   const icon = React.useMemo(() => makePin(type), [type])
 
   const eventHandlers = React.useMemo(() => ({
-    dragstart() { if (!locked) setIsDragging(true) },
+    popupopen() { setIsPopupOpen(true) },
+    popupclose() { setIsPopupOpen(false) },
+    dragstart() {
+      if (!locked) {
+        markerRef.current?.closePopup()
+        setIsDragging(true)
+      }
+    },
     drag() {
       if (locked || !onDragMove) return
       const marker = markerRef.current
@@ -349,10 +421,18 @@ function DraggableMarker({
   const badgeLabel =
     roleLabel ||
     (type === "dual"
-      ? "Start & Destination"
+      ? "Start & Finish"
       : type === "end"
-        ? "Destination Location"
-        : "Start Location")
+        ? "Destination"
+        : "Vehicle Pickup")
+
+  const accentColor = type === "end" ? "#60a5fa" : type === "dual" ? "#38bdf8" : "#34d399"
+  const headline = (headlineOverride || location.name || location.address.split(",")[0] || badgeLabel).trim()
+  const walkBadge =
+    type !== "end"
+      ? (walkMeters >= 8 && walkMeters <= 150 ? `🚶 ${formatWalkHuman(walkMeters, walkSec)}` : "✓ Direct Curb")
+      : "✓ Dropoff Curb"
+  const hint = locked ? "🔒 Select Passengers & Date first to adjust" : "Drag marker to adjust exact curb"
 
   return (
     <Marker
@@ -361,29 +441,36 @@ function DraggableMarker({
       position={[Number(location.coordinate.lat), Number(location.coordinate.lon)]}
       icon={icon}
       eventHandlers={eventHandlers}
-      opacity={isDragging ? 0.7 : 1}
+      opacity={isDragging ? 0.65 : 1}
+      zIndexOffset={type === "dual" ? 950 : type === "start" ? 900 : 880}
     >
-      <Popup>
-        <div style={{ minWidth: '180px' }}>
-          <p style={{ fontSize: '10px', fontWeight: 800, color: type === "end" ? '#2563eb' : '#0f172a', margin: '0 0 3px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            {badgeLabel}
-          </p>
-          <p style={{ fontSize: '13px', fontWeight: 700, margin: '0 0 3px', color: '#0f172a' }}>
-            {location.name || location.address.split(",")[0]}
-          </p>
-          {location.name && (
-            <p style={{ fontSize: '11px', color: '#94a3b8', margin: 0 }}>{location.address}</p>
-          )}
-          <p style={{ fontSize: '10px', color: locked ? '#ef4444' : '#cbd5e1', margin: '4px 0 0', fontStyle: 'italic' }}>
-            {locked ? '🔒 Edit trip to adjust location' : 'Drag to update in form'}
-          </p>
-        </div>
+      {!isDragging && !isPopupOpen && (
+        <Tooltip direction="top" opacity={1} className="transhola-card-tooltip">
+          <ModernPinCardContent
+            roleTag={badgeLabel}
+            accentColor={accentColor}
+            badgeText={walkBadge}
+            headline={headline}
+            compact={true}
+          />
+        </Tooltip>
+      )}
+      <Popup className="transhola-card-popup" closeButton={false}>
+        <ModernPinCardContent
+          roleTag={badgeLabel}
+          accentColor={accentColor}
+          badgeText={walkBadge}
+          headline={headline}
+          fullAddress={location.address}
+          hintText={hint}
+          compact={false}
+        />
       </Popup>
     </Marker>
   )
 }
 
-// ─── Draggable numbered stop marker ──────────────────────────────────────────
+// ─── Draggable numbered stop marker (Hover & Click Only Address Card UX) ─────
 function DraggableStopMarker({
   stop,
   index,
@@ -397,11 +484,19 @@ function DraggableStopMarker({
 }) {
   const markerRef = React.useRef<L.Marker>(null)
   const [isDragging, setIsDragging] = React.useState(false)
-  const icon = makePin("stop", index + 1)
+  const [isPopupOpen, setIsPopupOpen] = React.useState(false)
+  const icon = React.useMemo(() => makePin("stop", index + 1), [index])
   const loc = stop.loc!
 
   const eventHandlers = React.useMemo(() => ({
-    dragstart() { if (!locked) setIsDragging(true) },
+    popupopen() { setIsPopupOpen(true) },
+    popupclose() { setIsPopupOpen(false) },
+    dragstart() {
+      if (!locked) {
+        markerRef.current?.closePopup()
+        setIsDragging(true)
+      }
+    },
     async dragend() {
       if (locked) return
       setIsDragging(false)
@@ -411,9 +506,11 @@ function DraggableStopMarker({
       const newLoc = await reverseGeocode(lat, lng)
       marker.setLatLng([Number(newLoc.coordinate.lat), Number(newLoc.coordinate.lon)])
       onMoved(stop.id, newLoc)
-      marker.openPopup()
     },
   }), [onMoved, stop.id, locked])
+
+  const headline = (loc.name || loc.address.split(",")[0] || `Stop ${index + 1}`).trim()
+  const hint = locked ? "🔒 Select Passengers & Date first to adjust" : "Drag marker to adjust stop curb"
 
   return (
     <Marker
@@ -422,19 +519,30 @@ function DraggableStopMarker({
       position={[Number(loc.coordinate.lat), Number(loc.coordinate.lon)]}
       icon={icon}
       eventHandlers={eventHandlers}
-      opacity={isDragging ? 0.7 : 1}
+      opacity={isDragging ? 0.65 : 1}
+      zIndexOffset={860}
     >
-      <Popup>
-        <div style={{ minWidth: '180px' }}>
-          <p style={{ fontSize: '11px', fontWeight: 700, color: '#7c3aed', margin: '0 0 4px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Stop {index + 1}</p>
-          <p style={{ fontSize: '13px', fontWeight: 700, margin: '0 0 3px', color: '#0f172a' }}>
-            {loc.name || loc.address.split(",")[0]}
-          </p>
-          <p style={{ fontSize: '11px', color: '#94a3b8', margin: '0 0 4px' }}>Wait: {stop.stopDurationMin}m</p>
-          <p style={{ fontSize: '10px', color: locked ? '#ef4444' : '#cbd5e1', margin: 0, fontStyle: 'italic' }}>
-            {locked ? '🔒 Edit trip to adjust' : 'Drag to adjust'}
-          </p>
-        </div>
+      {!isDragging && !isPopupOpen && (
+        <Tooltip direction="top" opacity={1} className="transhola-card-tooltip">
+          <ModernPinCardContent
+            roleTag={`Stop ${index + 1}`}
+            accentColor="#c084fc"
+            badgeText={`⏱ ${stop.stopDurationMin}m wait`}
+            headline={headline}
+            compact={true}
+          />
+        </Tooltip>
+      )}
+      <Popup className="transhola-card-popup" closeButton={false}>
+        <ModernPinCardContent
+          roleTag={`Stop ${index + 1}`}
+          accentColor="#c084fc"
+          badgeText={`⏱ ${stop.stopDurationMin}m wait`}
+          headline={headline}
+          fullAddress={loc.address}
+          hintText={hint}
+          compact={false}
+        />
       </Popup>
     </Marker>
   )
@@ -1265,10 +1373,17 @@ export function LiveMap({
   const isSameStartAndEnd =
     isValidCoord(pickup?.coordinate) &&
     isValidCoord(dropoff?.coordinate) &&
-    haversineSpanKm(
+    (haversineSpanKm(
       [Number(pickup.coordinate.lat), Number(pickup.coordinate.lon ?? pickup.coordinate.lng)],
       [Number(dropoff.coordinate.lat), Number(dropoff.coordinate.lon ?? dropoff.coordinate.lng)]
-    ) < 0.05
+    ) < 0.12 ||
+      (String(pickup?.address || "").trim().length > 3 &&
+        String(pickup?.address || "").trim().toLowerCase() === String(dropoff?.address || "").trim().toLowerCase()))
+  const isLoopReturnToStart =
+    !isSameStartAndEnd &&
+    isValidCoord(pickup?.coordinate) &&
+    isValidCoord(dropoff?.coordinate) &&
+    (tripType === "shuttle" || (tripType === "roundtrip" && roundTripMode !== "transfer"))
   const hasRoute =
     isValidCoord(pickup?.coordinate) &&
     isValidCoord(dropoff?.coordinate) &&
@@ -1619,6 +1734,58 @@ export function LiveMap({
             70% { transform: scale(2.35); opacity: 0; }
             100% { transform: scale(2.35); opacity: 0; }
         }
+        .transhola-marker-root {
+            background: transparent !important;
+            border: none !important;
+        }
+        .transhola-pin-shell {
+            transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
+            cursor: pointer;
+        }
+        .leaflet-marker-draggable .transhola-pin-shell {
+            cursor: grab;
+        }
+        .leaflet-marker-draggable:active .transhola-pin-shell {
+            cursor: grabbing;
+        }
+        .transhola-pin-wrap:hover .transhola-pin-shell {
+            transform: translateY(-2.5px) scale(1.06);
+        }
+        .transhola-client-beacon:hover .transhola-client-dot,
+        .transhola-curb-dot-wrap:hover .transhola-curb-dot {
+            transform: scale(1.22);
+        }
+        .leaflet-tooltip.transhola-card-tooltip {
+            background: rgba(15, 23, 42, 0.96) !important;
+            backdrop-filter: blur(12px) !important;
+            -webkit-backdrop-filter: blur(12px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.14) !important;
+            border-radius: 13px !important;
+            padding: 7px 11px !important;
+            color: #f8fafc !important;
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.32), 0 2px 6px rgba(15, 23, 42, 0.18) !important;
+            pointer-events: none !important;
+        }
+        .leaflet-tooltip.transhola-card-tooltip::before {
+            border-top-color: rgba(15, 23, 42, 0.96) !important;
+        }
+        .leaflet-popup.transhola-card-popup .leaflet-popup-content-wrapper {
+            background: rgba(15, 23, 42, 0.97) !important;
+            backdrop-filter: blur(14px) !important;
+            -webkit-backdrop-filter: blur(14px) !important;
+            border: 1px solid rgba(255, 255, 255, 0.16) !important;
+            border-radius: 15px !important;
+            padding: 0 !important;
+            color: #f8fafc !important;
+            box-shadow: 0 16px 36px rgba(15, 23, 42, 0.38), 0 4px 10px rgba(15, 23, 42, 0.22) !important;
+        }
+        .leaflet-popup.transhola-card-popup .leaflet-popup-content {
+            margin: 10px 13px !important;
+            line-height: 1.35 !important;
+        }
+        .leaflet-popup.transhola-card-popup .leaflet-popup-tip {
+            background: rgba(15, 23, 42, 0.97) !important;
+        }
       `}</style>
       <MapContainer
         center={defaultCenter}
@@ -1665,24 +1832,43 @@ export function LiveMap({
           }}
         />
 
-        {/* ── LAND-VERIFIED CLIENT POSITION ("You · Building") & VEHICLE PICKUP CURB INDICATORS (0% Water Guaranteed) ── */}
+        {/* ── LAND-VERIFIED CLIENT BEACON ("● You") — Clean at Rest, Hover/Click Reveals Building & Walk Info ── */}
         {clientCurbIndicator?.clientCoord && ((clientCurbIndicator.walkMeters >= 8 && clientCurbIndicator.walkMeters <= 150) || clientCurbIndicator.isDragging) && (
           <Marker
             position={clientCurbIndicator.clientCoord}
-            icon={makeClientPositionIcon(clientCurbIndicator.clientLabel)}
-            interactive={false}
+            icon={makeClientPositionIcon()}
             zIndexOffset={650}
-          />
+          >
+            <Tooltip direction="top" opacity={1} className="transhola-card-tooltip">
+              <ModernPinCardContent
+                roleTag="Your Location"
+                accentColor="#38bdf8"
+                badgeText={clientCurbIndicator.walkMeters >= 8 ? `🚶 ${formatWalkHuman(clientCurbIndicator.walkMeters, clientCurbIndicator.walkSec)}` : undefined}
+                headline={clientCurbIndicator.clientLabel.replace(/^You\s*·\s*/i, "") || "Connected Position"}
+                compact={true}
+              />
+            </Tooltip>
+            <Popup className="transhola-card-popup" closeButton={false}>
+              <ModernPinCardContent
+                roleTag="Your Location"
+                accentColor="#38bdf8"
+                badgeText={clientCurbIndicator.walkMeters >= 8 ? `🚶 ${formatWalkHuman(clientCurbIndicator.walkMeters, clientCurbIndicator.walkSec)} to Curb` : "✓ Curbside"}
+                headline={clientCurbIndicator.clientLabel}
+                hintText="Verified solid-land position · Vehicle boards at curb marker"
+                compact={false}
+              />
+            </Popup>
+          </Marker>
         )}
 
-        {/* Animated Pedestrian Walking Tether (Client Position  • • • ▸  Vehicle Pickup Curb) */}
+        {/* Sleek Minimal Dotted Pedestrian Tether (Client Position  • • •  Vehicle Pickup Curb) */}
         {clientCurbIndicator?.showWalkingTether && clientCurbIndicator.clientCoord && (
           <>
             <Polyline
               positions={[clientCurbIndicator.clientCoord, clientCurbIndicator.curbCoord]}
               pathOptions={{
                 color: "#ffffff",
-                weight: 5,
+                weight: 4.5,
                 opacity: 0.85,
                 lineCap: "round",
               }}
@@ -1691,53 +1877,40 @@ export function LiveMap({
               positions={[clientCurbIndicator.clientCoord, clientCurbIndicator.curbCoord]}
               pathOptions={{
                 color: "#0284c7",
-                weight: 3,
-                opacity: 0.95,
-                dashArray: "4, 8",
+                weight: 2.5,
+                opacity: 0.92,
+                dashArray: "3, 7",
                 lineCap: "round",
                 className: "animated-polyline",
               }}
             />
-            {clientCurbIndicator.walkMeters >= 24 && (
-              <Marker
-                position={[
-                  (clientCurbIndicator.clientCoord[0] + clientCurbIndicator.curbCoord[0]) / 2,
-                  (clientCurbIndicator.clientCoord[1] + clientCurbIndicator.curbCoord[1]) / 2,
-                ]}
-                icon={makeWalkingMidpointPillIcon(clientCurbIndicator.walkMeters, clientCurbIndicator.walkSec)}
-                interactive={false}
-                zIndexOffset={700}
-              />
-            )}
           </>
         )}
 
-        {/* 60 FPS Live Gliding Vehicle Pickup Curb Preview while user drags pin across buildings/water */}
+        {/* 60 FPS Live Gliding Vehicle Pickup Curb Preview ONLY while user is actively dragging pin */}
         {clientCurbIndicator?.isDragging && (
-          <Marker
-            position={clientCurbIndicator.curbCoord}
-            icon={makePin("start")}
-            interactive={false}
-            zIndexOffset={850}
-          />
+          <>
+            <Marker
+              position={clientCurbIndicator.curbCoord}
+              icon={makePin("start")}
+              interactive={false}
+              zIndexOffset={850}
+            />
+            <Marker
+              position={clientCurbIndicator.curbCoord}
+              icon={makeVehiclePickupBannerIcon(
+                clientCurbIndicator.streetName,
+                clientCurbIndicator.walkMeters,
+                clientCurbIndicator.walkSec,
+                true
+              )}
+              interactive={false}
+              zIndexOffset={960}
+            />
+          </>
         )}
 
-        {/* Floating Vehicle Pickup Curb Callout Banner (Yango / Yandex Go / Uber Lollipop Header) */}
-        {clientCurbIndicator && (
-          <Marker
-            position={clientCurbIndicator.curbCoord}
-            icon={makeVehiclePickupBannerIcon(
-              clientCurbIndicator.streetName,
-              clientCurbIndicator.walkMeters,
-              clientCurbIndicator.walkSec,
-              clientCurbIndicator.isDragging
-            )}
-            interactive={false}
-            zIndexOffset={900}
-          />
-        )}
-
-        {/* Smart Recommended Boarding Curb Dots (Yandex Go / Yango Clickable Nearby Curbs) */}
+        {/* Smart Recommended Boarding Curb Dots (Hover/Click Only Card) */}
         {!isStaticPreview &&
           !clientCurbIndicator?.isDragging &&
           alternativeRecommendedCurbs.map((spot) => (
@@ -1762,27 +1935,28 @@ export function LiveMap({
                 },
               }}
             >
-              <Tooltip direction="top" offset={[0, -10]} opacity={0.96}>
-                <div style={{ fontSize: "11px", lineHeight: 1.35, padding: "2px 4px" }}>
-                  <div style={{ fontWeight: 800, color: "#059669" }}>🚐 {spot.badge}</div>
-                  <div style={{ fontWeight: 700, color: "#0f172a" }}>{spot.streetName}</div>
-                  <div style={{ fontSize: "10px", color: "#64748b" }}>
-                    {spot.walkDistanceMeters >= 8
-                      ? `🚶 ${formatWalkHuman(spot.walkDistanceMeters, spot.walkDurationSec)}`
-                      : "✓ Direct Curb"}
-                    {pinsLocked ? " · Unlock itinerary to select" : " · Click to board here"}
-                  </div>
-                </div>
+              <Tooltip direction="top" opacity={1} className="transhola-card-tooltip">
+                <ModernPinCardContent
+                  roleTag={spot.badge || "Recommended Curb"}
+                  accentColor="#34d399"
+                  badgeText={spot.walkDistanceMeters >= 8 ? `🚶 ${formatWalkHuman(spot.walkDistanceMeters, spot.walkDurationSec)}` : "✓ Direct Curb"}
+                  headline={spot.streetName}
+                  hintText={pinsLocked ? "🔒 Select Passengers & Date first" : "Click to move pickup here"}
+                  compact={false}
+                />
               </Tooltip>
             </Marker>
           ))}
 
-        {/* Initial Stage Draggable Start Pin (moving it directly sets Start Location in the form — never adds a 2nd stop!) */}
+        {/* Initial Stage Draggable Start Pin (Clean at rest; Hover/Click reveals curb address card) */}
         {!isValidCoord(pickup?.coordinate) && initialStageStartPin && (
           <DraggableMarker
             location={initialStageStartPin}
             type="start"
-            roleLabel="Start Location"
+            roleLabel="Vehicle Pickup"
+            headlineOverride={clientCurbIndicator?.streetName}
+            walkMeters={clientCurbIndicator?.walkMeters || 0}
+            walkSec={clientCurbIndicator?.walkSec || 0}
             locked={pinsLocked}
             onDragMove={handleStartPinDragMove}
             onDragFinish={handleStartPinDragFinish}
@@ -1790,12 +1964,15 @@ export function LiveMap({
           />
         )}
 
-        {/* Combined Start & Destination Dual Pin (when Round Trip / Shuttle starts & ends at exact same place) */}
+        {/* Combined Start & Finish Dual Pin ([▶|⚑] when Start & End share the same location) */}
         {isSameStartAndEnd && isValidCoord(pickup?.coordinate) && (
           <DraggableMarker
             location={pickup}
             type="dual"
-            roleLabel="Start & Destination"
+            roleLabel="Start & Finish"
+            headlineOverride={clientCurbIndicator?.streetName}
+            walkMeters={clientCurbIndicator?.walkMeters || 0}
+            walkSec={clientCurbIndicator?.walkSec || 0}
             locked={pinsLocked}
             onDragMove={handleStartPinDragMove}
             onDragFinish={handleStartPinDragFinish}
@@ -1806,12 +1983,15 @@ export function LiveMap({
           />
         )}
 
-        {/* Start pin (moves ONLY Start Location) */}
+        {/* Start pin ([▶] for One-Way, or [▶|⚑] Dual Hub when Round Trip / Shuttle loops back to Start!) */}
         {!isSameStartAndEnd && isValidCoord(pickup?.coordinate) && (
           <DraggableMarker
             location={pickup}
-            type="start"
-            roleLabel="Start Location"
+            type={isLoopReturnToStart ? "dual" : "start"}
+            roleLabel={isLoopReturnToStart ? "Start & Return Hub" : "Vehicle Pickup"}
+            headlineOverride={clientCurbIndicator?.streetName}
+            walkMeters={clientCurbIndicator?.walkMeters || 0}
+            walkSec={clientCurbIndicator?.walkSec || 0}
             locked={pinsLocked}
             onDragMove={handleStartPinDragMove}
             onDragFinish={handleStartPinDragFinish}
@@ -1819,51 +1999,26 @@ export function LiveMap({
           />
         )}
 
-        {/* Numbered intermediate stop markers + Building/Curb Callouts (moving Stop #k updates ONLY Stop #k) */}
+        {/* Numbered intermediate stop markers (Clean at rest; Hover/Click reveals stop curb card) */}
         {activeStops.map((stop, idx) => (
-          <React.Fragment key={stop.id}>
-            <DraggableStopMarker
-              stop={stop}
-              index={idx}
-              locked={pinsLocked}
-              onMoved={(id, loc) => onStopMoved?.(id, loc)}
-            />
-            {stop.loc?.coordinate && (
-              <Marker
-                position={[Number(stop.loc.coordinate.lat), Number(stop.loc.coordinate.lon)]}
-                icon={makeStopOrDropoffBannerIcon(
-                  `Stop ${idx + 1} Curb`,
-                  stop.loc.name || stop.address,
-                  "#a855f7"
-                )}
-                interactive={false}
-                zIndexOffset={860}
-              />
-            )}
-          </React.Fragment>
+          <DraggableStopMarker
+            key={stop.id}
+            stop={stop}
+            index={idx}
+            locked={pinsLocked}
+            onMoved={(id, loc) => onStopMoved?.(id, loc)}
+          />
         ))}
 
-        {/* Final Destination pin + Building/Curb Callout (moves ONLY Destination Location) */}
+        {/* Final Destination pin ([⚑] Clean at rest; Hover/Click reveals destination curb card) */}
         {!isSameStartAndEnd && isValidCoord(dropoff?.coordinate) && (
-          <>
-            <DraggableMarker
-              location={dropoff}
-              type="end"
-              roleLabel="Destination Location"
-              locked={pinsLocked}
-              onMoved={(loc) => onDropoffMoved?.(loc)}
-            />
-            <Marker
-              position={[Number(dropoff.coordinate.lat), Number(dropoff.coordinate.lon ?? dropoff.coordinate.lng)]}
-              icon={makeStopOrDropoffBannerIcon(
-                "Dropoff Curb",
-                dropoff.name || dropoff.address,
-                "#60a5fa"
-              )}
-              interactive={false}
-              zIndexOffset={880}
-            />
-          </>
+          <DraggableMarker
+            location={dropoff}
+            type="end"
+            roleLabel="Destination"
+            locked={pinsLocked}
+            onMoved={(loc) => onDropoffMoved?.(loc)}
+          />
         )}
 
         {/* Route polyline (multi-waypoint) */}
