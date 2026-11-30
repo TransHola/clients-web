@@ -1340,45 +1340,36 @@ export function BookingPanel({
     if (!navigator.geolocation) return
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        const { latitude: lat, longitude: lon } = pos.coords
-        onUserLocationDetected?.({ lat, lon })
-        const ctrl = new AbortController()
-        const tid = setTimeout(() => ctrl.abort(), 2500)
-        try {
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&accept-language=en`, {
-            signal: ctrl.signal,
-          })
-          const data = await res.json()
-          const address = data.display_name || `${lat.toFixed(5)}, ${lon.toFixed(5)}`
-          const loc = { address, coordinate: { lat, lon }, isAutoDetected: !isManual }
-          setPickupValue(address)
-          setPickupLoc(loc)
-
-          if (data.address && (data.address.city || data.address.town || data.address.state) && data.address.country) {
-            setClientGeoContext(prev => ({
-              ...prev,
-              city: data.address.city || data.address.town || data.address.state,
-              country: data.address.country,
-              countryCode: data.address.country_code ? data.address.country_code.toUpperCase() : prev.countryCode,
-              lat, lon
-            }))
-          }
-
-          if (onPickupChange) onPickupChange(loc)
-        } catch {
-          const address = `${lat.toFixed(5)}, ${lon.toFixed(5)}`
-          const loc = { address, coordinate: { lat, lon }, isAutoDetected: !isManual }
-          setPickupValue(address)
-          setPickupLoc(loc)
-          if (onPickupChange) onPickupChange(loc)
-        } finally {
-          clearTimeout(tid)
+        const { latitude: rawLat, longitude: rawLon } = pos.coords
+        const snapped = await GisClient.snapToDrivableRoad(rawLat, rawLon, clientGeoContext)
+        onUserLocationDetected?.({ lat: snapped.lat, lon: snapped.lon })
+        const loc = {
+          address: snapped.address,
+          name: snapped.name,
+          coordinate: { lat: snapped.lat, lon: snapped.lon },
+          countryCode: snapped.countryCode,
+          isAutoDetected: !isManual,
         }
+        setPickupValue(snapped.address)
+        setPickupLoc(loc)
+
+        if (snapped.city || snapped.countryCode) {
+          setClientGeoContext(prev => ({
+            ...prev,
+            city: snapped.city || prev.city,
+            country: snapped.country || prev.country,
+            countryCode: snapped.countryCode || prev.countryCode,
+            lat: snapped.lat,
+            lon: snapped.lon,
+          }))
+        }
+
+        if (onPickupChange) onPickupChange(loc)
       },
       () => { },
       { timeout: 6000 }
     )
-  }, [onPickupChange, onUserLocationDetected])
+  }, [onPickupChange, onUserLocationDetected, clientGeoContext])
 
   const [detectedPhysicalContext, setDetectedPhysicalContext] = React.useState<{ city: string; country: string; countryCode: string; lat: number; lon: number } | null>(null)
 
@@ -1432,10 +1423,32 @@ export function BookingPanel({
         .catch(() => {})
         .finally(() => {
           if (!hasSavedDraft && navigator.geolocation) {
-            // Detect connected coordinates for the map preview without pre-filling the locked itinerary
+            // Detect connected coordinates & snap to drivable road for map preview without pre-filling locked itinerary
             navigator.geolocation.getCurrentPosition(
-              (pos) => {
-                onUserLocationDetected?.({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+              async (pos) => {
+                const snapped = await GisClient.snapToDrivableRoad(pos.coords.latitude, pos.coords.longitude);
+                onUserLocationDetected?.({ lat: snapped.lat, lon: snapped.lon });
+                if (snapped.city || snapped.countryCode) {
+                  setDetectedPhysicalContext(prev => ({
+                    city: snapped.city || prev?.city || 'Dubai',
+                    country: snapped.country || prev?.country || 'United Arab Emirates',
+                    countryCode: snapped.countryCode || prev?.countryCode || 'AE',
+                    lat: snapped.lat,
+                    lon: snapped.lon,
+                  }));
+                  setClientGeoContext(prev => {
+                    const nextCc = snapped.countryCode || prev.countryCode;
+                    return {
+                      ...prev,
+                      city: snapped.city || prev.city,
+                      country: snapped.country || prev.country,
+                      countryCode: nextCc,
+                      distanceUnit: (nextCc === 'US' || nextCc === 'GB') ? 'mi' : 'km',
+                      lat: snapped.lat,
+                      lon: snapped.lon,
+                    };
+                  });
+                }
               },
               () => {},
               { timeout: 5000, maximumAge: 60000 }
@@ -3184,6 +3197,13 @@ export function BookingPanel({
                               const city = loc.name || parts[0]
                               const country = parts.length > 1 ? parts[parts.length - 1] : parts[0]
                               setClientGeoContext((prev: any) => ({ ...prev, city, country, countryCode: loc.countryCode || prev.countryCode, lat: loc.coordinate!.lat, lon: loc.coordinate!.lon }))
+                              GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
+                                if (snapped.distanceMovedMeters >= 15) {
+                                  const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } }
+                                  setPickupLoc(snappedLoc)
+                                  onPickupChange?.(snappedLoc)
+                                }
+                              }).catch(() => {})
                             }
                           }}
                         />
@@ -3295,7 +3315,17 @@ export function BookingPanel({
                                   placeholder={`Stop ${idx + 1}`}
                                   value={stop.address}
                                   bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
-                                  onSelect={(loc) => { updateStop(stop.id, { address: loc.address, loc }); saveRecentLocation(loc); }}
+                                  onSelect={(loc) => {
+                                    updateStop(stop.id, { address: loc.address, loc });
+                                    saveRecentLocation(loc);
+                                    if (loc.coordinate) {
+                                      GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
+                                        if (snapped.distanceMovedMeters >= 15) {
+                                          updateStop(stop.id, { address: loc.address, loc: { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } } });
+                                        }
+                                      }).catch(() => {});
+                                    }
+                                  }}
                                 />
                               </div>
                               {/* Wait Time Controls inline */}
@@ -3447,6 +3477,15 @@ export function BookingPanel({
                           setDropoffLoc(loc);
                           saveRecentLocation(loc);
                           if (onDropoffChange) onDropoffChange(loc);
+                          if (loc.coordinate) {
+                            GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
+                              if (snapped.distanceMovedMeters >= 15) {
+                                const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } };
+                                setDropoffLoc(snappedLoc);
+                                onDropoffChange?.(snappedLoc);
+                              }
+                            }).catch(() => {});
+                          }
                         }}
                       />
                       {missingFields.includes('same-location') && (

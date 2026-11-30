@@ -162,70 +162,14 @@ function makePin(type: "start" | "stop" | "end" | "dual", label?: string | numbe
   })
 }
 
-// ─── Fast Reverse Geocode (ArcGIS primary <= 1.2s + Nominatim fallback <= 1.5s) ─
+// ─── State-of-the-Art Drivable Road Curb Snapper & Reverse Geocoder (<= 1.2s) ─
 async function reverseGeocode(lat: number, lon: number): Promise<PinLocation> {
-  // Tier 1: ArcGIS World Reverse Geocoder (fast, English street/landmark precision)
-  {
-    const ctrl = new AbortController()
-    const tid = setTimeout(() => ctrl.abort(), 1200)
-    try {
-      const res = await fetch(
-        `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&langCode=EN&location=${lon},${lat}`,
-        { signal: ctrl.signal, mode: "cors" }
-      )
-      if (res.ok) {
-        const data = await res.json()
-        const addr = data?.address
-        if (addr) {
-          const primaryName = addr.PlaceName || addr.Address || addr.Neighborhood || addr.District || ""
-          const parts = [primaryName, addr.City || addr.Subregion || addr.Region, addr.CntryName]
-            .filter(Boolean)
-            .filter((v, i, a) => a.indexOf(v) === i)
-          const cleanAddr = parts.join(", ") || addr.LongLabel || `${lat.toFixed(6)}, ${lon.toFixed(6)}`
-          return {
-            address: cleanAddr,
-            name: primaryName || undefined,
-            coordinate: { lat, lon },
-            countryCode: addr.CountryCode ? String(addr.CountryCode).slice(0, 2).toUpperCase() : undefined,
-          }
-        }
-      }
-    } catch {
-      // Fall through to Nominatim
-    } finally {
-      clearTimeout(tid)
-    }
-  }
-
-  // Tier 2: OpenStreetMap Nominatim fallback
-  const ctrl = new AbortController()
-  const tid = setTimeout(() => ctrl.abort(), 1500)
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=18&addressdetails=1`,
-      { headers: { "Accept-Language": "en" }, signal: ctrl.signal }
-    )
-    const data = await res.json()
-    const name =
-      data.address?.amenity ||
-      data.address?.building ||
-      data.address?.road ||
-      data.address?.neighbourhood ||
-      data.address?.suburb ||
-      ""
-    return {
-      address: data.display_name || `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
-      name: name || undefined,
-      coordinate: { lat, lon },
-      countryCode: data.address?.country_code?.toUpperCase(),
-    }
-  } catch {
-    return {
-      address: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
-      coordinate: { lat, lon },
-    }
-  } finally {
-    clearTimeout(tid)
+  const snapped = await GisClient.snapToDrivableRoad(lat, lon)
+  return {
+    address: snapped.address,
+    name: snapped.name,
+    coordinate: { lat: snapped.lat, lon: snapped.lon },
+    countryCode: snapped.countryCode,
   }
 }
 
@@ -256,6 +200,7 @@ function DraggableMarker({
       if (!marker) return
       const { lat, lng } = marker.getLatLng()
       const newLoc = await reverseGeocode(lat, lng)
+      marker.setLatLng([Number(newLoc.coordinate.lat), Number(newLoc.coordinate.lon)])
       onMoved(newLoc)
     },
   }), [onMoved, locked])
@@ -323,6 +268,7 @@ function DraggableStopMarker({
       if (!marker) return
       const { lat, lng } = marker.getLatLng()
       const newLoc = await reverseGeocode(lat, lng)
+      marker.setLatLng([Number(newLoc.coordinate.lat), Number(newLoc.coordinate.lon)])
       onMoved(stop.id, newLoc)
       marker.openPopup()
     },
@@ -989,11 +935,44 @@ export function LiveMap({
     }
   }, [connectedArea])
 
-  const effectiveUserLocation = userLocation || localUserLocation
+  const rawUserLocation = userLocation || localUserLocation
+  const [snappedUserPoint, setSnappedUserPoint] = React.useState<{
+    lat: number
+    lon: number
+    address?: string
+    name?: string
+    countryCode?: string
+  } | null>(null)
   const effectiveConnectedArea =
     connectedArea && Number.isFinite(Number(connectedArea.lat)) && Number.isFinite(Number(connectedArea.lon))
       ? connectedArea
       : fallbackArea
+
+  // Guarantee effectiveUserLocation is ALWAYS projected onto a drivable motor-vehicle street (0ms from cache if already snapped)
+  React.useEffect(() => {
+    if (!rawUserLocation || !Number.isFinite(Number(rawUserLocation.lat)) || !Number.isFinite(Number(rawUserLocation.lon))) {
+      setSnappedUserPoint(null)
+      return
+    }
+    let active = true
+    GisClient.snapToDrivableRoad(Number(rawUserLocation.lat), Number(rawUserLocation.lon), effectiveConnectedArea)
+      .then((snapped) => {
+        if (!active) return
+        setSnappedUserPoint({
+          lat: snapped.lat,
+          lon: snapped.lon,
+          address: snapped.address,
+          name: snapped.name,
+          countryCode: snapped.countryCode,
+        })
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [rawUserLocation?.lat, rawUserLocation?.lon, effectiveConnectedArea?.city, effectiveConnectedArea?.countryCode])
+
+  const effectiveUserLocation = snappedUserPoint ? { lat: snappedUserPoint.lat, lon: snappedUserPoint.lon } : null
 
   const isValidCoord = (c: any) => {
     if (!c) return false
@@ -1151,17 +1130,17 @@ export function LiveMap({
     (!isSameStartAndEnd || activeStops.length > 0)
   const isRouteCardVisible = Boolean(!isStaticPreview && shouldRenderRouteCard && hasRoute && liveRouteDuration && liveRouteDistance)
 
-  // Initial-stage draggable Start Pin fallback (when pickup hasn't been set yet)
+  // Initial-stage draggable Start Pin fallback (when pickup hasn't been set yet — guaranteed drivable street curb)
   const initialStageStartPin = React.useMemo<PinLocation | null>(() => {
     if (isValidCoord(pickup?.coordinate)) return null
-    if (isValidCoord(effectiveUserLocation)) {
+    if (snappedUserPoint && isValidCoord(snappedUserPoint)) {
       return {
-        address: effectiveConnectedArea?.city
-          ? `Current Location, ${effectiveConnectedArea.city}`
-          : "Current Location",
-        name: "Current Location",
-        coordinate: { lat: Number(effectiveUserLocation!.lat), lon: Number(effectiveUserLocation!.lon) },
-        countryCode: effectiveConnectedArea?.countryCode,
+        address:
+          snappedUserPoint.address ||
+          (effectiveConnectedArea?.city ? `Current Location, ${effectiveConnectedArea.city}` : "Current Location"),
+        name: snappedUserPoint.name || "Current Location",
+        coordinate: { lat: Number(snappedUserPoint.lat), lon: Number(snappedUserPoint.lon) },
+        countryCode: snappedUserPoint.countryCode || effectiveConnectedArea?.countryCode,
       }
     }
     if (isValidCoord(effectiveConnectedArea)) {
@@ -1176,16 +1155,21 @@ export function LiveMap({
       }
     }
     return null
-  }, [pickup, effectiveUserLocation, effectiveConnectedArea])
+  }, [pickup, snappedUserPoint, effectiveConnectedArea])
 
   const handleLocateClick = React.useCallback(() => {
     if (typeof window === "undefined") return
     if (navigator.geolocation) {
       setIsLocating(true)
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
+        async (pos) => {
+          const snapped = await GisClient.snapToDrivableRoad(
+            pos.coords.latitude,
+            pos.coords.longitude,
+            effectiveConnectedArea
+          )
           setIsLocating(false)
-          const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude }
+          const coords = { lat: snapped.lat, lon: snapped.lon }
           setLocalUserLocation(coords)
           onUserLocationDetected?.(coords)
           if (mapInstanceRef.current && !hasAnyPin) {

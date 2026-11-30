@@ -60,9 +60,24 @@ export default function Home() {
 
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
+        async (pos) => {
           if (!active) return
-          setUserLocation({ lat: pos.coords.latitude, lon: pos.coords.longitude })
+          const snapped = await GisClient.snapToDrivableRoad(pos.coords.latitude, pos.coords.longitude)
+          if (!active) return
+          setUserLocation({ lat: snapped.lat, lon: snapped.lon })
+          if (snapped.city || snapped.countryCode) {
+            setConnectedArea((prev) => ({
+              ...prev,
+              city: snapped.city || prev.city,
+              country: snapped.country || prev.country,
+              countryCode: snapped.countryCode || prev.countryCode,
+              lat: snapped.lat,
+              lon: snapped.lon,
+            }))
+            if (snapped.countryCode) {
+              setCountryCode(snapped.countryCode)
+            }
+          }
         },
         () => {},
         { timeout: 6000, maximumAge: 60000 }
