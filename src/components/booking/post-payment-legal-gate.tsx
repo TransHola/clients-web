@@ -9,7 +9,6 @@ import {
   ChevronUp,
   MapPin,
   Lock,
-  Sparkles,
   AlertTriangle,
 } from "lucide-react"
 
@@ -83,40 +82,50 @@ export function PostPaymentLegalGate({
   const informationalDocs = legalBundle?.informationalDocs || []
 
   const [checkedMap, setCheckedMap] = React.useState<Record<string, boolean>>({})
+  const [masterAgreed, setMasterAgreed] = React.useState(false)
   const [expandedDocId, setExpandedDocId] = React.useState<string | null>(null)
   const [showInfoDocs, setShowInfoDocs] = React.useState(false)
 
-  // Smart initialization: pre-check standing policies already accepted at this exact version by this client,
-  // while always requiring fresh consent on transaction-specific contracts & new/updated regional policies
+  // Pre-agree all required regional legal agreements by default (e.g. 8/8),
+  // while keeping the bottom master consent checkbox (masterAgreed) unchecked until the client explicitly confirms.
   React.useEffect(() => {
     if (!requiredDocs.length) return
     setCheckedMap((prev) => {
       const next: Record<string, boolean> = {}
       for (const doc of requiredDocs) {
-        if (prev[doc.id] !== undefined) {
-          next[doc.id] = prev[doc.id]
-        } else {
-          next[doc.id] = Boolean(doc.previouslyAcceptedVersion && !doc.alwaysFreshPerBooking)
-        }
+        next[doc.id] = prev[doc.id] !== undefined ? prev[doc.id] : true
       }
       return next
     })
   }, [requiredDocs])
 
-  const allChecked =
+  const allDocsChecked =
     requiredDocs.length > 0 && requiredDocs.every((doc) => Boolean(checkedMap[doc.id]))
   const checkedCount = requiredDocs.filter((doc) => Boolean(checkedMap[doc.id])).length
+  const canConfirm = allDocsChecked && masterAgreed
 
   const toggleSingle = (id: string) => {
-    setCheckedMap((prev) => ({ ...prev, [id]: !prev[id] }))
+    setCheckedMap((prev) => {
+      const nextVal = !prev[id]
+      const next = { ...prev, [id]: nextVal }
+      if (!nextVal) {
+        setMasterAgreed(false)
+      }
+      return next
+    })
   }
 
-  const toggleAll = (checked: boolean) => {
-    const next: Record<string, boolean> = {}
-    for (const doc of requiredDocs) {
-      next[doc.id] = checked
+  const toggleMasterConsent = (checked: boolean) => {
+    if (checked) {
+      const next: Record<string, boolean> = {}
+      for (const doc of requiredDocs) {
+        next[doc.id] = true
+      }
+      setCheckedMap(next)
+      setMasterAgreed(true)
+    } else {
+      setMasterAgreed(false)
     }
-    setCheckedMap(next)
   }
 
   const formattedAmount = Number(totalPrice || 0).toLocaleString("en-US", {
@@ -161,7 +170,6 @@ export function PostPaymentLegalGate({
   }
 
   const jurisdictionLabel = legalBundle.scope.jurisdictionLabel || legalBundle.scope.countryName
-  const rememberedCount = legalBundle.summary?.rememberedPolicyCount || 0
 
   return (
     <div
@@ -248,30 +256,6 @@ export function PostPaymentLegalGate({
           <strong style={{ color: "#334155" }}>{jurisdictionLabel}</strong> to finalize{" "}
           <strong style={{ color: "#334155" }}>{vehicleLabel}</strong>.
         </p>
-
-        {rememberedCount > 0 && (
-          <div
-            style={{
-              marginTop: "9px",
-              padding: "6px 10px",
-              borderRadius: "8px",
-              background: "#f0fdf4",
-              border: "1px solid #bbf7d0",
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              fontSize: "11px",
-              fontWeight: 700,
-              color: "#166534",
-            }}
-          >
-            <Sparkles style={{ width: "12px", height: "12px", flexShrink: 0 }} />
-            <span>
-              Smart Compliance Memory: {rememberedCount} unchanged regional polic
-              {rememberedCount === 1 ? "y" : "ies"} pre-verified from your account history.
-            </span>
-          </div>
-        )}
       </div>
 
       {/* Scrollable Body of Required Regional Legal Documents */}
@@ -335,9 +319,14 @@ export function PostPaymentLegalGate({
                         flexWrap: "wrap",
                       }}
                     >
-                      <label
-                        htmlFor={`legal-doc-${doc.id}`}
+                      <button
+                        type="button"
+                        onClick={() => setExpandedDocId(isExpanded ? null : doc.id)}
                         style={{
+                          background: "none",
+                          border: "none",
+                          padding: 0,
+                          textAlign: "left",
                           fontSize: "13px",
                           fontWeight: 800,
                           color: "#0f172a",
@@ -346,7 +335,7 @@ export function PostPaymentLegalGate({
                         }}
                       >
                         {doc.name}
-                      </label>
+                      </button>
 
                       <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
                         <span
@@ -594,15 +583,16 @@ export function PostPaymentLegalGate({
             gap: "9px",
             padding: "9px 12px",
             borderRadius: "10px",
-            background: allChecked ? "#eff6ff" : "#f8fafc",
-            border: allChecked ? "1.5px solid #93c5fd" : "1px solid #cbd5e1",
+            background: canConfirm ? "#eff6ff" : "#f8fafc",
+            border: canConfirm ? "1.5px solid #93c5fd" : "1.5px solid #94a3b8",
             cursor: "pointer",
+            transition: "all 0.16s ease",
           }}
         >
           <input
             type="checkbox"
-            checked={allChecked}
-            onChange={(e) => toggleAll(e.target.checked)}
+            checked={canConfirm}
+            onChange={(e) => toggleMasterConsent(e.target.checked)}
             style={{
               width: "17px",
               height: "17px",
@@ -652,7 +642,7 @@ export function PostPaymentLegalGate({
 
           <button
             type="button"
-            disabled={!allChecked || isSubmitting}
+            disabled={!canConfirm || isSubmitting}
             onClick={() => onConfirmAll(requiredDocs)}
             style={{
               flex: 1,
@@ -661,17 +651,17 @@ export function PostPaymentLegalGate({
               padding: "0 18px",
               borderRadius: "12px",
               border: "none",
-              background: allChecked && !isSubmitting ? "#16a34a" : "#cbd5e1",
-              color: allChecked && !isSubmitting ? "#ffffff" : "#64748b",
+              background: canConfirm && !isSubmitting ? "#16a34a" : "#cbd5e1",
+              color: canConfirm && !isSubmitting ? "#ffffff" : "#64748b",
               fontSize: "13.5px",
               fontWeight: 800,
-              cursor: allChecked && !isSubmitting ? "pointer" : "not-allowed",
+              cursor: canConfirm && !isSubmitting ? "pointer" : "not-allowed",
               display: "inline-flex",
               alignItems: "center",
               justifyContent: "center",
               gap: "7px",
               boxShadow:
-                allChecked && !isSubmitting ? "0 4px 12px rgba(22, 163, 74, 0.22)" : "none",
+                canConfirm && !isSubmitting ? "0 4px 12px rgba(22, 163, 74, 0.22)" : "none",
               transition: "all 0.16s ease",
             }}
           >
