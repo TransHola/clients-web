@@ -123,7 +123,17 @@ export interface SavedRoute {
 }
 
 // ─── Custom Uber-style SVG markers ────────────────────────────────────────────
-function makePin(type: "start" | "stop" | "end", label?: string | number) {
+function makePin(type: "start" | "stop" | "end" | "dual", label?: string | number) {
+  if (type === "dual") {
+    const dualHtml = `<div style="position:relative;display:inline-flex;align-items:center;background:#0f172a;border:2px solid #ffffff;border-radius:15px;box-shadow:0 4px 14px rgba(0,0,0,0.35);height:28px;padding:1px;cursor:grab;user-select:none;box-sizing:border-box;"><div style="display:flex;align-items:center;justify-content:center;width:21px;height:24px;padding-left:1px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="#ffffff"><circle cx="12" cy="12" r="7"/></svg></div><div style="width:1px;height:14px;background:rgba(255,255,255,0.25);"></div><div style="display:flex;align-items:center;justify-content:center;width:23px;height:24px;background:#2563eb;border-radius:12px;"><svg width="10" height="10" viewBox="0 0 24 24" fill="#ffffff"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></div><div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #0f172a;"></div></div>`
+    return L.divIcon({
+      className: "",
+      html: dualHtml,
+      iconSize: [48, 34],
+      iconAnchor: [24, 34],
+      popupAnchor: [0, -36],
+    })
+  }
   let svg = ""
   if (type === "start") {
     svg = `<svg width="32" height="40" viewBox="0 0 32 40" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -136,7 +146,7 @@ function makePin(type: "start" | "stop" | "end", label?: string | number) {
       <rect x="10" y="10" width="12" height="12" rx="2" fill="white"/>
     </svg>`
   } else {
-    // Numbered shuttle stop — amber/purple
+    // Numbered shuttle / intermediate stop — purple
     svg = `<svg width="30" height="38" viewBox="0 0 30 38" fill="none" xmlns="http://www.w3.org/2000/svg">
       <path d="M15 0C6.716 0 0 6.716 0 15c0 10.313 15 23 15 23S30 25.313 30 15C30 6.716 23.284 0 15 0z" fill="#7c3aed"/>
       <circle cx="15" cy="15" r="9" fill="white" fill-opacity="0.2"/>
@@ -152,12 +162,48 @@ function makePin(type: "start" | "stop" | "end", label?: string | number) {
   })
 }
 
-// ─── Reverse geocode via Nominatim ─────────────────────────────────────────────
+// ─── Fast Reverse Geocode (ArcGIS primary <= 1.2s + Nominatim fallback <= 1.5s) ─
 async function reverseGeocode(lat: number, lon: number): Promise<PinLocation> {
+  // Tier 1: ArcGIS World Reverse Geocoder (fast, English street/landmark precision)
+  {
+    const ctrl = new AbortController()
+    const tid = setTimeout(() => ctrl.abort(), 1200)
+    try {
+      const res = await fetch(
+        `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&langCode=EN&location=${lon},${lat}`,
+        { signal: ctrl.signal, mode: "cors" }
+      )
+      if (res.ok) {
+        const data = await res.json()
+        const addr = data?.address
+        if (addr) {
+          const primaryName = addr.PlaceName || addr.Address || addr.Neighborhood || addr.District || ""
+          const parts = [primaryName, addr.City || addr.Subregion || addr.Region, addr.CntryName]
+            .filter(Boolean)
+            .filter((v, i, a) => a.indexOf(v) === i)
+          const cleanAddr = parts.join(", ") || addr.LongLabel || `${lat.toFixed(6)}, ${lon.toFixed(6)}`
+          return {
+            address: cleanAddr,
+            name: primaryName || undefined,
+            coordinate: { lat, lon },
+            countryCode: addr.CountryCode ? String(addr.CountryCode).slice(0, 2).toUpperCase() : undefined,
+          }
+        }
+      }
+    } catch {
+      // Fall through to Nominatim
+    } finally {
+      clearTimeout(tid)
+    }
+  }
+
+  // Tier 2: OpenStreetMap Nominatim fallback
+  const ctrl = new AbortController()
+  const tid = setTimeout(() => ctrl.abort(), 1500)
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=18&addressdetails=1`,
-      { headers: { "Accept-Language": "en" } }
+      { headers: { "Accept-Language": "en" }, signal: ctrl.signal }
     )
     const data = await res.json()
     const name =
@@ -178,24 +224,28 @@ async function reverseGeocode(lat: number, lon: number): Promise<PinLocation> {
       address: `${lat.toFixed(6)}, ${lon.toFixed(6)}`,
       coordinate: { lat, lon },
     }
+  } finally {
+    clearTimeout(tid)
   }
 }
 
-// ─── Draggable start/end marker ───────────────────────────────────────────────
+// ─── Draggable start/end/dual marker ──────────────────────────────────────────
 function DraggableMarker({
   location,
   type,
+  roleLabel,
   onMoved,
   locked,
 }: {
   location: PinLocation
-  type: "start" | "end"
+  type: "start" | "end" | "dual"
+  roleLabel?: string
   onMoved: (loc: PinLocation) => void
   locked?: boolean
 }) {
   const markerRef = React.useRef<L.Marker>(null)
   const [isDragging, setIsDragging] = React.useState(false)
-  const icon = makePin(type)
+  const icon = React.useMemo(() => makePin(type), [type])
 
   const eventHandlers = React.useMemo(() => ({
     dragstart() { if (!locked) setIsDragging(true) },
@@ -207,9 +257,16 @@ function DraggableMarker({
       const { lat, lng } = marker.getLatLng()
       const newLoc = await reverseGeocode(lat, lng)
       onMoved(newLoc)
-      marker.openPopup()
     },
   }), [onMoved, locked])
+
+  const badgeLabel =
+    roleLabel ||
+    (type === "dual"
+      ? "Start & Destination"
+      : type === "end"
+        ? "Destination Location"
+        : "Start Location")
 
   return (
     <Marker
@@ -222,6 +279,9 @@ function DraggableMarker({
     >
       <Popup>
         <div style={{ minWidth: '180px' }}>
+          <p style={{ fontSize: '10px', fontWeight: 800, color: type === "end" ? '#2563eb' : '#0f172a', margin: '0 0 3px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            {badgeLabel}
+          </p>
           <p style={{ fontSize: '13px', fontWeight: 700, margin: '0 0 3px', color: '#0f172a' }}>
             {location.name || location.address.split(",")[0]}
           </p>
@@ -229,7 +289,7 @@ function DraggableMarker({
             <p style={{ fontSize: '11px', color: '#94a3b8', margin: 0 }}>{location.address}</p>
           )}
           <p style={{ fontSize: '10px', color: locked ? '#ef4444' : '#cbd5e1', margin: '4px 0 0', fontStyle: 'italic' }}>
-            {locked ? '🔒 Edit trip to adjust location' : 'Drag to adjust exact location'}
+            {locked ? '🔒 Edit trip to adjust location' : 'Drag to update in form'}
           </p>
         </div>
       </Popup>
@@ -1078,8 +1138,45 @@ export function LiveMap({
   }, [])
   const activeStops = stops?.filter(s => s.loc?.coordinate && isValidCoord(s.loc.coordinate)) ?? []
   const hasAnyPin = isValidCoord(pickup?.coordinate) || isValidCoord(dropoff?.coordinate) || activeStops.length > 0
-  const hasRoute = isValidCoord(pickup?.coordinate) && isValidCoord(dropoff?.coordinate)
+  const isSameStartAndEnd =
+    isValidCoord(pickup?.coordinate) &&
+    isValidCoord(dropoff?.coordinate) &&
+    haversineSpanKm(
+      [Number(pickup.coordinate.lat), Number(pickup.coordinate.lon ?? pickup.coordinate.lng)],
+      [Number(dropoff.coordinate.lat), Number(dropoff.coordinate.lon ?? dropoff.coordinate.lng)]
+    ) < 0.05
+  const hasRoute =
+    isValidCoord(pickup?.coordinate) &&
+    isValidCoord(dropoff?.coordinate) &&
+    (!isSameStartAndEnd || activeStops.length > 0)
   const isRouteCardVisible = Boolean(!isStaticPreview && shouldRenderRouteCard && hasRoute && liveRouteDuration && liveRouteDistance)
+
+  // Initial-stage draggable Start Pin fallback (when pickup hasn't been set yet)
+  const initialStageStartPin = React.useMemo<PinLocation | null>(() => {
+    if (isValidCoord(pickup?.coordinate)) return null
+    if (isValidCoord(effectiveUserLocation)) {
+      return {
+        address: effectiveConnectedArea?.city
+          ? `Current Location, ${effectiveConnectedArea.city}`
+          : "Current Location",
+        name: "Current Location",
+        coordinate: { lat: Number(effectiveUserLocation!.lat), lon: Number(effectiveUserLocation!.lon) },
+        countryCode: effectiveConnectedArea?.countryCode,
+      }
+    }
+    if (isValidCoord(effectiveConnectedArea)) {
+      const label = effectiveConnectedArea.city
+        ? `${effectiveConnectedArea.city}${effectiveConnectedArea.countryCode ? `, ${effectiveConnectedArea.countryCode}` : ""}`
+        : "Start Location"
+      return {
+        address: label,
+        name: effectiveConnectedArea.city || "Start Location",
+        coordinate: { lat: Number(effectiveConnectedArea.lat), lon: Number(effectiveConnectedArea.lon) },
+        countryCode: effectiveConnectedArea.countryCode,
+      }
+    }
+    return null
+  }, [pickup, effectiveUserLocation, effectiveConnectedArea])
 
   const handleLocateClick = React.useCallback(() => {
     if (typeof window === "undefined") return
@@ -1218,17 +1315,43 @@ export function LiveMap({
           }}
         />
 
-        {/* Start pin */}
-        {isValidCoord(pickup?.coordinate) && (
+        {/* Initial Stage Draggable Start Pin (moving it directly sets Start Location in the form — never adds a 2nd stop!) */}
+        {!isValidCoord(pickup?.coordinate) && initialStageStartPin && (
           <DraggableMarker
-            location={pickup}
+            location={initialStageStartPin}
             type="start"
+            roleLabel="Start Location"
             locked={pinsLocked}
             onMoved={(loc) => onPickupMoved?.(loc)}
           />
         )}
 
-        {/* Numbered shuttle stop markers */}
+        {/* Combined Start & Destination Dual Pin (when Round Trip / Shuttle starts & ends at exact same place) */}
+        {isSameStartAndEnd && isValidCoord(pickup?.coordinate) && (
+          <DraggableMarker
+            location={pickup}
+            type="dual"
+            roleLabel="Start & Destination"
+            locked={pinsLocked}
+            onMoved={(loc) => {
+              onPickupMoved?.(loc)
+              onDropoffMoved?.(loc)
+            }}
+          />
+        )}
+
+        {/* Start pin (moves ONLY Start Location) */}
+        {!isSameStartAndEnd && isValidCoord(pickup?.coordinate) && (
+          <DraggableMarker
+            location={pickup}
+            type="start"
+            roleLabel="Start Location"
+            locked={pinsLocked}
+            onMoved={(loc) => onPickupMoved?.(loc)}
+          />
+        )}
+
+        {/* Numbered intermediate stop markers (moving Stop #k updates ONLY Stop #k) */}
         {activeStops.map((stop, idx) => (
           <DraggableStopMarker
             key={stop.id}
@@ -1239,58 +1362,15 @@ export function LiveMap({
           />
         ))}
 
-        {/* Dropoff pin */}
-        {isValidCoord(dropoff?.coordinate) && (
+        {/* Final Destination pin (moves ONLY Destination Location) */}
+        {!isSameStartAndEnd && isValidCoord(dropoff?.coordinate) && (
           <DraggableMarker
             location={dropoff}
             type="end"
+            roleLabel="Destination Location"
             locked={pinsLocked}
             onMoved={(loc) => onDropoffMoved?.(loc)}
           />
-        )}
-
-        {/* Precise User GPS Dot */}
-        {isValidCoord(effectiveUserLocation) && (
-          <Marker
-            position={[Number(effectiveUserLocation!.lat), Number(effectiveUserLocation!.lon)]}
-            icon={L.divIcon({
-              className: "",
-              html: `<div style="position:relative;width:18px;height:18px;display:flex;align-items:center;justify-content:center;">
-                <div style="position:absolute;inset:0;border-radius:50%;background:rgba(37,99,235,0.32);animation:connectedAreaPulse 2.4s ease-out infinite;"></div>
-                <div style="width:14px;height:14px;background-color:#2563eb;border-radius:50%;border:2.5px solid white;box-shadow:0 2px 6px rgba(15,23,42,0.35);position:relative;z-index:2;"></div>
-              </div>`,
-              iconSize: [18, 18],
-              iconAnchor: [9, 9]
-            })}
-          >
-            <Popup>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>Current Location</div>
-            </Popup>
-          </Marker>
-        )}
-
-        {/* Connected Area Beacon at Initial Stage (when GPS permission hasn't been granted yet) */}
-        {!isValidCoord(effectiveUserLocation) && !hasAnyPin && isValidCoord(effectiveConnectedArea) && (
-          <Marker
-            position={[Number(effectiveConnectedArea.lat), Number(effectiveConnectedArea.lon)]}
-            icon={L.divIcon({
-              className: "",
-              html: `<div style="position:relative;width:22px;height:22px;display:flex;align-items:center;justify-content:center;">
-                <div style="position:absolute;inset:0;border-radius:50%;background:rgba(37,99,235,0.25);animation:connectedAreaPulse 2.8s ease-out infinite;"></div>
-                <div style="width:12px;height:12px;background-color:#2563eb;border-radius:50%;border:2.5px solid white;box-shadow:0 2px 6px rgba(15,23,42,0.28);position:relative;z-index:2;"></div>
-              </div>`,
-              iconSize: [22, 22],
-              iconAnchor: [11, 11]
-            })}
-          >
-            <Popup>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a' }}>
-                {effectiveConnectedArea.city
-                  ? `${effectiveConnectedArea.city}${effectiveConnectedArea.countryCode ? `, ${effectiveConnectedArea.countryCode}` : ""}`
-                  : "Connected Area"}
-              </div>
-            </Popup>
-          </Marker>
         )}
 
         {/* Route polyline (multi-waypoint) */}
@@ -1616,8 +1696,8 @@ export function LiveMap({
         </div>
       )}
 
-      {/* ── Route History toolbar — appears only when there is history ── */}
-      {!isStaticPreview && !pinsLocked && histLen > 0 && (
+      {/* ── Route History toolbar — appears only when an active multi-point route has history ── */}
+      {!isStaticPreview && !pinsLocked && hasRoute && histLen > 0 && (
         <div style={{
           position: "absolute", bottom: 56, left: "50%", transform: "translateX(-50%)",
           zIndex: 400, display: "flex", alignItems: "center", gap: "6px",
@@ -1643,7 +1723,7 @@ export function LiveMap({
       )}
 
       {/* Drag hint / lock tooltip */}
-      {!isStaticPreview && !pinsLocked && (pickup?.coordinate || dropoff?.coordinate) && (
+      {!isStaticPreview && !pinsLocked && (
         <div style={{
           position: "absolute", bottom: 20, left: "50%", transform: "translateX(-50%)",
           background: "rgba(15,23,42,0.82)",
@@ -1653,7 +1733,7 @@ export function LiveMap({
           pointerEvents: "none", whiteSpace: "nowrap",
           backdropFilter: "blur(4px)",
         }}>
-          Drag pins to adjust exact location
+          {hasRoute ? "Drag Start, Stop, or Destination pins to adjust" : "Drag pin to set exact Start Location"}
         </div>
       )}
     </div>

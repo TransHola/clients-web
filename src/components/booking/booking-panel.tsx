@@ -783,7 +783,7 @@ export function BookingPanel({
 
   // Scheduled fields
   const [startDate, setStartDate] = React.useState("")
-  const [startTime, setStartTime] = React.useState("")
+  const [startTime, setStartTime] = React.useState("09:00")
   const [pickupArrivalTime, setPickupArrivalTime] = React.useState("")
   const [endDate, setEndDate] = React.useState("")
   const [endTime, setEndTime] = React.useState("")
@@ -850,8 +850,8 @@ export function BookingPanel({
   const [shuttleLoading, setShuttleLoading] = React.useState(false)
   const [manualShuttleInterval, setManualShuttleInterval] = React.useState<number | null>(null)
 
-  const [showReturn, setShowReturn] = React.useState(true)
-  const [hasSelectedTripType, setHasSelectedTripType] = React.useState(false)
+  const [showReturn, setShowReturn] = React.useState(false)
+  const [hasSelectedTripType, setHasSelectedTripType] = React.useState(true)
 
   React.useEffect(() => {
     if (typeof window !== "undefined") {
@@ -965,14 +965,6 @@ export function BookingPanel({
       onTripTypeChange(tripType === 'one-way' ? 'oneway' : tripType);
     }
   }, [tripType, onTripTypeChange]);
-
-  React.useEffect(() => {
-    if (tripType === 'roundtrip' && pickupLoc && !dropoffLoc) {
-      setDropoffValue(pickupLoc.address);
-      setDropoffLoc(pickupLoc);
-      if (onDropoffChange) onDropoffChange(pickupLoc);
-    }
-  }, [tripType, pickupLoc, dropoffLoc, onDropoffChange]);
 
   React.useEffect(() => {
     if (onShuttleVehiclesChange) {
@@ -1740,15 +1732,38 @@ export function BookingPanel({
             <div style={{ background: 'white', borderRadius: '16px', border: '1.5px solid #e2e8f0', boxShadow: '0 20px 40px rgba(0,0,0,0.1)', padding: '24px', width: '320px', textAlign: 'center', position: 'relative' }}>
               <button onClick={() => setShowCancelDialog(false)} style={{ position: 'absolute', top: '12px', right: '12px', background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}><X style={{ width: '16px', height: '16px' }} /></button>
               <AlertCircle style={{ width: '32px', height: '32px', color: '#ef4444', margin: '0 auto 12px' }} />
-              <h3 style={{ fontSize: '18px', fontWeight: 900, margin: '0 0 8px' }}>Cancel Booking?</h3>
+              <h3 style={{ fontSize: '18px', fontWeight: 900, margin: '0 0 8px' }}>Reset Itinerary?</h3>
               <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 20px', lineHeight: 1.5 }}>
-                Do you want to start over with a fresh booking or restore your last saved draft?
+                Do you want to clear this form and start fresh or restore your last saved draft?
               </p>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button onClick={() => {
                   localStorage.removeItem("saved_itinerary")
-                  window.location.reload()
-                }} style={{ flex: 1, padding: '10px 0', borderRadius: '10px', background: '#fef2f2', color: '#ef4444', fontWeight: 700, fontSize: '13px', border: 'none', cursor: 'pointer' }}>Start Over</button>
+                  setPickupValue("")
+                  setPickupLoc(null)
+                  onPickupChange?.(null)
+                  setDropoffValue("")
+                  setDropoffLoc(null)
+                  onDropoffChange?.(null)
+                  setReturnValue("")
+                  setReturnLoc(null)
+                  onReturnChange?.(null)
+                  setStops([])
+                  onStopsChange?.([])
+                  setMultiDayStore([])
+                  onMultiDayStoreChange?.([])
+                  setStartDate("")
+                  setStartTime("09:00")
+                  setEndDate("")
+                  setEndTime("")
+                  setRouteDistance(null)
+                  setRouteDuration(null)
+                  setRoutePolyline(null)
+                  setShowReturn(false)
+                  setIsShuttle(false)
+                  setHasSelectedTripType(true)
+                  setShowCancelDialog(false)
+                }} style={{ flex: 1, padding: '10px 0', borderRadius: '10px', background: '#fef2f2', color: '#ef4444', fontWeight: 700, fontSize: '13px', border: 'none', cursor: 'pointer' }}>Reset Form</button>
                 {savedItinerary ? (
                   <button onClick={() => {
                     setShowCancelDialog(false)
@@ -1761,17 +1776,6 @@ export function BookingPanel({
             </div>
           </div>,
           document.body
-        )}
-
-        {activeStep === 'search' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '12px 24px', borderBottom: '1px solid #f1f5f9', background: '#fafafa' }}>
-            <MapPin style={{ width: '13px', height: '13px', color: '#2563eb', flexShrink: 0 }} />
-            <span style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>
-              {clientGeoContext.city}, {clientGeoContext.country === "United Arab Emirates" ? "AE" : clientGeoContext.country}
-            </span>
-            <span style={{ color: '#e2e8f0', margin: '0 4px' }}>·</span>
-            <button onClick={() => setIsCityModalOpen(true)} style={{ fontSize: '13px', fontWeight: 600, color: '#2563eb', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>Change city</button>
-          </div>
         )}
 
         {activeStep === 'quotation' && (
@@ -2227,7 +2231,7 @@ export function BookingPanel({
                       setRoutePolyline(null);
                       setShowReturn(false);
                       setIsShuttle(false);
-                      setHasSelectedTripType(false);
+                      setHasSelectedTripType(true);
                       localStorage.removeItem("saved_itinerary");
                       window.history.replaceState(null, '', window.location.pathname);
                     }} style={{ padding: '8px 14px', borderRadius: '10px', background: '#eff6ff', border: '1.5px solid #2563eb', color: '#1d4ed8', fontSize: '12px', fontWeight: 800, cursor: 'pointer', boxShadow: '0 2px 6px rgba(0,0,0,0.06)' }}>
@@ -2237,19 +2241,28 @@ export function BookingPanel({
                 </div>
               ) : (
                 <>
-                  {/* Active Operating Area & Smart Country Switch Bar */}
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 10px', borderRadius: '999px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 700, color: '#334155' }}>
-                      <MapPin style={{ width: '12px', height: '12px', color: '#2563eb' }} />
-                      <span>{clientGeoContext.city}, {clientGeoContext.country} ({clientGeoContext.countryCode || 'AE'})</span>
-                      <button
-                        type="button"
-                        onClick={() => setIsCityModalOpen(true)}
-                        style={{ border: 'none', background: 'transparent', color: '#2563eb', fontWeight: 800, fontSize: '11px', cursor: 'pointer', padding: '0 0 0 4px' }}
-                      >
-                        Change country
-                      </button>
-                    </div>
+                  {/* Unified Operating Area & Country Context Header (identical to transhola.com) */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '14px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => setIsCityModalOpen(true)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '999px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '12px', fontWeight: 700, color: '#0f172a', cursor: 'pointer' }}
+                    >
+                      <MapPin style={{ width: '13px', height: '13px', color: '#2563eb', flexShrink: 0 }} />
+                      <span>{clientGeoContext.city}, {clientGeoContext.countryCode || 'AE'}</span>
+                      <span style={{ color: '#2563eb', fontWeight: 800, fontSize: '11px', marginLeft: '2px' }}>Change city</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsCityModalOpen(true)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 12px', borderRadius: '999px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '11px', fontWeight: 700, color: '#334155', cursor: 'pointer' }}
+                    >
+                      <span>🌍</span>
+                      <span>{clientGeoContext.countryCode === 'AE' ? 'UAE' : (clientGeoContext.country || clientGeoContext.countryCode || 'AE')}</span>
+                      <span style={{ color: '#2563eb', fontWeight: 800 }}>Change country</span>
+                      <ChevronDown style={{ width: '11px', height: '11px', color: '#64748b' }} />
+                    </button>
                   </div>
                   {detectedPhysicalContext && detectedPhysicalContext.countryCode !== (clientGeoContext.countryCode || 'AE').toUpperCase() && (
                     <div style={{ marginBottom: '12px', padding: '9px 12px', borderRadius: '12px', background: '#eff6ff', border: '1px solid #bfdbfe', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', fontSize: '11px' }}>
@@ -2273,8 +2286,14 @@ export function BookingPanel({
                       </button>
                     </div>
                   )}
-                  <h1 style={{ fontSize: '32px', fontWeight: 900, letterSpacing: '-0.8px', lineHeight: 1.1, margin: '0 0 6px', color: '#0f172a' }}>Where to?</h1>
-                  <p style={{ fontSize: '13px', color: '#64748b', fontWeight: 500, margin: '0 0 22px' }}>Book a ride or schedule a charter fleet.</p>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                    <h1 style={{ fontSize: '30px', fontWeight: 900, letterSpacing: '-0.8px', lineHeight: 1.1, margin: 0, color: '#0f172a' }}>Where to?</h1>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '999px', background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857', fontSize: '11px', fontWeight: 800 }}>
+                      <CheckCircle2 style={{ width: '12px', height: '12px' }} />
+                      Guaranteed Rates
+                    </span>
+                  </div>
+                  <p style={{ fontSize: '13px', color: '#64748b', fontWeight: 500, margin: '0 0 18px' }}>Select an activity to get instant pricing and route verification.</p>
                 </>
               )}
 
@@ -2385,7 +2404,7 @@ export function BookingPanel({
                       setIsShuttle(false);
                       setEndDate('');
                       setEndTime('');
-                      setHasSelectedTripType(false);
+                      setHasSelectedTripType(true);
                     }}
                     style={{
                       background: 'white', border: '1.5px solid #bfdbfe', borderRadius: '8px', padding: '6px 12px',
@@ -2989,25 +3008,9 @@ export function BookingPanel({
                 )}
 
                 {(() => {
-                  const isLocationLocked = !startDate || (tripType === 'one-way' ? !startTime : !multiDayStore[activeDayIdx]?.startTime);
+                  const isLocationLocked = false;
                   return (
-                    <div className="loc-card" style={{ opacity: isLocationLocked ? 0.6 : 1, transition: 'opacity 0.2s', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
-                      {isLocationLocked && (
-                        <div style={{
-                          position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10,
-                          display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          background: 'rgba(255, 255, 255, 0.4)', backdropFilter: 'blur(1px)', borderRadius: '20px'
-                        }}>
-                          <div style={{
-                            background: '#1e293b', color: 'white', padding: '8px 16px', borderRadius: '20px',
-                            fontSize: '12px', fontWeight: 700, boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-                            display: 'flex', alignItems: 'center', gap: '8px', animation: 'fadeIn 0.3s ease'
-                          }}>
-                            <span style={{ fontSize: '14px' }}>🔒</span>
-                            Please select Date & Time first
-                          </div>
-                        </div>
-                      )}
+                    <div className="loc-card" style={{ opacity: 1, transition: 'opacity 0.2s' }}>
                   {/* ── PICKUP ROW ── */}
                   <div style={{ padding: '6px 0 0' }}>
                     <div className="loc-row" style={{ borderBottom: missingFields.includes('pickup') ? '1.5px solid #ef4444' : undefined }}>
@@ -3016,7 +3019,7 @@ export function BookingPanel({
                         <LocationSearchInput
                           key={`pickup-${activeDayIdx}`}
                           hasError={missingFields.includes('pickup')}
-                          disabled={!startDate || (tripType === 'one-way' ? !startTime : !multiDayStore[activeDayIdx]?.startTime)}
+                          disabled={isLocationLocked}
                           placeholder="Start Location"
                           value={pickupValue}
                           showLocateMe
@@ -3276,9 +3279,19 @@ export function BookingPanel({
                       <LocationSearchInput
                         key={`dropoff-${activeDayIdx}`}
                         hasError={missingFields.includes('dropoff') || missingFields.includes('same-location')}
-                        disabled={!pickupLoc}
-                        placeholder="Final Destination"
+                        disabled={false}
+                        placeholder="Destination Location"
                         value={dropoffValue}
+                        showLocateMe={tripType !== 'one-way'}
+                        onLocateMe={() => {
+                          if (pickupLoc) {
+                            setDropoffValue(pickupLoc.address)
+                            setDropoffLoc(pickupLoc)
+                            onDropoffChange?.(pickupLoc)
+                          } else {
+                            detectLocation(true)
+                          }
+                        }}
                         bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
                         onSelect={(loc) => {
                           setDropoffValue(loc.address);
