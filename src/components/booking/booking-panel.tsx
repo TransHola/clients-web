@@ -579,18 +579,21 @@ export function BookingPanel({
           if (sLoc && !sLoc.coordinate && typeof sLoc.lat === "number" && typeof (sLoc.lon ?? sLoc.lng) === "number") {
             sLoc.coordinate = { lat: sLoc.lat, lon: sLoc.lon ?? sLoc.lng };
           }
-          const mins =
+          const rawMins =
             typeof s.stopDurationMin === "number"
               ? s.stopDurationMin
               : typeof s.waitMin === "number"
                 ? s.waitMin
-                : 30;
+                : rawTrip === "shuttle" ? 2 : 30;
+          const isManual = Boolean(s.isManualWait);
+          const mins = rawTrip === "shuttle" && !isManual ? 2 : rawMins;
           unitMap[sid] = mins >= 60 && mins % 60 === 0 ? "hr" : "min";
           return {
             id: sid,
             address: typeof s === "string" ? s : s.address || s.name || s.location || sLoc?.address || "",
             loc: sLoc,
             stopDurationMin: mins,
+            isManualWait: isManual,
             waitConfirmed: true,
           };
         });
@@ -784,17 +787,31 @@ export function BookingPanel({
       setShowReturn(false);
       setIsShuttle(false);
     }
+    const isShuttleRestore = d.tripType === "shuttle";
     const rawStops = activeDaySrc.stops || d.stops || [];
     if (rawStops.length) {
-      setStops(rawStops.map((s: any, idx: number) => ({
-        id: String(s.id || idx + 1),
-        address: typeof s === 'string' ? s : (s.address || s.name || s.location || s.loc?.address || ''),
-        loc: s.loc || (s.lat && s.lon ? { address: s.address, lat: s.lat, lon: s.lon } : null),
-        stopDurationMin: typeof s.stopDurationMin === 'number' ? s.stopDurationMin : (typeof s.waitMin === 'number' ? s.waitMin : 1)
-      })));
+      setStops(rawStops.map((s: any, idx: number) => {
+        const rawWait = typeof s.stopDurationMin === 'number' ? s.stopDurationMin : (typeof s.waitMin === 'number' ? s.waitMin : (isShuttleRestore ? 2 : 15));
+        const manualWait = Boolean(s.isManualWait);
+        return {
+          id: String(s.id || idx + 1),
+          address: typeof s === 'string' ? s : (s.address || s.name || s.location || s.loc?.address || ''),
+          loc: s.loc || (s.lat && s.lon ? { address: s.address, lat: s.lat, lon: s.lon } : null),
+          stopDurationMin: isShuttleRestore && !manualWait ? 2 : rawWait,
+          isManualWait: manualWait,
+          waitConfirmed: true,
+        };
+      }));
     }
-    if (activeDaySrc.pickupWaitMin !== undefined) setPickupWaitMin(activeDaySrc.pickupWaitMin);
-    if (activeDaySrc.dropoffWaitMin !== undefined) setDropoffWaitMin(activeDaySrc.dropoffWaitMin);
+    if (isShuttleRestore) {
+      setPickupWaitMin(5);
+      setDropoffWaitMin(5);
+      setIsPickupWaitCustom(false);
+      setIsDropoffWaitCustom(false);
+    } else {
+      if (activeDaySrc.pickupWaitMin !== undefined) setPickupWaitMin(activeDaySrc.pickupWaitMin);
+      if (activeDaySrc.dropoffWaitMin !== undefined) setDropoffWaitMin(activeDaySrc.dropoffWaitMin);
+    }
     if (d.multiDayStore) setMultiDayStore(d.multiDayStore);
     if (d.selectedAmenities) setSelectedAmenities(d.selectedAmenities);
     if (d.adaRequired) setAdaRequired(d.adaRequired);
@@ -873,8 +890,11 @@ export function BookingPanel({
       setDropoffWaitMin(defaultDropoff)
     }
     setStops(prev =>
-      prev.some(s => (s.stopDurationMin || 0) < minStop)
-        ? prev.map(s => (s.stopDurationMin || 0) < minStop ? { ...s, stopDurationMin: isShuttle ? 2 : minStop } : s)
+      prev.some(s => (s.stopDurationMin || 0) < minStop || (isShuttle && !s.isManualWait && s.stopDurationMin !== 2))
+        ? prev.map(s => {
+            if (isShuttle && !s.isManualWait) return { ...s, stopDurationMin: 2 };
+            return (s.stopDurationMin || 0) < minStop ? { ...s, stopDurationMin: isShuttle ? 2 : minStop } : s;
+          })
         : prev
     )
   }, [smartGroupWaitThresholds, isPickupWaitCustom, isDropoffWaitCustom, isShuttle])
@@ -4024,7 +4044,7 @@ export function BookingPanel({
                           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                             {legInfo.eta && (
                               <span style={{ fontSize: '11px', color: '#16a34a', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', background: '#f0fdf4', padding: '4px 10px', borderRadius: '6px', border: '1px solid #dcfce7' }}>
-                                <Flag size={14} color="#16a34a" /> {tripType === 'one-way' ? `Est. Finish ${formatEtaStr(legInfo.eta)}` : `Arrive ${formatEtaStr(legInfo.eta)}`}
+                                <Flag size={14} color="#16a34a" /> {tripType === 'one-way' ? <>Est. Finish {formatEtaStr(legInfo.eta)}</> : <>Arrive {formatEtaStr(legInfo.eta)}</>}
                               </span>
                             )}
                             {routeDistance !== null && routeDuration !== null && (
@@ -4375,13 +4395,13 @@ export function BookingPanel({
 
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '10px', animation: 'fadeIn 0.2s ease' }}>
                                       {/* ── CARD 1: Vehicle Dispatch ── */}
-                                      <div style={{ padding: '12px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                                        <h4 style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: '0 0 12px 0', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                      <div style={{ padding: '12px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', boxSizing: 'border-box', overflow: 'hidden' }}>
+                                        <h4 style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: '0 0 10px 0', display: 'flex', alignItems: 'center', gap: '6px' }}>
                                           <span>🚌</span> {shuttleVehicles > 1 ? 'Vehicles Dispatch' : 'Vehicle Dispatch'}
                                         </h4>
 
                                         {shuttleVehicles > 1 && (
-                                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', paddingBottom: '10px', borderBottom: '1px solid #f1f5f9' }}>
+                                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '10px', paddingBottom: '10px', borderBottom: '1px solid #e2e8f0' }}>
                                             <Tooltip>
                                               <TooltipTrigger>
                                                 <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'help' }}>
@@ -4393,31 +4413,31 @@ export function BookingPanel({
                                                 <p>Choose how vehicles should start their trips</p>
                                               </TooltipContent>
                                             </Tooltip>
-                                            <div style={{ display: 'flex', background: '#f1f5f9', borderRadius: '6px', padding: '2px' }}>
+                                            <div style={{ display: 'flex', background: '#f1f5f9', borderRadius: '6px', padding: '2px', maxWidth: '100%' }}>
                                               <Tooltip>
                                                 <TooltipTrigger>
                                                   <button
                                                     onClick={() => setShuttleStaggered(true)}
-                                                    style={{ padding: '4px 8px', fontSize: '10px', fontWeight: 700, borderRadius: '4px', border: 'none', background: shuttleStaggered ? 'white' : 'transparent', color: shuttleStaggered ? '#7c3aed' : '#64748b', cursor: 'pointer', boxShadow: shuttleStaggered ? '0 1px 2px rgba(0,0,0,0.05)' : 'none', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                    Interval Start (One by one)
+                                                    style={{ padding: '4px 8px', fontSize: '10px', fontWeight: 700, borderRadius: '4px', border: 'none', background: shuttleStaggered ? 'white' : 'transparent', color: shuttleStaggered ? '#7c3aed' : '#64748b', cursor: 'pointer', boxShadow: shuttleStaggered ? '0 1px 2px rgba(0,0,0,0.05)' : 'none', display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
+                                                    Interval Start
                                                     {shuttleStaggered && <Info className="w-3 h-3" />}
                                                   </button>
                                                 </TooltipTrigger>
                                                 <TooltipContent>
-                                                  <p>Vehicles will start one by one to reduce wait time for passengers</p>
+                                                  <p>Vehicles start one by one to reduce wait time for passengers</p>
                                                 </TooltipContent>
                                               </Tooltip>
                                               <Tooltip>
                                                 <TooltipTrigger>
                                                   <button
                                                     onClick={() => setShuttleStaggered(false)}
-                                                    style={{ padding: '4px 8px', fontSize: '10px', fontWeight: 700, borderRadius: '4px', border: 'none', background: !shuttleStaggered ? 'white' : 'transparent', color: !shuttleStaggered ? '#7c3aed' : '#64748b', cursor: 'pointer', boxShadow: !shuttleStaggered ? '0 1px 2px rgba(0,0,0,0.05)' : 'none', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                    Start Together (All at once)
+                                                    style={{ padding: '4px 8px', fontSize: '10px', fontWeight: 700, borderRadius: '4px', border: 'none', background: !shuttleStaggered ? 'white' : 'transparent', color: !shuttleStaggered ? '#7c3aed' : '#64748b', cursor: 'pointer', boxShadow: !shuttleStaggered ? '0 1px 2px rgba(0,0,0,0.05)' : 'none', display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap' }}>
+                                                    Start Together
                                                     {!shuttleStaggered && <Info className="w-3 h-3" />}
                                                   </button>
                                                 </TooltipTrigger>
                                                 <TooltipContent>
-                                                  <p>All vehicles will start at the exact same time</p>
+                                                  <p>All vehicles start at the exact same time</p>
                                                 </TooltipContent>
                                               </Tooltip>
                                             </div>
@@ -4426,8 +4446,8 @@ export function BookingPanel({
 
                                         {/* Manual Override Input */}
                                         {shuttleVehicles > 1 && (
-                                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', background: 'white', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                                            <div>
+                                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', padding: '10px 12px', background: 'white', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                                            <div style={{ minWidth: 0 }}>
                                               <Tooltip>
                                                 <TooltipTrigger>
                                                   <p style={{ fontSize: '11px', fontWeight: 700, color: '#0f172a', margin: 0, display: 'flex', alignItems: 'center', gap: '4px', cursor: 'help' }}>
@@ -4441,7 +4461,7 @@ export function BookingPanel({
                                               </Tooltip>
                                               <p style={{ fontSize: '10px', color: '#64748b', margin: '2px 0 0' }}>{manualShuttleInterval ? "Using your manual override" : "Using automated AI estimated ETA"}</p>
                                             </div>
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                                               <SmartWaitStepper
                                                 valueMin={manualShuttleInterval || (shuttleStaggered && shuttleVehicles > 1 ? Math.max(2, Math.ceil(roundTripMins / shuttleVehicles)) : roundTripMins)}
                                                 minFloor={5}
@@ -4452,7 +4472,7 @@ export function BookingPanel({
                                               {manualShuttleInterval && (
                                                 <button
                                                   onClick={() => setManualShuttleInterval(null)}
-                                                  style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '4px', fontSize: '9px', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: '4px 6px', marginLeft: '4px' }}
+                                                  style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '4px', fontSize: '9px', color: '#2563eb', fontWeight: 700, cursor: 'pointer', padding: '4px 6px', whiteSpace: 'nowrap' }}
                                                 >
                                                   Reset to AI
                                                 </button>
@@ -4461,26 +4481,87 @@ export function BookingPanel({
                                           </div>
                                         )}
 
-                                        <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                        <div style={{ marginTop: shuttleVehicles > 1 ? '10px' : '0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                           {Array.from({ length: shuttleVehicles }).map((_, i) => {
                                             const currentEndingId = shuttleVehicleEndings[i] || 'origin';
                                             const vFinishObj = addSecondsToDatetime(startDate || today, startTime, simulatedVehicleFinishMins[i] * 60);
                                             const vFinishTime = vFinishObj.time;
                                             const vFinishDayDiff = getDayDifferenceStr(startDate || today, vFinishObj.date);
                                             return (
-                                              <div key={i} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', background: 'white', padding: '6px 8px', borderRadius: '6px', border: '1px solid #ede9fe', gap: '8px' }}>
-                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                                                  <span style={{ width: '16px', height: '16px', borderRadius: '50%', background: '#ede9fe', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '9px', fontWeight: 800 }}>{i + 1}</span>
-                                                  <span style={{ fontWeight: 600, color: '#4c1d95' }}>Vehicle</span>
+                                              <div
+                                                key={i}
+                                                style={{
+                                                  display: 'flex',
+                                                  flexDirection: 'column',
+                                                  gap: '8px',
+                                                  fontSize: '11px',
+                                                  background: 'white',
+                                                  padding: '9px 10px',
+                                                  borderRadius: '8px',
+                                                  border: '1px solid #ede9fe',
+                                                  width: '100%',
+                                                  boxSizing: 'border-box',
+                                                  minWidth: 0,
+                                                }}
+                                              >
+                                                {/* Row 1: Vehicle Badge + Est. Finish Pill (never overflows) */}
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minWidth: 0, flexWrap: 'wrap' }}>
+                                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                                    <span style={{ width: '18px', height: '18px', borderRadius: '50%', background: '#ede9fe', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '9.5px', fontWeight: 800 }}>
+                                                      {i + 1}
+                                                    </span>
+                                                    <span style={{ fontWeight: 700, color: '#4c1d95', fontSize: '11.5px' }}>
+                                                      {shuttleVehicles > 1 ? `Vehicle ${i + 1}` : 'Vehicle'}
+                                                    </span>
+                                                  </div>
+
+                                                  <span
+                                                    style={{
+                                                      display: 'inline-flex',
+                                                      alignItems: 'center',
+                                                      gap: '4px',
+                                                      fontWeight: 800,
+                                                      fontSize: '10.5px',
+                                                      color: '#6d28d9',
+                                                      background: '#f5f3ff',
+                                                      border: '1px solid #ddd6fe',
+                                                      padding: '2.5px 8px',
+                                                      borderRadius: '999px',
+                                                      whiteSpace: 'nowrap',
+                                                      maxWidth: '100%',
+                                                    }}
+                                                  >
+                                                    <span>Est. Finish: {formatTimeStr(vFinishTime)}</span>
+                                                    {vFinishDayDiff && (
+                                                      <span style={{ fontSize: '9.5px', color: '#7c3aed', fontWeight: 900 }}>
+                                                        {vFinishDayDiff}
+                                                      </span>
+                                                    )}
+                                                  </span>
                                                 </div>
 
-                                                <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                                                {/* Row 2: Ending Stop Selector + Late Return Segmented Toggle */}
+                                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minWidth: 0, flexWrap: 'wrap', paddingTop: '6px', borderTop: '1px dashed #f1f5f9' }}>
                                                   <Tooltip>
-                                                    <TooltipTrigger>
+                                                    <TooltipTrigger render={<div style={{ flex: '1 1 130px', minWidth: 0, display: 'flex' }} />}>
                                                       <select
                                                         value={currentEndingId}
+                                                        aria-label={`Vehicle ${i + 1} ending location`}
                                                         onChange={(e) => setShuttleVehicleEndings(prev => ({ ...prev, [i]: e.target.value }))}
-                                                        style={{ fontSize: '10px', padding: '2px 4px', borderRadius: '4px', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#334155', outline: 'none', cursor: 'pointer', maxWidth: '140px' }}
+                                                        style={{
+                                                          width: '100%',
+                                                          minWidth: 0,
+                                                          fontSize: '10.5px',
+                                                          fontWeight: 600,
+                                                          padding: '4px 6px',
+                                                          borderRadius: '5px',
+                                                          border: '1px solid #cbd5e1',
+                                                          background: '#f8fafc',
+                                                          color: '#334155',
+                                                          outline: 'none',
+                                                          cursor: 'pointer',
+                                                          textOverflow: 'ellipsis',
+                                                        }}
                                                       >
                                                         <option value="origin">End at Origin Start</option>
                                                         {shuttleWaypoints.filter(wp => wp.id !== 'origin' && wp.id !== 'destination').map(wp => (
@@ -4490,14 +4571,14 @@ export function BookingPanel({
                                                       </select>
                                                     </TooltipTrigger>
                                                     <TooltipContent>
-                                                      <p>Where the bus should be when its shift time is over</p>
+                                                      <p>Where the bus should finish when its shift time is over</p>
                                                     </TooltipContent>
                                                   </Tooltip>
 
-                                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0, marginLeft: 'auto' }}>
                                                     <Tooltip>
                                                       <TooltipTrigger>
-                                                        <span style={{ fontSize: '10px', fontWeight: 600, color: '#475569', display: 'flex', alignItems: 'center', gap: '2px', cursor: 'help' }}>
+                                                        <span style={{ fontSize: '10px', fontWeight: 600, color: '#475569', display: 'flex', alignItems: 'center', gap: '2.5px', cursor: 'help', whiteSpace: 'nowrap' }}>
                                                           Late Return
                                                           <Info className="w-3 h-3 text-slate-400" />
                                                         </span>
@@ -4507,11 +4588,12 @@ export function BookingPanel({
                                                       </TooltipContent>
                                                     </Tooltip>
 
-                                                    <div style={{ display: 'flex', background: '#f1f5f9', borderRadius: '4px', padding: '2px', border: '1px solid #e2e8f0' }}>
+                                                    <div style={{ display: 'flex', background: '#f1f5f9', borderRadius: '5px', padding: '2px', border: '1px solid #e2e8f0' }}>
                                                       <button
+                                                        type="button"
                                                         onClick={() => setShuttleVehicleOvertimes(prev => ({ ...prev, [i]: true }))}
                                                         style={{
-                                                          padding: '2px 6px', fontSize: '10px', fontWeight: 700, borderRadius: '3px', border: 'none', cursor: 'pointer', transition: 'all 0.2s ease',
+                                                          padding: '2px 7px', fontSize: '10px', fontWeight: 700, borderRadius: '3.5px', border: 'none', cursor: 'pointer', transition: 'all 0.2s ease',
                                                           background: (shuttleVehicleOvertimes[i] ?? true) ? '#fff' : 'transparent',
                                                           color: (shuttleVehicleOvertimes[i] ?? true) ? '#7c3aed' : '#94a3b8',
                                                           boxShadow: (shuttleVehicleOvertimes[i] ?? true) ? '0 1px 2px rgba(0,0,0,0.05)' : 'none'
@@ -4519,9 +4601,10 @@ export function BookingPanel({
                                                         Yes
                                                       </button>
                                                       <button
+                                                        type="button"
                                                         onClick={() => setShuttleVehicleOvertimes(prev => ({ ...prev, [i]: false }))}
                                                         style={{
-                                                          padding: '2px 6px', fontSize: '10px', fontWeight: 700, borderRadius: '3px', border: 'none', cursor: 'pointer', transition: 'all 0.2s ease',
+                                                          padding: '2px 7px', fontSize: '10px', fontWeight: 700, borderRadius: '3.5px', border: 'none', cursor: 'pointer', transition: 'all 0.2s ease',
                                                           background: !(shuttleVehicleOvertimes[i] ?? true) ? '#fff' : 'transparent',
                                                           color: !(shuttleVehicleOvertimes[i] ?? true) ? '#ea580c' : '#94a3b8',
                                                           boxShadow: !(shuttleVehicleOvertimes[i] ?? true) ? '0 1px 2px rgba(0,0,0,0.05)' : 'none'
@@ -4531,8 +4614,6 @@ export function BookingPanel({
                                                     </div>
                                                   </div>
                                                 </div>
-
-                                                <span style={{ fontWeight: 800, color: '#7c3aed', flexShrink: 0 }}>Est. Finish: {formatTimeStr(vFinishTime)} {vFinishDayDiff && <span style={{ fontSize: '9px', color: '#8b5cf6' }}>{vFinishDayDiff}</span>}</span>
                                               </div>
                                             );
                                           })}
@@ -4590,6 +4671,11 @@ export function BookingPanel({
                                             {/* Calculated Total Trips */}
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '8px' }}>
                                               {(() => {
+                                                const isClosedCircuit = shuttleReturnSec === 0;
+                                                const tripUnitLabel = (count: number) =>
+                                                  isClosedCircuit
+                                                    ? `${count} round-trip loop${count === 1 ? '' : 's'}`
+                                                    : `${count} one-way trip${count === 1 ? '' : 's'}`;
                                                 const legsMap = new Map<number, number[]>();
                                                 simulatedVehicleLegs.forEach((legs, idx) => {
                                                   if (!legsMap.has(legs)) legsMap.set(legs, []);
@@ -4599,19 +4685,19 @@ export function BookingPanel({
                                                 if (legsMap.size === 1) {
                                                   const legs = Array.from(legsMap.keys())[0];
                                                   return (
-                                                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#f3e8ff', padding: '4px 8px', borderRadius: '4px', alignSelf: 'flex-start' }}>
+                                                    <div style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', background: '#f3e8ff', padding: '4px 8px', borderRadius: '4px', alignSelf: 'flex-start', maxWidth: '100%' }}>
                                                       <span style={{ fontSize: '10px', fontWeight: 700, color: '#5b21b6' }}>Total Estimated Trips:</span>
-                                                      <span style={{ fontSize: '11px', fontWeight: 900, color: '#7c3aed' }}>{legs} one-way trips{shuttleVehicles === 1 ? '' : ' per bus'}</span>
+                                                      <span style={{ fontSize: '11px', fontWeight: 900, color: '#7c3aed' }}>{tripUnitLabel(legs)}{shuttleVehicles === 1 ? '' : ' per bus'}</span>
                                                     </div>
                                                   );
                                                 }
 
                                                 return Array.from(legsMap.entries()).map(([legs, vehicles]) => (
-                                                  <div key={legs} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#f3e8ff', padding: '4px 8px', borderRadius: '4px', alignSelf: 'flex-start' }}>
+                                                  <div key={legs} style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', background: '#f3e8ff', padding: '4px 8px', borderRadius: '4px', alignSelf: 'flex-start', maxWidth: '100%' }}>
                                                     <span style={{ fontSize: '10px', fontWeight: 700, color: '#5b21b6' }}>
                                                       Vehicle{vehicles.length > 1 ? 's' : ''} {vehicles.join(', ')}:
                                                     </span>
-                                                    <span style={{ fontSize: '11px', fontWeight: 900, color: '#7c3aed' }}>{legs} one-way trips</span>
+                                                    <span style={{ fontSize: '11px', fontWeight: 900, color: '#7c3aed' }}>{tripUnitLabel(legs)}</span>
                                                   </div>
                                                 ));
                                               })()}
