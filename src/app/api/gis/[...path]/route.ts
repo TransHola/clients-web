@@ -125,7 +125,7 @@ export async function GET(
   const targetUrl = `${GIS_INTERNAL_URL}/${subPath}${search}`;
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 1600);
+  const timer = setTimeout(() => ctrl.abort(), 2400);
   try {
     const upstream = await fetch(targetUrl, {
       method: 'GET',

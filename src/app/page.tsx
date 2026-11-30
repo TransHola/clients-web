@@ -16,6 +16,7 @@ export default function Home() {
   const [returnLoc, setReturnLoc] = React.useState<any>(null)
   const [stops, setStops] = React.useState<StopLocation[]>([])
   const [userLocation, setUserLocation] = React.useState<{ lat: number; lon: number } | null>(null)
+  const [clientPhysicalLocation, setClientPhysicalLocation] = React.useState<{ lat: number; lon: number; accuracy?: number } | null>(null)
   const [connectedArea, setConnectedArea] = React.useState<GeoContext>(() => {
     const initial = GisClient.getInitialTimezoneContext()
     return {
@@ -62,6 +63,13 @@ export default function Home() {
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           if (!active) return
+          setClientPhysicalLocation({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          })
+          // Pre-warm CurbMesh local vector tile in parallel for 0ms 60 FPS curb indicators
+          GisClient.fetchCurbMesh(pos.coords.latitude, pos.coords.longitude).catch(() => {})
           const snapped = await GisClient.snapToDrivableRoad(pos.coords.latitude, pos.coords.longitude)
           if (!active) return
           setUserLocation({ lat: snapped.lat, lon: snapped.lon })
@@ -194,6 +202,7 @@ export default function Home() {
               shuttleVehicles={shuttleVehicles}
               multiDayStore={multiDayStore}
               userLocation={userLocation}
+              clientPhysicalLocation={clientPhysicalLocation}
               connectedArea={connectedArea}
               onUserLocationDetected={setUserLocation}
               countryCode={countryCode}

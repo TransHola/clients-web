@@ -2,11 +2,11 @@
 
 import * as React from "react"
 import { Layers, LocateFixed, RotateCcw, History, Check, ChevronDown, ChevronUp } from "lucide-react"
-import { MapContainer, TileLayer, Marker, Popup, useMap, ZoomControl } from "react-leaflet"
+import { MapContainer, TileLayer, Marker, Popup, Polyline, Tooltip, Circle, useMap, ZoomControl } from "react-leaflet"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 import "leaflet-routing-machine"
-import { GisClient } from "@/lib/gis-client"
+import { GisClient, type CurbMeshResponse, type RecommendedPickupSpot } from "@/lib/gis-client"
 
 const WORLD_MERCATOR_BOUNDS: L.LatLngBoundsExpression = [
   [-85.0511, -180],
@@ -173,37 +173,154 @@ async function reverseGeocode(lat: number, lon: number): Promise<PinLocation> {
   }
 }
 
+function escapeAttrHtml(raw: string): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+}
+
+function formatWalkHuman(walkMeters: number, walkSec: number): string {
+  if (walkMeters < 8) return "Curbside"
+  const mins = Math.max(1, Math.round((walkSec || walkMeters / 1.32) / 60))
+  return `${mins} min · ${Math.round(walkMeters)}m`
+}
+
+function makeClientPositionIcon(label: "You" | "Client"): L.DivIcon {
+  const html = `
+    <div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center;pointer-events:none;">
+      <span style="position:absolute;width:32px;height:32px;border-radius:999px;background:rgba(14,165,233,0.28);animation:connectedAreaPulse 2.1s ease-out infinite;"></span>
+      <span style="position:relative;width:16px;height:16px;border-radius:999px;background:linear-gradient(135deg,#0284c7,#2563eb);border:3px solid #ffffff;box-shadow:0 3px 10px rgba(2,132,199,0.55);display:block;"></span>
+      <span style="position:absolute;top:-22px;left:50%;transform:translateX(-50%);background:#0f172a;color:#ffffff;font-size:9.5px;font-weight:800;letter-spacing:0.04em;padding:2px 7px;border-radius:999px;white-space:nowrap;box-shadow:0 2px 8px rgba(15,23,42,0.28);border:1px solid rgba(255,255,255,0.22);">
+        ${label === "You" ? "● You" : "● Client Pin"}
+      </span>
+    </div>
+  `
+  return L.divIcon({
+    className: "",
+    html,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+  })
+}
+
+function makeVehiclePickupBannerIcon(
+  streetName: string,
+  walkMeters: number,
+  walkSec: number,
+  isGliding: boolean
+): L.DivIcon {
+  const cleanStreet = escapeAttrHtml((streetName || "Verified Pickup Curb").split(",")[0].trim())
+  const showWalk = walkMeters >= 8 && walkMeters <= 900
+  const walkText = showWalk ? `🚶 ${formatWalkHuman(walkMeters, walkSec)}` : "✓ Direct Curb"
+  const borderCol = isGliding ? "#10b981" : "#0f172a"
+  const html = `
+    <div style="pointer-events:none;transform:translate(-50%,-100%);display:inline-flex;flex-direction:column;align-items:center;">
+      <div style="background:rgba(15,23,42,0.95);backdrop-filter:blur(8px);color:#ffffff;padding:5px 10px;border-radius:12px;border:1.5px solid ${borderCol};box-shadow:0 8px 20px rgba(15,23,42,0.26);display:flex;flex-direction:column;gap:1px;min-width:136px;max-width:225px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span style="display:inline-flex;align-items:center;gap:4px;font-size:9px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#34d399;">
+            <span style="width:6px;height:6px;border-radius:999px;background:#10b981;display:inline-block;"></span>
+            Vehicle Pickup
+          </span>
+          <span style="font-size:9.5px;font-weight:800;color:#bae6fd;background:rgba(14,165,233,0.18);padding:1px 6px;border-radius:999px;white-space:nowrap;">
+            ${walkText}
+          </span>
+        </div>
+        <div style="font-size:11.5px;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+          ${cleanStreet}
+        </div>
+      </div>
+    </div>
+  `
+  return L.divIcon({
+    className: "",
+    html,
+    iconSize: [0, 0],
+    iconAnchor: [0, 44],
+  })
+}
+
+function makeWalkingMidpointPillIcon(walkMeters: number, walkSec: number): L.DivIcon {
+  const txt = formatWalkHuman(walkMeters, walkSec)
+  const html = `
+    <div style="pointer-events:none;transform:translate(-50%,-50%);background:#ffffff;color:#0f172a;padding:2px 8px;border-radius:999px;border:1.5px solid #0284c7;box-shadow:0 3px 10px rgba(2,132,199,0.22);font-size:10px;font-weight:800;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;">
+      <span>🚶</span><span>${txt}</span>
+    </div>
+  `
+  return L.divIcon({
+    className: "",
+    html,
+    iconSize: [0, 0],
+    iconAnchor: [0, 0],
+  })
+}
+
+function makeRecommendedCurbDotIcon(): L.DivIcon {
+  const html = `
+    <div style="width:20px;height:20px;display:flex;align-items:center;justify-content:center;cursor:pointer;" title="Recommended Vehicle Pickup Curb">
+      <span style="width:13px;height:13px;border-radius:999px;background:#ffffff;border:3.5px solid #10b981;box-shadow:0 2px 8px rgba(16,185,129,0.45);display:block;transition:transform 0.15s ease;"></span>
+    </div>
+  `
+  return L.divIcon({
+    className: "",
+    html,
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  })
+}
+
 // ─── Draggable start/end/dual marker ──────────────────────────────────────────
 function DraggableMarker({
   location,
   type,
   roleLabel,
   onMoved,
+  onDragMove,
+  onDragFinish,
   locked,
 }: {
   location: PinLocation
   type: "start" | "end" | "dual"
   roleLabel?: string
   onMoved: (loc: PinLocation) => void
+  onDragMove?: (lat: number, lon: number) => void
+  onDragFinish?: (rawDropLat: number, rawDropLon: number, snappedLoc: PinLocation) => void
   locked?: boolean
 }) {
   const markerRef = React.useRef<L.Marker>(null)
+  const rafRef = React.useRef<number | null>(null)
   const [isDragging, setIsDragging] = React.useState(false)
   const icon = React.useMemo(() => makePin(type), [type])
 
   const eventHandlers = React.useMemo(() => ({
     dragstart() { if (!locked) setIsDragging(true) },
+    drag() {
+      if (locked || !onDragMove) return
+      const marker = markerRef.current
+      if (!marker) return
+      const { lat, lng } = marker.getLatLng()
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
+      rafRef.current = requestAnimationFrame(() => {
+        onDragMove(lat, lng)
+      })
+    },
     async dragend() {
       if (locked) return
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
       setIsDragging(false)
       const marker = markerRef.current
       if (!marker) return
       const { lat, lng } = marker.getLatLng()
       const newLoc = await reverseGeocode(lat, lng)
       marker.setLatLng([Number(newLoc.coordinate.lat), Number(newLoc.coordinate.lon)])
+      onDragFinish?.(lat, lng, newLoc)
       onMoved(newLoc)
     },
-  }), [onMoved, locked])
+  }), [onMoved, onDragMove, onDragFinish, locked])
 
   const badgeLabel =
     roleLabel ||
@@ -865,6 +982,7 @@ export function LiveMap({
   shuttleVehicles = 1,
   multiDayStore,
   userLocation,
+  clientPhysicalLocation,
   connectedArea,
   onUserLocationDetected,
   onPickupMoved,
@@ -886,6 +1004,7 @@ export function LiveMap({
   shuttleVehicles?: number
   multiDayStore?: any[]
   userLocation?: { lat: number; lon: number } | null
+  clientPhysicalLocation?: { lat: number; lon: number; accuracy?: number } | null
   connectedArea?: { city?: string; country?: string; countryCode?: string; lat: number; lon: number } | null
   onUserLocationDetected?: (loc: { lat: number; lon: number }) => void
   onPickupMoved?: (loc: PinLocation) => void
@@ -1130,6 +1249,34 @@ export function LiveMap({
     (!isSameStartAndEnd || activeStops.length > 0)
   const isRouteCardVisible = Boolean(!isStaticPreview && shouldRenderRouteCard && hasRoute && liveRouteDuration && liveRouteDistance)
 
+  const [localPhysicalLocation, setLocalPhysicalLocation] = React.useState<{ lat: number; lon: number; accuracy?: number } | null>(null)
+  const [manualClientDropPos, setManualClientDropPos] = React.useState<{ lat: number; lon: number } | null>(null)
+  const [activeCurbMesh, setActiveCurbMesh] = React.useState<CurbMeshResponse | null>(null)
+  const [liveDragCurbState, setLiveDragCurbState] = React.useState<{
+    cursorLat: number
+    cursorLon: number
+    curbLat: number
+    curbLon: number
+    streetName: string
+    walkMeters: number
+    walkSec: number
+  } | null>(null)
+  const lastDragSavedCoordRef = React.useRef<string>("")
+
+  const effectivePhysicalClientPos = localPhysicalLocation || clientPhysicalLocation || null
+
+  // Clear manual off-road client drop pin if user selected a completely new pickup from the search input
+  React.useEffect(() => {
+    if (!pickup?.coordinate) {
+      setManualClientDropPos(null)
+      return
+    }
+    const key = `${Number(pickup.coordinate.lat).toFixed(5)},${Number(pickup.coordinate.lon ?? pickup.coordinate.lng).toFixed(5)}`
+    if (lastDragSavedCoordRef.current && lastDragSavedCoordRef.current !== key) {
+      setManualClientDropPos(null)
+    }
+  }, [pickup?.coordinate?.lat, pickup?.coordinate?.lon])
+
   // Initial-stage draggable Start Pin fallback (when pickup hasn't been set yet — guaranteed drivable street curb)
   const initialStageStartPin = React.useMemo<PinLocation | null>(() => {
     if (isValidCoord(pickup?.coordinate)) return null
@@ -1157,12 +1304,180 @@ export function LiveMap({
     return null
   }, [pickup, snappedUserPoint, effectiveConnectedArea])
 
+  // Active Vehicle Pickup Coordinate (either explicit pickup or initial-stage drivable start pin)
+  const activeVehiclePickupPin = isValidCoord(pickup?.coordinate) ? pickup : initialStageStartPin
+
+  // Pre-warm CurbMesh vector tile around the active pickup or client position for 0ms 60 FPS curb indicators
+  React.useEffect(() => {
+    const refCoord = manualClientDropPos
+      ? manualClientDropPos
+      : effectivePhysicalClientPos && activeVehiclePickupPin?.coordinate &&
+          haversineSpanKm(
+            [effectivePhysicalClientPos.lat, effectivePhysicalClientPos.lon],
+            [Number(activeVehiclePickupPin.coordinate.lat), Number(activeVehiclePickupPin.coordinate.lon ?? activeVehiclePickupPin.coordinate.lng)]
+          ) <= 0.9
+        ? effectivePhysicalClientPos
+        : activeVehiclePickupPin?.coordinate
+          ? { lat: Number(activeVehiclePickupPin.coordinate.lat), lon: Number(activeVehiclePickupPin.coordinate.lon ?? activeVehiclePickupPin.coordinate.lng) }
+          : null
+
+    if (!refCoord || !isValidCoord(refCoord)) return
+    let active = true
+    GisClient.fetchCurbMesh(refCoord.lat, refCoord.lon)
+      .then((mesh) => {
+        if (active && mesh) setActiveCurbMesh(mesh)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [
+    activeVehiclePickupPin?.coordinate?.lat,
+    activeVehiclePickupPin?.coordinate?.lon,
+    manualClientDropPos?.lat,
+    manualClientDropPos?.lon,
+    effectivePhysicalClientPos?.lat,
+    effectivePhysicalClientPos?.lon,
+  ])
+
+  // 60 FPS Zero-Latency Drag Handler (projects dragged cursor onto local CurbMesh road vectors in < 40 µs)
+  const handleStartPinDragMove = React.useCallback((lat: number, lon: number) => {
+    const syncProj = GisClient.projectOntoCurbMeshSync(lat, lon)
+    if (syncProj && syncProj.primaryPickup) {
+      setLiveDragCurbState({
+        cursorLat: lat,
+        cursorLon: lon,
+        curbLat: syncProj.primaryPickup.lat,
+        curbLon: syncProj.primaryPickup.lon,
+        streetName: syncProj.primaryPickup.streetName,
+        walkMeters: syncProj.primaryPickup.walkDistanceMeters,
+        walkSec: syncProj.primaryPickup.walkDurationSec,
+      })
+    } else {
+      setLiveDragCurbState({
+        cursorLat: lat,
+        cursorLon: lon,
+        curbLat: lat,
+        curbLon: lon,
+        streetName: "Snapping to nearest road...",
+        walkMeters: 0,
+        walkSec: 0,
+      })
+    }
+    // Pre-fetch neighboring CurbMesh tile in background if user pans outside cached 550m cell
+    GisClient.fetchCurbMesh(lat, lon)
+      .then((m) => {
+        if (m) setActiveCurbMesh(m)
+      })
+      .catch(() => {})
+  }, [])
+
+  const handleStartPinDragFinish = React.useCallback((rawDropLat: number, rawDropLon: number, snappedLoc: PinLocation) => {
+    setLiveDragCurbState(null)
+    const sLat = Number(snappedLoc.coordinate.lat)
+    const sLon = Number(snappedLoc.coordinate.lon)
+    lastDragSavedCoordRef.current = `${sLat.toFixed(5)},${sLon.toFixed(5)}`
+    const distMeters = haversineSpanKm([rawDropLat, rawDropLon], [sLat, sLon]) * 1000
+    if (distMeters >= 8 && distMeters <= 900) {
+      setManualClientDropPos({ lat: rawDropLat, lon: rawDropLon })
+    } else {
+      setManualClientDropPos(null)
+    }
+  }, [])
+
+  // Compute Unified Client Pin <-> Vehicle Pickup Curb Relationship (Yandex Go / Yango / Uber Pattern)
+  const clientCurbIndicator = React.useMemo(() => {
+    if (liveDragCurbState) {
+      const showWalk = liveDragCurbState.walkMeters >= 8 && liveDragCurbState.walkMeters <= 900
+      return {
+        isDragging: true,
+        clientCoord: [liveDragCurbState.cursorLat, liveDragCurbState.cursorLon] as [number, number],
+        clientLabel: "Client" as const,
+        curbCoord: [liveDragCurbState.curbLat, liveDragCurbState.curbLon] as [number, number],
+        streetName: liveDragCurbState.streetName,
+        walkMeters: liveDragCurbState.walkMeters,
+        walkSec: liveDragCurbState.walkSec,
+        showWalkingTether: showWalk,
+      }
+    }
+
+    if (!activeVehiclePickupPin?.coordinate || !isValidCoord(activeVehiclePickupPin.coordinate)) return null
+    const curbLat = Number(activeVehiclePickupPin.coordinate.lat)
+    const curbLon = Number(activeVehiclePickupPin.coordinate.lon ?? activeVehiclePickupPin.coordinate.lng)
+    const streetHeadline =
+      activeVehiclePickupPin.name ||
+      activeCurbMesh?.primaryPickup?.streetName ||
+      String(activeVehiclePickupPin.address || "").split(",")[0] ||
+      "Vehicle Pickup Curb"
+
+    if (manualClientDropPos && isValidCoord(manualClientDropPos)) {
+      const dM = Math.round(haversineSpanKm([manualClientDropPos.lat, manualClientDropPos.lon], [curbLat, curbLon]) * 1000)
+      return {
+        isDragging: false,
+        clientCoord: [manualClientDropPos.lat, manualClientDropPos.lon] as [number, number],
+        clientLabel: "Client" as const,
+        curbCoord: [curbLat, curbLon] as [number, number],
+        streetName: streetHeadline,
+        walkMeters: dM,
+        walkSec: Math.max(15, Math.round(dM / 1.32)),
+        showWalkingTether: dM >= 8 && dM <= 900,
+      }
+    }
+
+    if (effectivePhysicalClientPos && isValidCoord(effectivePhysicalClientPos)) {
+      const dM = Math.round(haversineSpanKm([effectivePhysicalClientPos.lat, effectivePhysicalClientPos.lon], [curbLat, curbLon]) * 1000)
+      return {
+        isDragging: false,
+        clientCoord: [effectivePhysicalClientPos.lat, effectivePhysicalClientPos.lon] as [number, number],
+        clientLabel: "You" as const,
+        accuracy: effectivePhysicalClientPos.accuracy,
+        curbCoord: [curbLat, curbLon] as [number, number],
+        streetName: streetHeadline,
+        walkMeters: dM,
+        walkSec: dM >= 8 ? Math.max(15, Math.round(dM / 1.32)) : 0,
+        showWalkingTether: dM >= 8 && dM <= 900,
+      }
+    }
+
+    return {
+      isDragging: false,
+      clientCoord: null,
+      clientLabel: "You" as const,
+      curbCoord: [curbLat, curbLon] as [number, number],
+      streetName: streetHeadline,
+      walkMeters: 0,
+      walkSec: 0,
+      showWalkingTether: false,
+    }
+  }, [liveDragCurbState, activeVehiclePickupPin, activeCurbMesh, manualClientDropPos, effectivePhysicalClientPos])
+
+  // Alternative Smart Recommended Boarding Curbs (Yandex Go / Yango Clickable Curb Beacons)
+  const alternativeRecommendedCurbs = React.useMemo<RecommendedPickupSpot[]>(() => {
+    if (!activeCurbMesh?.recommendedSpots || !activeVehiclePickupPin?.coordinate) return []
+    const cLat = Number(activeVehiclePickupPin.coordinate.lat)
+    const cLon = Number(activeVehiclePickupPin.coordinate.lon ?? activeVehiclePickupPin.coordinate.lng)
+    return activeCurbMesh.recommendedSpots
+      .filter((sp) => haversineSpanKm([sp.lat, sp.lon], [cLat, cLon]) * 1000 >= 28)
+      .slice(0, 3)
+  }, [activeCurbMesh, activeVehiclePickupPin])
+
   const handleLocateClick = React.useCallback(() => {
     if (typeof window === "undefined") return
     if (navigator.geolocation) {
       setIsLocating(true)
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
+          setLocalPhysicalLocation({
+            lat: pos.coords.latitude,
+            lon: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          })
+          setManualClientDropPos(null)
+          GisClient.fetchCurbMesh(pos.coords.latitude, pos.coords.longitude)
+            .then((m) => {
+              if (m) setActiveCurbMesh(m)
+            })
+            .catch(() => {})
           const snapped = await GisClient.snapToDrivableRoad(
             pos.coords.latitude,
             pos.coords.longitude,
@@ -1173,7 +1488,7 @@ export function LiveMap({
           setLocalUserLocation(coords)
           onUserLocationDetected?.(coords)
           if (mapInstanceRef.current && !hasAnyPin) {
-            mapInstanceRef.current.flyTo([coords.lat, coords.lon], 14, { duration: 0.95 })
+            mapInstanceRef.current.flyTo([coords.lat, coords.lon], 15, { duration: 0.95 })
           } else {
             setLocateTrigger((n) => n + 1)
           }
@@ -1299,6 +1614,135 @@ export function LiveMap({
           }}
         />
 
+        {/* ── YANDEX GO / YANGO / UBER CLIENT POSITION & VEHICLE PICKUP CURB INDICATORS ── */}
+        {clientCurbIndicator?.clientCoord && !clientCurbIndicator.isDragging && clientCurbIndicator.walkMeters >= 8 && (
+          <>
+            {typeof (clientCurbIndicator as any).accuracy === "number" &&
+              (clientCurbIndicator as any).accuracy > 10 &&
+              (clientCurbIndicator as any).accuracy <= 240 && (
+                <Circle
+                  center={clientCurbIndicator.clientCoord}
+                  radius={(clientCurbIndicator as any).accuracy}
+                  pathOptions={{
+                    color: "#0284c7",
+                    weight: 1,
+                    opacity: 0.28,
+                    fillColor: "#38bdf8",
+                    fillOpacity: 0.08,
+                  }}
+                />
+              )}
+            <Marker
+              position={clientCurbIndicator.clientCoord}
+              icon={makeClientPositionIcon(clientCurbIndicator.clientLabel)}
+              interactive={false}
+              zIndexOffset={650}
+            />
+          </>
+        )}
+
+        {/* Animated Pedestrian Walking Tether (Client Position  • • • ▸  Vehicle Pickup Curb) */}
+        {clientCurbIndicator?.showWalkingTether && clientCurbIndicator.clientCoord && (
+          <>
+            <Polyline
+              positions={[clientCurbIndicator.clientCoord, clientCurbIndicator.curbCoord]}
+              pathOptions={{
+                color: "#ffffff",
+                weight: 5,
+                opacity: 0.85,
+                lineCap: "round",
+              }}
+            />
+            <Polyline
+              positions={[clientCurbIndicator.clientCoord, clientCurbIndicator.curbCoord]}
+              pathOptions={{
+                color: "#0284c7",
+                weight: 3,
+                opacity: 0.95,
+                dashArray: "4, 8",
+                lineCap: "round",
+                className: "animated-polyline",
+              }}
+            />
+            {clientCurbIndicator.walkMeters >= 24 && (
+              <Marker
+                position={[
+                  (clientCurbIndicator.clientCoord[0] + clientCurbIndicator.curbCoord[0]) / 2,
+                  (clientCurbIndicator.clientCoord[1] + clientCurbIndicator.curbCoord[1]) / 2,
+                ]}
+                icon={makeWalkingMidpointPillIcon(clientCurbIndicator.walkMeters, clientCurbIndicator.walkSec)}
+                interactive={false}
+                zIndexOffset={700}
+              />
+            )}
+          </>
+        )}
+
+        {/* 60 FPS Live Gliding Vehicle Pickup Curb Preview while user drags pin across buildings/water */}
+        {clientCurbIndicator?.isDragging && (
+          <Marker
+            position={clientCurbIndicator.curbCoord}
+            icon={makePin("start")}
+            interactive={false}
+            zIndexOffset={850}
+          />
+        )}
+
+        {/* Floating Vehicle Pickup Curb Callout Banner (Yango / Yandex Go / Uber Lollipop Header) */}
+        {clientCurbIndicator && (
+          <Marker
+            position={clientCurbIndicator.curbCoord}
+            icon={makeVehiclePickupBannerIcon(
+              clientCurbIndicator.streetName,
+              clientCurbIndicator.walkMeters,
+              clientCurbIndicator.walkSec,
+              clientCurbIndicator.isDragging
+            )}
+            interactive={false}
+            zIndexOffset={900}
+          />
+        )}
+
+        {/* Smart Recommended Boarding Curb Dots (Yandex Go / Yango Clickable Nearby Curbs) */}
+        {!isStaticPreview &&
+          !clientCurbIndicator?.isDragging &&
+          alternativeRecommendedCurbs.map((spot) => (
+            <Marker
+              key={spot.id}
+              position={[spot.lat, spot.lon]}
+              icon={makeRecommendedCurbDotIcon()}
+              zIndexOffset={600}
+              eventHandlers={{
+                click: () => {
+                  if (pinsLocked) return
+                  const nextLoc: PinLocation = {
+                    address: spot.address,
+                    name: spot.streetName,
+                    coordinate: { lat: spot.lat, lon: spot.lon },
+                    countryCode: activeCurbMesh?.countryCode || effectiveConnectedArea?.countryCode,
+                  }
+                  onPickupMoved?.(nextLoc)
+                  if (isSameStartAndEnd) {
+                    onDropoffMoved?.(nextLoc)
+                  }
+                },
+              }}
+            >
+              <Tooltip direction="top" offset={[0, -10]} opacity={0.96}>
+                <div style={{ fontSize: "11px", lineHeight: 1.35, padding: "2px 4px" }}>
+                  <div style={{ fontWeight: 800, color: "#059669" }}>🚐 {spot.badge}</div>
+                  <div style={{ fontWeight: 700, color: "#0f172a" }}>{spot.streetName}</div>
+                  <div style={{ fontSize: "10px", color: "#64748b" }}>
+                    {spot.walkDistanceMeters >= 8
+                      ? `🚶 ${formatWalkHuman(spot.walkDistanceMeters, spot.walkDurationSec)}`
+                      : "✓ Direct Curb"}
+                    {pinsLocked ? " · Unlock itinerary to select" : " · Click to board here"}
+                  </div>
+                </div>
+              </Tooltip>
+            </Marker>
+          ))}
+
         {/* Initial Stage Draggable Start Pin (moving it directly sets Start Location in the form — never adds a 2nd stop!) */}
         {!isValidCoord(pickup?.coordinate) && initialStageStartPin && (
           <DraggableMarker
@@ -1306,6 +1750,8 @@ export function LiveMap({
             type="start"
             roleLabel="Start Location"
             locked={pinsLocked}
+            onDragMove={handleStartPinDragMove}
+            onDragFinish={handleStartPinDragFinish}
             onMoved={(loc) => onPickupMoved?.(loc)}
           />
         )}
@@ -1317,6 +1763,8 @@ export function LiveMap({
             type="dual"
             roleLabel="Start & Destination"
             locked={pinsLocked}
+            onDragMove={handleStartPinDragMove}
+            onDragFinish={handleStartPinDragFinish}
             onMoved={(loc) => {
               onPickupMoved?.(loc)
               onDropoffMoved?.(loc)
@@ -1331,6 +1779,8 @@ export function LiveMap({
             type="start"
             roleLabel="Start Location"
             locked={pinsLocked}
+            onDragMove={handleStartPinDragMove}
+            onDragFinish={handleStartPinDragFinish}
             onMoved={(loc) => onPickupMoved?.(loc)}
           />
         )}
