@@ -103,11 +103,23 @@ function getDayDifferenceStr(startDateStr: string, endDateStr: string): string {
   }
 }
 
+function computeReasonableStartTime(selectedDateStr?: string, todayStr?: string, leadHours = 3): string {
+  if (selectedDateStr && todayStr && selectedDateStr === todayStr) {
+    const now = new Date()
+    const totalMins = now.getHours() * 60 + now.getMinutes() + leadHours * 60
+    const rounded15 = Math.min(23 * 60 + 45, Math.ceil(totalMins / 15) * 15)
+    const hh = String(Math.floor(rounded15 / 60)).padStart(2, '0')
+    const mm = String(rounded15 % 60).padStart(2, '0')
+    return `${hh}:${mm}`
+  }
+  return '09:00'
+}
+
 function TimePickerSelect({ value, onChange, style, disabled, minTime, prefix, placeholder = "Select time" }: { value: string, onChange: (val: string) => void, style?: React.CSSProperties, disabled?: boolean, minTime?: string, prefix?: string, placeholder?: string }) {
   const options = React.useMemo(() => {
-    const times = []
+    const times: { val: string; label: string }[] = []
     for (let h = 0; h < 24; h++) {
-      for (let m = 0; m < 60; m += 5) {
+      for (let m = 0; m < 60; m += 15) {
         const val = `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`
 
         let displayH = h % 12
@@ -118,8 +130,12 @@ function TimePickerSelect({ value, onChange, style, disabled, minTime, prefix, p
         times.push({ val, label })
       }
     }
+    if (value && /^\d{2}:\d{2}$/.test(value) && !times.some(t => t.val === value)) {
+      times.push({ val: value, label: formatTimeStr(value) })
+      times.sort((a, b) => a.val.localeCompare(b.val))
+    }
     return times
-  }, [])
+  }, [value])
 
   return (
     <Select value={value} onValueChange={(val) => onChange(val || "")} disabled={disabled}>
@@ -163,6 +179,7 @@ export function BookingPanel({
   onDistanceUnitChange,
   onMultiDayStoreChange,
   onAreaContextChange,
+  onItineraryLockedChange,
 }: {
   onPickupChange?: (loc: any) => void
   onDropoffChange?: (loc: any) => void
@@ -181,6 +198,7 @@ export function BookingPanel({
   onDistanceUnitChange?: (unit: string) => void
   onMultiDayStoreChange?: (store: any[]) => void
   onAreaContextChange?: (ctx: GeoContext) => void
+  onItineraryLockedChange?: (locked: boolean) => void
 }) {
   const router = useRouter()
   const [activeStep, setActiveStep] = React.useState<"search" | "quotation" | "timeline">("search")
@@ -253,9 +271,12 @@ export function BookingPanel({
   }, [onStepChange, onQuoteSelected])
   const [serviceMode, setServiceMode] = React.useState<ServiceMode>("scheduled")
   const [passengers, setPassengers] = React.useState(1)
-  const [passengerInput, setPassengerInput] = React.useState("1")
+  const [passengerInput, setPassengerInput] = React.useState("")
   const [shuttleVehicles, setShuttleVehicles] = React.useState(1)
-  const [shuttleVehicleInput, setShuttleVehicleInput] = React.useState("1")
+  const [shuttleVehicleInput, setShuttleVehicleInput] = React.useState("")
+  const paxInputRef = React.useRef<HTMLInputElement>(null)
+  const [isDatePopoverOpen, setIsDatePopoverOpen] = React.useState(false)
+  const [pulseField, setPulseField] = React.useState<"pax" | "date" | null>(null)
   const [roundTripMode, setRoundTripMode] = React.useState<"transfer" | "continuous">("continuous")
   const [pickupValue, setPickupValue] = React.useState("")
   const [dropoffValue, setDropoffValue] = React.useState("")
@@ -781,12 +802,12 @@ export function BookingPanel({
     setShowRestoreDialog(false)
   }
 
-  // Scheduled fields
+  // Scheduled fields — startTime & endTime automatically start at reasonable hours
   const [startDate, setStartDate] = React.useState("")
   const [startTime, setStartTime] = React.useState("09:00")
-  const [pickupArrivalTime, setPickupArrivalTime] = React.useState("")
+  const [pickupArrivalTime, setPickupArrivalTime] = React.useState("09:00")
   const [endDate, setEndDate] = React.useState("")
-  const [endTime, setEndTime] = React.useState("")
+  const [endTime, setEndTime] = React.useState("17:00")
   const [syncEndTime, setSyncEndTime] = React.useState(true)
 
   // ATA engine state
@@ -1236,10 +1257,14 @@ export function BookingPanel({
       }
     }
     return true;
-  }, [pickupLoc, dropoffLoc, serviceMode, startDate, startTime, tripType, endTime, roundTripMode, endDate, multiDayStore])
+  }, [pickupLoc, dropoffLoc, serviceMode, startDate, startTime, tripType, endTime, roundTripMode, endDate, multiDayStore, passengerInput, shuttleVehicleInput])
 
   const missingFields = React.useMemo(() => {
     const missing: string[] = []
+    const activePaxRaw = (tripType === 'shuttle' ? shuttleVehicleInput : passengerInput).trim()
+    if (!activePaxRaw || isNaN(parseInt(activePaxRaw, 10)) || parseInt(activePaxRaw, 10) < 1) {
+      missing.push("passengers")
+    }
 
     if (tripType === 'multi-day' || (tripType === 'roundtrip' && roundTripMode === 'transfer')) {
        const activeDay = multiDayStore[activeDayIdx]
@@ -1269,7 +1294,30 @@ export function BookingPanel({
       }
     }
     return missing
-  }, [pickupLoc, dropoffLoc, serviceMode, startDate, startTime, tripType, endTime, roundTripMode, endDate, multiDayStore, activeDayIdx])
+  }, [pickupLoc, dropoffLoc, serviceMode, startDate, startTime, tripType, endTime, roundTripMode, endDate, multiDayStore, activeDayIdx, passengerInput, shuttleVehicleInput, passengers, shuttleVehicles])
+
+  const hasEnteredValidPax = React.useMemo(() => {
+    const raw = (tripType === 'shuttle' ? shuttleVehicleInput : passengerInput).trim()
+    const num = parseInt(raw, 10)
+    return raw !== '' && !isNaN(num) && num >= 1
+  }, [tripType, shuttleVehicleInput, passengerInput])
+
+  const hasSelectedValidDate = React.useMemo(() => {
+    const d = multiDayStore.length > 0 ? multiDayStore[activeDayIdx]?.dateStr : startDate
+    return Boolean(d)
+  }, [multiDayStore, activeDayIdx, startDate])
+
+  const hasSelectedValidStartTime = React.useMemo(() => {
+    if (serviceMode !== 'scheduled') return true
+    const t = tripType === 'one-way' ? startTime : (multiDayStore[activeDayIdx]?.startTime || startTime)
+    return Boolean(t)
+  }, [serviceMode, tripType, startTime, multiDayStore, activeDayIdx])
+
+  const isItineraryLocked = !hasEnteredValidPax || !hasSelectedValidDate || !hasSelectedValidStartTime
+
+  React.useEffect(() => {
+    onItineraryLockedChange?.(isItineraryLocked)
+  }, [isItineraryLocked, onItineraryLockedChange])
 
   // Sync stops to parent (and to the map) whenever the list changes
   React.useEffect(() => { onStopsChange?.(stops) }, [stops])
@@ -1383,8 +1431,15 @@ export function BookingPanel({
         })
         .catch(() => {})
         .finally(() => {
-          if (!hasSavedDraft) {
-            detectLocation();
+          if (!hasSavedDraft && navigator.geolocation) {
+            // Detect connected coordinates for the map preview without pre-filling the locked itinerary
+            navigator.geolocation.getCurrentPosition(
+              (pos) => {
+                onUserLocationDetected?.({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+              },
+              () => {},
+              { timeout: 5000, maximumAge: 60000 }
+            );
           }
         });
     }
@@ -1752,10 +1807,12 @@ export function BookingPanel({
                   onStopsChange?.([])
                   setMultiDayStore([])
                   onMultiDayStoreChange?.([])
+                  setPassengerInput("")
+                  setShuttleVehicleInput("")
                   setStartDate("")
                   setStartTime("09:00")
                   setEndDate("")
-                  setEndTime("")
+                  setEndTime("17:00")
                   setRouteDistance(null)
                   setRouteDuration(null)
                   setRoutePolyline(null)
@@ -2431,12 +2488,19 @@ export function BookingPanel({
                     {/* ── Redesigned Passenger / Shuttle Vehicles Field ── */}
                     <div style={{ minWidth: 0 }}>
                       <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', display: 'block', marginBottom: '5px' }}>
-                        {tripType === 'shuttle' ? 'Vehicles' : 'Passengers'}
+                        {tripType === 'shuttle' ? 'Vehicles' : 'Passengers'} <span style={{ color: '#ef4444' }}>*</span>
                       </label>
                       <div style={{
                         width: '100%', minWidth: 0, height: '42px', padding: '0 4px 0 8px', borderRadius: '10px',
-                        border: '1.5px solid #cbd5e1', background: 'white', boxSizing: 'border-box',
-                        display: 'flex', alignItems: 'center', justifyContent: 'space-between'
+                        border: pulseField === 'pax'
+                          ? '2px solid #2563eb'
+                          : hasEnteredValidPax
+                            ? '1.5px solid #2563eb'
+                            : '1.5px solid #cbd5e1',
+                        boxShadow: pulseField === 'pax' ? '0 0 0 3px rgba(37,99,235,0.2)' : 'none',
+                        background: 'white', boxSizing: 'border-box',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                        transition: 'all 0.2s ease'
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}>
                           {tripType === 'shuttle' ? (
@@ -2444,50 +2508,70 @@ export function BookingPanel({
                           ) : (
                             <Users style={{ width: '14px', height: '14px', color: '#64748b', marginRight: '5px', flexShrink: 0 }} />
                           )}
-                          <input className="no-spinner"
-                            type="number" min={1}
+                          <input
+                            ref={paxInputRef}
+                            className="no-spinner"
+                            type="number"
+                            min={1}
+                            placeholder="e.g. 1"
                             value={tripType === 'shuttle' ? shuttleVehicleInput : passengerInput}
                             onFocus={(e) => e.target.select()}
                             onChange={(e) => {
                               let val = e.target.value.replace(/^0+/, '');
                               if (tripType === 'shuttle') {
                                 setShuttleVehicleInput(val);
-                                const v = parseInt(val);
-                                if (!isNaN(v) && v > 0) setShuttleVehicles(v);
+                                const v = parseInt(val, 10);
+                                if (!isNaN(v) && v > 0) setShuttleVehicles(Math.min(999, v));
                               } else {
                                 setPassengerInput(val);
-                                const v = parseInt(val);
-                                if (!isNaN(v) && v > 0) setPassengers(v);
+                                const v = parseInt(val, 10);
+                                if (!isNaN(v) && v > 0) setPassengers(Math.min(999, v));
                               }
                             }}
                             onBlur={(e) => {
-                              const v = Math.max(1, parseInt(e.target.value) || 1);
+                              const raw = e.target.value.trim();
+                              if (!raw) return;
+                              const v = Math.min(999, Math.max(1, parseInt(raw, 10) || 1));
                               if (tripType === 'shuttle') {
                                 setShuttleVehicles(v); setShuttleVehicleInput(String(v));
                               } else {
                                 setPassengers(v); setPassengerInput(String(v));
                               }
                             }}
-                            style={{ width: '32px', border: 'none', outline: 'none', fontSize: '14px', fontWeight: 700, color: 'inherit', background: 'transparent', textAlign: 'center' }}
+                            style={{ width: '44px', border: 'none', outline: 'none', fontSize: '13px', fontWeight: 700, color: 'inherit', background: 'transparent', textAlign: 'center' }}
                           />
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
                           <button
+                            type="button"
                             onClick={() => {
                               if (tripType === 'shuttle') {
-                                const n = Math.max(1, shuttleVehicles - 1); setShuttleVehicles(n); setShuttleVehicleInput(String(n));
+                                const raw = shuttleVehicleInput.trim();
+                                if (!raw) return;
+                                const cur = parseInt(raw, 10) || 1;
+                                if (cur <= 1) { setShuttleVehicleInput(''); setShuttleVehicles(1); }
+                                else { const n = cur - 1; setShuttleVehicles(n); setShuttleVehicleInput(String(n)); }
                               } else {
-                                const n = Math.max(1, passengers - 1); setPassengers(n); setPassengerInput(String(n));
+                                const raw = passengerInput.trim();
+                                if (!raw) return;
+                                const cur = parseInt(raw, 10) || 1;
+                                if (cur <= 1) { setPassengerInput(''); setPassengers(1); }
+                                else { const n = cur - 1; setPassengers(n); setPassengerInput(String(n)); }
                               }
                             }}
                             style={{ width: '22px', height: '22px', borderRadius: '50%', background: '#f1f5f9', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#475569', fontSize: '15px', lineHeight: 1, fontWeight: 400 }}
                           >−</button>
                           <button
+                            type="button"
                             onClick={() => {
                               if (tripType === 'shuttle') {
-                                const n = Math.min(999, shuttleVehicles + 1); setShuttleVehicles(n); setShuttleVehicleInput(String(n));
+                                const cur = shuttleVehicleInput.trim() ? (parseInt(shuttleVehicleInput, 10) || 0) : 0;
+                                const n = Math.min(999, cur + 1);
+                                setShuttleVehicles(n); setShuttleVehicleInput(String(n));
                               } else {
-                                const n = Math.min(999, passengers + 1); setPassengers(n); setPassengerInput(String(n));
+                                const cur = passengerInput.trim() ? (parseInt(passengerInput, 10) || 0) : 0;
+                                const n = Math.min(999, cur + 1);
+                                setPassengers(n); setPassengerInput(String(n));
                               }
                             }}
                             style={{ width: '22px', height: '22px', borderRadius: '50%', background: '#f1f5f9', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#475569', fontSize: '15px', lineHeight: 1, fontWeight: 400 }}
@@ -2497,17 +2581,24 @@ export function BookingPanel({
                     </div>
                     <div style={{ minWidth: 0 }}>
                       <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', display: 'block', marginBottom: '5px' }}>
-                        {(!showReturn && !isShuttle) ? 'Start Date' : 'Dates'}
+                        {(!showReturn && !isShuttle) ? 'Start Date' : 'Dates'} <span style={{ color: '#ef4444' }}>*</span>
                       </label>
                       <div style={{ position: 'relative', minWidth: 0 }}>
-                        <Popover>
+                        <Popover open={isDatePopoverOpen} onOpenChange={setIsDatePopoverOpen}>
                           <PopoverTrigger
                             style={{
                               width: '100%', minWidth: 0, height: '42px', padding: '0 26px 0 10px', borderRadius: '10px',
-                              border: missingFields.includes('date') ? '1.5px solid #ef4444' : `1.5px solid ${startDate ? '#2563eb' : '#cbd5e1'}`, fontSize: '13px',
+                              border: pulseField === 'date'
+                                ? '2px solid #2563eb'
+                                : missingFields.includes('date') && hasEnteredValidPax
+                                  ? '1.5px solid #cbd5e1'
+                                  : `1.5px solid ${startDate ? '#2563eb' : '#cbd5e1'}`,
+                              boxShadow: pulseField === 'date' ? '0 0 0 3px rgba(37,99,235,0.2)' : 'none',
+                              fontSize: '13px',
                               fontWeight: 700, background: 'white', boxSizing: 'border-box', color: startDate ? '#0f172a' : '#94a3b8',
                               display: 'flex', alignItems: 'center', justifyContent: 'flex-start', cursor: 'pointer', outline: 'none',
-                              overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis'
+                              overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
+                              transition: 'all 0.2s ease'
                             }}
                           >
                             <CalendarDays style={{ width: '15px', height: '15px', marginRight: '6px', color: startDate ? '#2563eb' : '#94a3b8', flexShrink: 0 }} />
@@ -2526,20 +2617,24 @@ export function BookingPanel({
                                 if (!date) return;
                                 const newDate = format(date, 'yyyy-MM-dd');
 
-                                let finalTime = startTime;
+                                let finalTime = startTime || '09:00';
                                 if (newDate === today) {
-                                  const now = new Date();
-                                  const hh = now.getHours().toString().padStart(2, '0');
-                                  const mm = now.getMinutes().toString().padStart(2, '0');
-                                  finalTime = `${hh}:${mm}`;
+                                  const minReasonable = computeReasonableStartTime(newDate, today, 3);
+                                  if (!finalTime || finalTime < minReasonable) {
+                                    finalTime = minReasonable;
+                                  }
                                   setStartTime(finalTime);
                                   setPickupArrivalTime(finalTime);
+                                } else if (!startTime) {
+                                  finalTime = '09:00';
+                                  setStartTime('09:00');
+                                  setPickupArrivalTime('09:00');
                                 }
 
                                 if (multiDayStore.length > 0) {
                                   setMultiDayStore(prev => prev.map((item, idx) => {
                                     if (idx === activeDayIdx) {
-                                      return { ...item, dateStr: newDate, startTime: newDate === today ? finalTime : item.startTime };
+                                      return { ...item, dateStr: newDate, startTime: newDate === today ? finalTime : (item.startTime || '09:00') };
                                     }
                                     return item;
                                   }));
@@ -2549,6 +2644,7 @@ export function BookingPanel({
                                   setStartDate(newDate);
                                   setEndDate(newDate);
                                 }
+                                setIsDatePopoverOpen(false);
                               }}
                               disabled={(date) => {
                                 const todayDate = new Date();
@@ -2591,6 +2687,23 @@ export function BookingPanel({
                                 setStartDate(newStart);
                                 setEndDate(newEnd);
 
+                                let resolvedDay0Start = startTime || '09:00';
+                                if (newStart === today) {
+                                  const minReasonable = computeReasonableStartTime(newStart, today, 3);
+                                  if (resolvedDay0Start < minReasonable) {
+                                    resolvedDay0Start = minReasonable;
+                                    setStartTime(minReasonable);
+                                    setPickupArrivalTime(minReasonable);
+                                  }
+                                }
+                                let resolvedDay0End = endTime || '17:00';
+                                if (resolvedDay0End <= resolvedDay0Start) {
+                                  const [sh, sm] = resolvedDay0Start.split(':').map(Number);
+                                  const endMins = Math.min(23 * 60 + 45, (sh * 60 + sm) + 240);
+                                  resolvedDay0End = `${String(Math.floor(endMins / 60)).padStart(2, '0')}:${String(endMins % 60).padStart(2, '0')}`;
+                                  setEndTime(resolvedDay0End);
+                                }
+
                                 setMultiDayStore(prev => {
                                   return sortedDates.map((d, i) => {
                                     const dateStr = format(d, 'yyyy-MM-dd');
@@ -2600,8 +2713,8 @@ export function BookingPanel({
                                     const prevDay = prev.length > 0 ? prev[prev.length - 1] : null;
                                     return {
                                       dateStr,
-                                      startTime: i === 0 ? (startTime || '09:00') : (prevDay?.startTime || '09:00'),
-                                      endTime: i === 0 ? (endTime || '') : '',
+                                      startTime: i === 0 ? resolvedDay0Start : (prevDay?.startTime || '09:00'),
+                                      endTime: i === 0 ? resolvedDay0End : '17:00',
                                       pickupValue: prevDay?.dropoffValue || '',
                                       pickupLoc: prevDay?.dropoffLoc || null,
                                       dropoffValue: '',
@@ -2642,7 +2755,7 @@ export function BookingPanel({
                     {tripType === 'one-way' && (
                       <div style={{ minWidth: 0 }}>
                         <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
-                          <span>Start Time</span>
+                          <span>Start Time <span style={{ color: '#ef4444' }}>*</span></span>
                         </label>
                         {(() => {
                           const _now = new Date();
@@ -3008,17 +3121,53 @@ export function BookingPanel({
                 )}
 
                 {(() => {
-                  const isLocationLocked = false;
+                  const isLocationLocked = isItineraryLocked;
+                  const lockPromptText = !hasEnteredValidPax
+                    ? (tripType === 'shuttle' ? 'Please select Vehicles & Date first' : 'Please select Passengers & Date first')
+                    : !hasSelectedValidDate
+                      ? 'Please select Date & Start Time first'
+                      : 'Please select Start Time first';
                   return (
-                    <div className="loc-card" style={{ opacity: 1, transition: 'opacity 0.2s' }}>
+                    <div className="loc-card" style={{ opacity: isLocationLocked ? 0.65 : 1, transition: 'opacity 0.2s' }}>
+                      {isLocationLocked && (
+                        <div
+                          onClick={() => {
+                            if (!hasEnteredValidPax) {
+                              setPulseField('pax');
+                              paxInputRef.current?.focus();
+                              setTimeout(() => setPulseField(null), 900);
+                            } else if (!hasSelectedValidDate) {
+                              setPulseField('date');
+                              setIsDatePopoverOpen(true);
+                              setTimeout(() => setPulseField(null), 900);
+                            }
+                          }}
+                          title={lockPromptText}
+                          style={{
+                            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10,
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            background: 'rgba(255, 255, 255, 0.45)', backdropFilter: 'blur(2px)', borderRadius: '20px',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          <div style={{
+                            background: '#1e293b', color: 'white', padding: '8px 18px', borderRadius: '20px',
+                            fontSize: '12px', fontWeight: 700, boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
+                            display: 'flex', alignItems: 'center', gap: '8px', animation: 'fadeIn 0.25s ease'
+                          }}>
+                            <span style={{ fontSize: '14px' }}>🔒</span>
+                            {lockPromptText}
+                          </div>
+                        </div>
+                      )}
                   {/* ── PICKUP ROW ── */}
-                  <div style={{ padding: '6px 0 0' }}>
-                    <div className="loc-row" style={{ borderBottom: missingFields.includes('pickup') ? '1.5px solid #ef4444' : undefined }}>
+                  <div style={{ padding: '6px 0 0', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
+                    <div className="loc-row" style={{ borderBottom: missingFields.includes('pickup') && !isLocationLocked ? '1.5px solid #ef4444' : undefined }}>
                       <div className="loc-dot-pickup" />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <LocationSearchInput
                           key={`pickup-${activeDayIdx}`}
-                          hasError={missingFields.includes('pickup')}
+                          hasError={missingFields.includes('pickup') && !isLocationLocked}
                           disabled={isLocationLocked}
                           placeholder="Start Location"
                           value={pickupValue}
@@ -3278,8 +3427,8 @@ export function BookingPanel({
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <LocationSearchInput
                         key={`dropoff-${activeDayIdx}`}
-                        hasError={missingFields.includes('dropoff') || missingFields.includes('same-location')}
-                        disabled={false}
+                        hasError={(missingFields.includes('dropoff') || missingFields.includes('same-location')) && !isLocationLocked}
+                        disabled={isLocationLocked || !pickupLoc}
                         placeholder="Destination Location"
                         value={dropoffValue}
                         showLocateMe={tripType !== 'one-way'}

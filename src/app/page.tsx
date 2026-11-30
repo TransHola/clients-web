@@ -28,6 +28,7 @@ export default function Home() {
     }
   })
   const [bookingStep, setBookingStep] = React.useState<"search" | "quotation" | "timeline">("search")
+  const [isItineraryLocked, setIsItineraryLocked] = React.useState<boolean>(true)
   const [selectedQuote, setSelectedQuote] = React.useState<any | null>(null)
   const [tripType, setTripType] = React.useState<string>("oneway")
   const [shuttleVehicles, setShuttleVehicles] = React.useState<number>(1)
@@ -161,6 +162,7 @@ export default function Home() {
               onDistanceUnitChange={setDistanceUnit}
               onMultiDayStoreChange={setMultiDayStore}
               onAreaContextChange={setConnectedArea}
+              onItineraryLockedChange={setIsItineraryLocked}
             />
           </div>
         </div>
@@ -185,7 +187,7 @@ export default function Home() {
               onDropoffMoved={handleDropoffMoved}
               onStopMoved={handleStopMoved}
               onRestoreRoute={handleRestoreRoute}
-              pinsLocked={bookingStep === "quotation"}
+              pinsLocked={bookingStep === "quotation" || isItineraryLocked}
               isVehicleDetailsOpen={!!selectedQuote}
             />
           </div>
