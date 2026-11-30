@@ -810,7 +810,9 @@ export function BookingPanel({
   const [pickupArrivalTime, setPickupArrivalTime] = React.useState("09:00")
   const [endDate, setEndDate] = React.useState("")
   const [endTime, setEndTime] = React.useState("17:00")
-  const [syncEndTime, setSyncEndTime] = React.useState(true)
+  // Default = false (All Selected Hours honored, with waiting time automatically split across stops!)
+  const [syncEndTime, setSyncEndTime] = React.useState(false)
+  const [proactiveTimingNotice, setProactiveTimingNotice] = React.useState<string>("")
 
   // ATA engine state
   const [routeDuration, setRouteDuration] = React.useState<number | null>(null) // seconds
@@ -832,7 +834,7 @@ export function BookingPanel({
   const [dropoffWaitUnit, setDropoffWaitUnit] = React.useState<'min' | 'hr'>('min')
   const [isDropoffWaitCustom, setIsDropoffWaitCustom] = React.useState(false)
   const [userConfirmedExtendedStandby, setUserConfirmedExtendedStandby] = React.useState(false)
-  type StopEntry = { id: string; address: string; loc: any; stopDurationMin: number; waitConfirmed?: boolean }
+  type StopEntry = { id: string; address: string; loc: any; stopDurationMin: number; waitConfirmed?: boolean; isManualWait?: boolean }
   const [stops, setStops] = React.useState<StopEntry[]>([])
   const [stopDurationUnit, setStopDurationUnit] = React.useState<Record<string, 'min' | 'hr'>>({}) // per-stop unit toggle
 
@@ -1224,8 +1226,24 @@ export function BookingPanel({
     );
   }, [startDate, tripType, activeDayIdx, multiDayStore]);
 
-  const addStop = () => setStops(prev => [...prev, { id: Date.now().toString(), address: '', loc: null, stopDurationMin: Math.max(30, smartGroupWaitThresholds.minStop), waitConfirmed: false }])
-  const removeStop = (id: string) => setStops(prev => prev.filter(s => s.id !== id))
+  const addStop = () => {
+    setProactiveTimingNotice("")
+    setStops(prev => [
+      ...prev,
+      {
+        id: Date.now().toString(),
+        address: '',
+        loc: null,
+        stopDurationMin: Math.max(30, smartGroupWaitThresholds.minStop),
+        waitConfirmed: true,
+        isManualWait: false,
+      },
+    ])
+  }
+  const removeStop = (id: string) => {
+    setProactiveTimingNotice("")
+    setStops(prev => prev.filter(s => s.id !== id))
+  }
   const updateStop = (id: string, updates: any) => setStops(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s))
 
   React.useEffect(() => {
@@ -1479,7 +1497,16 @@ export function BookingPanel({
       dropoffLoc?.coordinate
     ].filter(Boolean)
 
-    if (tripType === 'roundtrip' && roundTripMode === 'continuous' && waypoints.length >= 2) {
+    const isLoopSameOriginDest = Boolean(
+      pickupLoc?.coordinate &&
+      dropoffLoc?.coordinate &&
+      ((Math.abs(Number(pickupLoc.coordinate.lat) - Number(dropoffLoc.coordinate.lat)) < 0.0012 &&
+        Math.abs(Number(pickupLoc.coordinate.lon) - Number(dropoffLoc.coordinate.lon)) < 0.0012) ||
+        (String(pickupLoc.address || '').trim().length > 3 &&
+          String(pickupLoc.address || '').trim().toLowerCase() === String(dropoffLoc.address || '').trim().toLowerCase()))
+    )
+
+    if (tripType === 'roundtrip' && roundTripMode === 'continuous' && waypoints.length >= 2 && !isLoopSameOriginDest) {
       waypoints.push(pickupLoc?.coordinate)
     }
 
@@ -1596,9 +1623,224 @@ export function BookingPanel({
     compute()
   }, [tripType, pickupLoc, dropoffLoc, stops, pickupWaitMin, dropoffWaitMin])
 
-  // 3. ATA date/time: for one-way = pure auto; for roundtrip = suggested (editable)
+  const formatHumanWaitLabel = React.useCallback((mins: number) => {
+    const safe = Math.max(0, Math.round(mins))
+    if (safe >= 60) {
+      const h = Math.floor(safe / 60)
+      const m = safe % 60
+      return m > 0 ? `${h}h ${m}m` : `${h} hr`
+    }
+    return `${safe}m`
+  }, [])
+
+  const isSamePickupAndDropoff = React.useMemo(() => {
+    if (!pickupLoc?.coordinate || !dropoffLoc?.coordinate) return false
+    const dLat = Math.abs(Number(pickupLoc.coordinate.lat) - Number(dropoffLoc.coordinate.lat))
+    const dLon = Math.abs(Number(pickupLoc.coordinate.lon) - Number(dropoffLoc.coordinate.lon))
+    if (dLat < 0.0012 && dLon < 0.0012) return true
+    const a = String(pickupLoc.address || '').trim().toLowerCase()
+    const b = String(dropoffLoc.address || '').trim().toLowerCase()
+    return a.length > 3 && a === b
+  }, [pickupLoc, dropoffLoc])
+
+  // Computes total buffered driving minutes + identifies activity wait targets
+  const computeCharterTimingBreakdown = React.useCallback((
+    customStops = stops,
+    customDropoffWait = dropoffWaitMin,
+    customDropoffManual = isDropoffWaitCustom
+  ) => {
+    const totalDriveSec = Math.ceil((routeDuration || 0) * 1.15)
+    const totalDriveMins = Math.ceil(totalDriveSec / 60)
+    const validStopList = customStops.filter(s => Boolean(s.loc || (s.address && s.address.trim().length >= 2)))
+    // Dropoff is an activity dwell stop ONLY on continuous roundtrips where Destination != Origin
+    const dropoffIsActivityTarget =
+      tripType === 'roundtrip' &&
+      roundTripMode === 'continuous' &&
+      Boolean(dropoffLoc) &&
+      !isSamePickupAndDropoff
+
+    const minS = smartGroupWaitThresholds.minStop
+    const minD = smartGroupWaitThresholds.minDropoff
+
+    let currentActivityWaitMins = validStopList.reduce((acc, s) => acc + (s.stopDurationMin || minS), 0)
+    let minPossibleActivityWaitMins = validStopList.reduce((acc, s) => acc + (s.isManualWait ? (s.stopDurationMin || minS) : minS), 0)
+    let pureMinBaselineActivityMins = validStopList.length * minS
+
+    if (dropoffIsActivityTarget) {
+      currentActivityWaitMins += customDropoffWait
+      minPossibleActivityWaitMins += customDropoffManual ? customDropoffWait : minD
+      pureMinBaselineActivityMins += minD
+    }
+
+    const fixedBoardingOffloadMins = pickupWaitMin + (dropoffIsActivityTarget ? 0 : (tripType !== 'one-way' ? minD : 0))
+    const expectedTotalMins = totalDriveMins + fixedBoardingOffloadMins + currentActivityWaitMins
+    const minEnforcedTotalMins = totalDriveMins + fixedBoardingOffloadMins + minPossibleActivityWaitMins
+    const pureBaselineTotalMins = totalDriveMins + pickupWaitMin + (tripType !== 'one-way' ? minD : 0) + pureMinBaselineActivityMins
+
+    return {
+      totalDriveMins,
+      validStopList,
+      dropoffIsActivityTarget,
+      fixedBoardingOffloadMins,
+      expectedTotalMins,
+      minEnforcedTotalMins,
+      pureBaselineTotalMins,
+    }
+  }, [stops, dropoffWaitMin, isDropoffWaitCustom, routeDuration, tripType, roundTripMode, dropoffLoc, isSamePickupAndDropoff, smartGroupWaitThresholds, pickupWaitMin])
+
+  // Proactively distributes the selected Start–End window across unpinned stops (or all stops when resetAll=true)
+  const distributeSelectedWindowAcrossStops = React.useCallback((
+    targetWindowMins: number,
+    options?: {
+      nextStops?: StopEntry[]
+      nextDropoffWait?: number
+      nextDropoffManual?: boolean
+      resetAllManual?: boolean
+      announceSource?: string
+    }
+  ) => {
+    if (!routeDuration || (tripType !== 'roundtrip' && tripType !== 'multi-day')) return
+    if (tripType === 'roundtrip' && roundTripMode === 'transfer') return
+
+    const workingStops = (options?.nextStops || stops).map(s =>
+      options?.resetAllManual ? { ...s, isManualWait: false, waitConfirmed: true } : { ...s }
+    )
+    const workingDropManual = options?.resetAllManual ? false : (options?.nextDropoffManual ?? isDropoffWaitCustom)
+    let workingDropWait = options?.nextDropoffWait ?? dropoffWaitMin
+
+    const {
+      totalDriveMins,
+      dropoffIsActivityTarget,
+      fixedBoardingOffloadMins,
+    } = computeCharterTimingBreakdown(workingStops, workingDropWait, workingDropManual)
+
+    const minS = smartGroupWaitThresholds.minStop
+    const minD = smartGroupWaitThresholds.minDropoff
+
+    type DwellSlot = { kind: 'stop'; idx: number; id: string; minFloor: number; isManual: boolean; mins: number } | { kind: 'dropoff'; minFloor: number; isManual: boolean; mins: number }
+    const slots: DwellSlot[] = []
+
+    workingStops.forEach((s, idx) => {
+      if (s.loc || (s.address && s.address.trim().length >= 2)) {
+        slots.push({
+          kind: 'stop',
+          idx,
+          id: s.id,
+          minFloor: minS,
+          isManual: Boolean(s.isManualWait),
+          mins: Math.max(minS, s.stopDurationMin || minS),
+        })
+      }
+    })
+    if (dropoffIsActivityTarget) {
+      slots.push({
+        kind: 'dropoff',
+        minFloor: minD,
+        isManual: Boolean(workingDropManual),
+        mins: Math.max(minD, workingDropWait || minD),
+      })
+    }
+
+    if (slots.length === 0) return
+
+    const manualSlots = slots.filter(sl => sl.isManual)
+    const autoSlots = slots.filter(sl => !sl.isManual)
+    const manualSum = manualSlots.reduce((acc, sl) => acc + sl.mins, 0)
+    const minAutoSum = autoSlots.reduce((acc, sl) => acc + sl.minFloor, 0)
+    const availableForAuto = targetWindowMins - totalDriveMins - fixedBoardingOffloadMins - manualSum
+
+    if (autoSlots.length > 0 && availableForAuto >= minAutoSum) {
+      // Split availableForAuto evenly across autoSlots in clean 5-minute increments!
+      const rawEach = availableForAuto / autoSlots.length
+      const baseEach = Math.max(0, Math.floor(rawEach / 5) * 5)
+      let allocated = 0
+      const nextAutoMins = autoSlots.map((sl) => {
+        const val = Math.max(sl.minFloor, baseEach)
+        allocated += val
+        return val
+      })
+      let remainder = Math.max(0, Math.round((availableForAuto - allocated) / 5) * 5)
+      let cursor = 0
+      while (remainder >= 5 && nextAutoMins.length > 0) {
+        nextAutoMins[cursor % nextAutoMins.length] += 5
+        remainder -= 5
+        cursor++
+      }
+
+      let stopsChanged = Boolean(options?.nextStops || options?.resetAllManual)
+      const updatedUnitMap: Record<string, 'min' | 'hr'> = { ...stopDurationUnit }
+      const adjustedLabels: string[] = []
+
+      autoSlots.forEach((sl, aIdx) => {
+        const targetVal = Math.min(720, nextAutoMins[aIdx])
+        if (sl.kind === 'stop') {
+          if (Math.abs((workingStops[sl.idx].stopDurationMin || 0) - targetVal) >= 5 || !workingStops[sl.idx].waitConfirmed) {
+            workingStops[sl.idx] = {
+              ...workingStops[sl.idx],
+              stopDurationMin: targetVal,
+              waitConfirmed: true,
+            }
+            updatedUnitMap[sl.id] = targetVal >= 60 && targetVal % 60 === 0 ? 'hr' : 'min'
+            stopsChanged = true
+            adjustedLabels.push(`Stop #${sl.idx + 1} → ${formatHumanWaitLabel(targetVal)}`)
+          }
+        } else {
+          if (Math.abs(workingDropWait - targetVal) >= 5) {
+            workingDropWait = targetVal
+            setIsDropoffWaitCustom(false)
+            setDropoffWaitMin(targetVal)
+            setDropoffWaitUnit(targetVal >= 60 && targetVal % 60 === 0 ? 'hr' : 'min')
+            adjustedLabels.push(`Destination → ${formatHumanWaitLabel(targetVal)}`)
+          } else if (options?.resetAllManual) {
+            setIsDropoffWaitCustom(false)
+          }
+        }
+      })
+
+      if (stopsChanged) {
+        setStopDurationUnit(updatedUnitMap)
+        setStops(workingStops)
+      }
+      if (options?.announceSource && adjustedLabels.length > 0) {
+        setProactiveTimingNotice(`${options.announceSource} — auto-balanced ${adjustedLabels.join(', ')} to match your selected schedule.`)
+      } else if (options?.resetAllManual) {
+        setProactiveTimingNotice(`Waiting time split equally across ${slots.length} ${slots.length === 1 ? 'location' : 'stops'} for your full schedule.`)
+      }
+      return
+    }
+
+    // If manual edits pushed required time ABOVE selected window -> shrink any autoSlots to minFloor and proactively advance End Time!
+    let stopsChanged = Boolean(options?.nextStops)
+    autoSlots.forEach((sl) => {
+      if (sl.kind === 'stop') {
+        if (workingStops[sl.idx].stopDurationMin !== sl.minFloor) {
+          workingStops[sl.idx] = { ...workingStops[sl.idx], stopDurationMin: sl.minFloor, waitConfirmed: true }
+          stopsChanged = true
+        }
+      } else if (workingDropWait !== sl.minFloor) {
+        workingDropWait = sl.minFloor
+        setDropoffWaitMin(sl.minFloor)
+      }
+    })
+    if (stopsChanged) setStops(workingStops)
+
+    const requiredTotalMins = totalDriveMins + fixedBoardingOffloadMins + manualSum + minAutoSum
+    if (requiredTotalMins > targetWindowMins + 2 && startTime) {
+      const [sH, sM] = startTime.split(':').map(Number)
+      const startTotal = (sH || 0) * 60 + (sM || 0)
+      const snappedEndMins = Math.min(1425, Math.ceil((startTotal + requiredTotalMins) / 15) * 15)
+      const nextEndStr = `${String(Math.floor(snappedEndMins / 60)).padStart(2, '0')}:${String(snappedEndMins % 60).padStart(2, '0')}`
+      setEndTime(nextEndStr)
+      setAtaAutoFixed(true)
+      setProactiveTimingNotice(`End Time updated to ${formatTimeStr(nextEndStr)} because your route & stop waits require ${formatHumanWaitLabel(requiredTotalMins)}.`)
+    }
+  }, [routeDuration, tripType, roundTripMode, stops, isDropoffWaitCustom, dropoffWaitMin, computeCharterTimingBreakdown, smartGroupWaitThresholds, stopDurationUnit, formatHumanWaitLabel, startTime])
+
+  // 3. Proactive Schedule & Auto-Split Engine:
+  // - Default (syncEndTime = false): Honors all selected hours, auto-splits waiting time across unpinned stops, and ONLY forces End Time when selected window < minimum required route + waits!
+  // - Optional (syncEndTime = true): Dynamically matches End Time to route + current stop waits.
   React.useEffect(() => {
-    if (tripType === 'shuttle') return // shuttle handles its own timing
+    if (tripType === 'shuttle') return
     const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate
     if (!activeDate || !startTime || !routeDuration) {
       setAtaDate('')
@@ -1606,72 +1848,95 @@ export function BookingPanel({
       return
     }
 
-    // Calculate total duration including all wait times
-    let totalWaitSec = pickupWaitMin * 60;
-    for (const stop of stops) {
-      totalWaitSec += (stop.stopDurationMin || 0) * 60;
-    }
+    const {
+      expectedTotalMins,
+      minEnforcedTotalMins,
+    } = computeCharterTimingBreakdown()
 
-    let outboundDuration = routeDuration;
-    if (tripType === 'roundtrip' && roundTripMode === 'continuous' && routeLegs?.length && routeLegs.length > 1) {
-      outboundDuration = routeLegs.slice(0, -1).reduce((sum, l) => sum + l.duration, 0);
-    }
-    const smartDuration = Math.ceil(outboundDuration * 1.15) + totalWaitSec // 15% traffic buffer
-
-    // Physical Baseline: Arrival time at destination is simply the drive duration + waits
-    const baseTripSec = smartDuration;
-    const ata = addSecondsToDatetime(activeDate, startTime, baseTripSec)
-
-    // We store the ABSOLUTE physical driving minimum as ataDate/ataTime in state
+    const ata = addSecondsToDatetime(activeDate, startTime, expectedTotalMins * 60)
     setAtaDate(ata.date)
     setAtaTime(ata.time)
 
     if (tripType === 'one-way') {
-      // One Way: strictly fixed to destination arrival
-      // We do not set endDate to ata.date because it would forcefully
-      // override user input when they try to create a Multi-Day trip, and it 
-      // falsely creates multi-day trips if the drive arrives past midnight.
       setAtaAutoFixed(false)
-    } else if (tripType === 'roundtrip' || tripType === 'multi-day') {
-      let returnTripSec = 0;
-      if (tripType === 'roundtrip') {
-        const returnDuration = (roundTripMode === 'continuous' && routeLegs?.length)
-          ? routeLegs[routeLegs.length - 1].duration
-          : routeDuration;
-        returnTripSec = Math.ceil(returnDuration * 1.15);
-      }
-
-      // For roundtrip, minimum trip completion is Arrival + Dropoff Wait Time + Return Trip Sec (snapped to 15m slot)
-      const rawMinReturn = tripType === 'roundtrip'
-        ? addSecondsToDatetime(ata.date, ata.time, dropoffWaitMin * 60 + returnTripSec)
-        : ata;
-      const [mrH, mrM] = (rawMinReturn.time || '09:00').split(':').map(Number);
-      const roundedMrMins = Math.min(1425, Math.ceil(((mrH || 0) * 60 + (mrM || 0)) / 15) * 15);
-      const minReturn = {
-        date: rawMinReturn.date,
-        time: `${String(Math.floor(roundedMrMins / 60)).padStart(2, '0')}:${String(roundedMrMins % 60).padStart(2, '0')}`,
-      };
-
-      const targetDate = tripType === 'multi-day' ? activeDate : endDate;
-      if (!targetDate || !endTime || isEndBeforeAta(targetDate, endTime, minReturn.date, minReturn.time)) {
-        const hadExplicitShortEnd = Boolean(endTime && targetDate);
-        if (tripType !== 'multi-day') {
-          setEndDate(minReturn.date);
-        }
-        setEndTime(minReturn.time);
-        setUserConfirmedExtendedStandby(false);
-        setAtaAutoFixed(hadExplicitShortEnd);
-      } else if (syncEndTime && !userConfirmedExtendedStandby && (endTime !== minReturn.time || (tripType !== 'multi-day' && endDate !== minReturn.date))) {
-        if (tripType !== 'multi-day') {
-          setEndDate(minReturn.date);
-        }
-        setEndTime(minReturn.time);
-        setAtaAutoFixed(false);
-      } else {
-        setAtaAutoFixed(false);
-      }
+      return
     }
-  }, [startDate, startTime, routeDuration, tripType, endDate, endTime, stops, pickupWaitMin, dropoffWaitMin, activeDayIdx, multiDayStore, roundTripMode, routeLegs, syncEndTime, userConfirmedExtendedStandby])
+
+    if (tripType === 'roundtrip' || tripType === 'multi-day') {
+      if (tripType === 'roundtrip' && roundTripMode === 'transfer') {
+        setAtaAutoFixed(false)
+        return
+      }
+
+      const [sH, sM] = startTime.split(':').map(Number)
+      const startMins = (sH || 0) * 60 + (sM || 0)
+
+      // Earliest physically possible End Time (if auto-managed stops compress to their group safety floor)
+      const rawForcedEnd = addSecondsToDatetime(activeDate, startTime, minEnforcedTotalMins * 60)
+      const [feH, feM] = (rawForcedEnd.time || '09:00').split(':').map(Number)
+      const roundedForcedMins = Math.min(1425, Math.ceil(((feH || 0) * 60 + (feM || 0)) / 15) * 15)
+      const minForcedReturn = {
+        date: rawForcedEnd.date,
+        time: `${String(Math.floor(roundedForcedMins / 60)).padStart(2, '0')}:${String(roundedForcedMins % 60).padStart(2, '0')}`,
+      }
+
+      // Matched End Time (using current stop waits)
+      const rawMatchedEnd = addSecondsToDatetime(activeDate, startTime, expectedTotalMins * 60)
+      const [meH, meM] = (rawMatchedEnd.time || '09:00').split(':').map(Number)
+      const roundedMatchedMins = Math.min(1425, Math.ceil(((meH || 0) * 60 + (meM || 0)) / 15) * 15)
+      const matchedReturn = {
+        date: rawMatchedEnd.date,
+        time: `${String(Math.floor(roundedMatchedMins / 60)).padStart(2, '0')}:${String(roundedMatchedMins % 60).padStart(2, '0')}`,
+      }
+
+      const targetDate = tripType === 'multi-day' ? activeDate : (endDate || activeDate)
+      if (!endDate && tripType !== 'multi-day') {
+        setEndDate(activeDate)
+      }
+
+      // 1. ONLY FORCE when user's selected schedule is SHORTER than physical route + minimum/manual stop waits!
+      if (!endTime || isEndBeforeAta(targetDate, endTime, minForcedReturn.date, minForcedReturn.time)) {
+        const hadExplicitShortEnd = Boolean(endTime)
+        if (tripType !== 'multi-day') setEndDate(minForcedReturn.date)
+        setEndTime(minForcedReturn.time)
+        setAtaAutoFixed(hadExplicitShortEnd)
+        return
+      }
+
+      // 2. Optional Mode: Match Route + Waiting Time
+      if (syncEndTime) {
+        if (endTime !== matchedReturn.time || (tripType !== 'multi-day' && endDate !== matchedReturn.date)) {
+          if (tripType !== 'multi-day') setEndDate(matchedReturn.date)
+          setEndTime(matchedReturn.time)
+        }
+        setAtaAutoFixed(false)
+        return
+      }
+
+      // 3. Default Mode: Honor All Selected Hours & Auto-Split Waiting Time Across Stops!
+      setAtaAutoFixed(false)
+      const [eH, eM] = endTime.split(':').map(Number)
+      let endMins = (eH || 0) * 60 + (eM || 0)
+      if (endMins < startMins) endMins += 1440
+      const selectedWindowMins = Math.max(0, endMins - startMins)
+      distributeSelectedWindowAcrossStops(selectedWindowMins)
+    }
+  }, [
+    startDate,
+    startTime,
+    endDate,
+    endTime,
+    routeDuration,
+    tripType,
+    roundTripMode,
+    syncEndTime,
+    stops.length,
+    stops.map(s => `${s.id}:${Boolean(s.loc || (s.address && s.address.trim().length >= 2))}:${s.isManualWait ? s.stopDurationMin : 'auto'}`).join('|'),
+    pickupWaitMin,
+    isDropoffWaitCustom ? dropoffWaitMin : 'auto-drop',
+    isSamePickupAndDropoff,
+    activeDayIdx,
+  ])
 
   // 4. Initialize & enforce Shuttle minimum finish time boundary
   React.useEffect(() => {
@@ -1706,49 +1971,39 @@ export function BookingPanel({
   }, [tripType, startDate, startTime, endTime, shuttleTotalSec, activeDayIdx, multiDayStore, shuttleVehicles, shuttleStaggered, manualShuttleInterval, shuttleReturnSec])
 
   const handleEndChange = (newDate: string, newTime: string) => {
-    let finalDate = newDate || endDate
+    const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate
+    let finalDate = newDate || endDate || activeDate
     let finalTime = newTime || endTime
     let forced = false
 
-    if ((tripType === 'roundtrip' || tripType === 'multi-day') && ataDate && ataTime) {
-      let returnTripSec = 0;
-      if (tripType === 'roundtrip') {
-        const returnDuration = (roundTripMode === 'continuous' && routeLegs?.length)
-          ? routeLegs[routeLegs.length - 1].duration
-          : (routeDuration || 0);
-        returnTripSec = Math.ceil(returnDuration * 1.15);
+    if ((tripType === 'roundtrip' || tripType === 'multi-day') && routeDuration && startTime && activeDate) {
+      const { minEnforcedTotalMins } = computeCharterTimingBreakdown()
+      const rawForcedEnd = addSecondsToDatetime(activeDate, startTime, minEnforcedTotalMins * 60)
+      const [feH, feM] = (rawForcedEnd.time || '09:00').split(':').map(Number)
+      const roundedForcedMins = Math.min(1425, Math.ceil(((feH || 0) * 60 + (feM || 0)) / 15) * 15)
+      const minForcedReturn = {
+        date: rawForcedEnd.date,
+        time: `${String(Math.floor(roundedForcedMins / 60)).padStart(2, '0')}:${String(roundedForcedMins % 60).padStart(2, '0')}`,
       }
 
-      const rawMinReturn = tripType === 'roundtrip'
-        ? addSecondsToDatetime(ataDate, ataTime, dropoffWaitMin * 60 + returnTripSec)
-        : { date: ataDate || startDate || today, time: ataTime || '00:00' };
-      const [mrH, mrM] = (rawMinReturn.time || '09:00').split(':').map(Number);
-      const roundedMrMins = Math.min(1425, Math.ceil(((mrH || 0) * 60 + (mrM || 0)) / 15) * 15);
-      const minReturn = {
-        date: rawMinReturn.date,
-        time: `${String(Math.floor(roundedMrMins / 60)).padStart(2, '0')}:${String(roundedMrMins % 60).padStart(2, '0')}`,
-      };
-
-      const targetDate = tripType === 'multi-day' ? (multiDayStore[activeDayIdx]?.dateStr || startDate) : finalDate;
-      if (isEndBeforeAta(targetDate, finalTime, minReturn.date, minReturn.time)) {
-        if (tripType !== 'multi-day') {
-          finalDate = minReturn.date;
-          finalTime = minReturn.time;
-          forced = true;
-        } else {
-          finalTime = minReturn.time;
-          forced = true;
-        }
-        setUserConfirmedExtendedStandby(false);
+      const targetDate = tripType === 'multi-day' ? activeDate : finalDate
+      // ONLY force if user tries to select LESS time than minimum route + safety/manual waits!
+      if (isEndBeforeAta(targetDate, finalTime, minForcedReturn.date, minForcedReturn.time)) {
+        if (tripType !== 'multi-day') finalDate = minForcedReturn.date
+        finalTime = minForcedReturn.time
+        forced = true
+        setProactiveTimingNotice(`Minimum schedule is ${formatTimeStr(minForcedReturn.time)} to complete your route & stop waits.`)
       } else {
-        // User selected an End Time at or above expected route completion: pause auto-shrink and show Heads-Up choice
-        setSyncEndTime(false);
-        setUserConfirmedExtendedStandby(false);
+        // User chose a valid End Time: keep All Selected Hours active & auto-split across stops!
+        setSyncEndTime(false)
+        setProactiveTimingNotice("")
+        const [sH, sM] = startTime.split(':').map(Number)
+        const [eH, eM] = finalTime.split(':').map(Number)
+        let selWindow = ((eH || 0) * 60 + (eM || 0)) - ((sH || 0) * 60 + (sM || 0))
+        if (selWindow < 0) selWindow += 1440
+        distributeSelectedWindowAcrossStops(selWindow)
       }
     } else if (tripType === 'shuttle' && shuttleTotalSec && startDate && startTime) {
-      const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate
-
-      // Auto-calculate end date based on end time relative to start time
       if (finalTime < startTime) {
         const nextDay = parseISO(activeDate);
         nextDay.setDate(nextDay.getDate() + 1);
@@ -3008,105 +3263,153 @@ export function BookingPanel({
                                   type="checkbox"
                                   checked={syncEndTime}
                                   onChange={(e) => {
-                                    setSyncEndTime(e.target.checked);
-                                    if (e.target.checked) setUserConfirmedExtendedStandby(false);
+                                    const checked = e.target.checked;
+                                    setSyncEndTime(checked);
+                                    setProactiveTimingNotice("");
+                                    if (!checked && startTime && endTime) {
+                                      const [sH, sM] = startTime.split(':').map(Number);
+                                      const [eH, eM] = endTime.split(':').map(Number);
+                                      let selW = ((eH || 0) * 60 + (eM || 0)) - ((sH || 0) * 60 + (sM || 0));
+                                      if (selW < 0) selW += 1440;
+                                      distributeSelectedWindowAcrossStops(selW);
+                                    }
                                   }}
                                   style={{ width: '11px', height: '11px', cursor: 'pointer', accentColor: '#2563eb' }}
                                 />
-                                <span style={{ fontSize: '10px', fontWeight: 600, color: '#64748b' }}>Sync with Route Activity timing</span>
+                                <span style={{ fontSize: '10px', fontWeight: 600, color: '#64748b' }}>Match End Time to route &amp; stop waits</span>
                               </label>
                             )}
                           </div>
                         )}
                       </div>
 
-                      {/* Smart Hourly Charter Timing Advisor & Bidirectional Heads-Up */}
+                      {/* Smart Proactive Charter Schedule & Auto-Split Stop Wait Assistant */}
                       {(() => {
                         if (!routeDuration || !startTime || !endTime || (tripType !== 'roundtrip' && tripType !== 'multi-day')) return null;
+                        if (tripType === 'roundtrip' && roundTripMode === 'transfer') return null;
                         const activeDate = multiDayStore[activeDayIdx]?.dateStr || startDate;
-                        if (!activeDate || !ataDate || !ataTime) return null;
+                        if (!activeDate) return null;
 
-                        let returnTripSec = 0;
-                        if (tripType === 'roundtrip') {
-                          const returnDuration = (roundTripMode === 'continuous' && routeLegs?.length)
-                            ? routeLegs[routeLegs.length - 1].duration
-                            : routeDuration;
-                          returnTripSec = Math.ceil(returnDuration * 1.15);
-                        }
-                        const rawMinReturn = tripType === 'roundtrip'
-                          ? addSecondsToDatetime(ataDate, ataTime, dropoffWaitMin * 60 + returnTripSec)
-                          : { date: ataDate, time: ataTime };
-                        const [mrH, mrM] = (rawMinReturn.time || '09:00').split(':').map(Number);
-                        const roundedMrMins = Math.min(1425, Math.ceil(((mrH || 0) * 60 + (mrM || 0)) / 15) * 15);
-                        const syncedEndStr = `${String(Math.floor(roundedMrMins / 60)).padStart(2, '0')}:${String(roundedMrMins % 60).padStart(2, '0')}`;
+                        const {
+                          validStopList,
+                          dropoffIsActivityTarget,
+                          expectedTotalMins,
+                          pureBaselineTotalMins,
+                        } = computeCharterTimingBreakdown();
 
                         const [sH, sM] = startTime.split(':').map(Number);
                         const [eH, eM] = endTime.split(':').map(Number);
                         const startMins = (sH || 0) * 60 + (sM || 0);
-                        const endMins = (eH || 0) * 60 + (eM || 0);
+                        let endMins = (eH || 0) * 60 + (eM || 0);
+                        if (endMins < startMins) endMins += 1440;
                         const selectedMins = Math.max(0, endMins - startMins);
-                        const expectedMins = Math.max(0, roundedMrMins - startMins);
+
+                        const roundedMatchedMins = Math.min(1425, Math.ceil((startMins + expectedTotalMins) / 15) * 15);
+                        const syncedEndStr = `${String(Math.floor(roundedMatchedMins / 60)).padStart(2, '0')}:${String(roundedMatchedMins % 60).padStart(2, '0')}`;
+
+                        const roundedMinBaselineMins = Math.min(1425, Math.ceil((startMins + pureBaselineTotalMins) / 15) * 15);
+                        const minBaselineEndStr = `${String(Math.floor(roundedMinBaselineMins / 60)).padStart(2, '0')}:${String(roundedMinBaselineMins % 60).padStart(2, '0')}`;
 
                         const minC = smartGroupWaitThresholds.minCharterHrs;
-                        const expBillableHrs = Math.max(minC, Math.ceil(Math.max(0.1, (expectedMins - 5) / 60)));
+                        const expBillableHrs = Math.max(minC, Math.ceil(Math.max(0.1, (expectedTotalMins - 5) / 60)));
                         const selBillableHrs = Math.max(minC, Math.ceil(Math.max(0.1, (selectedMins - 5) / 60)));
+                        const minBaselineBillableHrs = Math.max(minC, Math.ceil(Math.max(0.1, (pureBaselineTotalMins - 5) / 60)));
 
+                        const activityCount = validStopList.length + (dropoffIsActivityTarget ? 1 : 0);
+                        const hasAnyManualWait = validStopList.some(s => s.isManualWait) || (dropoffIsActivityTarget && isDropoffWaitCustom);
+                        const unallocatedMins = Math.max(0, selectedMins - expectedTotalMins);
+
+                        // 1. ONLY forced alert: User tried selecting LESS time than physically required by route + waits
                         if (ataAutoFixed) {
                           return (
                             <div style={{ marginTop: '28px', padding: '10px 12px', borderRadius: '12px', background: '#eff6ff', border: '1.5px solid #93c5fd', fontSize: '11px', color: '#1e3a8a', lineHeight: 1.45 }}>
                               <div style={{ fontWeight: 800, color: '#1e40af', marginBottom: '2px' }}>
-                                ⚡ Minimum Charter Time Enforced ({expBillableHrs} Billable Hrs)
+                                ⚡ Minimum Route &amp; Wait Time Enforced ({formatTimeStr(endTime)} · {selBillableHrs} Hrs)
                               </div>
-                              Your route, {smartGroupWaitThresholds.pax}-pax boarding &amp; stops require finishing at or after <b>{formatTimeStr(syncedEndStr)}</b>. Commercial group operators charge in full-hour blocks ({expBillableHrs} hrs).
+                              <div>
+                                {proactiveTimingNotice || `Your route & stop waiting times require at least ${formatHumanWaitLabel(expectedTotalMins)}, so End Time cannot be earlier than ${formatTimeStr(endTime)}.`}
+                              </div>
                             </div>
                           );
                         }
 
-                        if (selectedMins > expectedMins + 15) {
-                          const extraMins = selectedMins - expectedMins;
-                          const extraLabel = extraMins >= 60 ? `${Math.floor(extraMins / 60)}h ${extraMins % 60}m` : `${extraMins}m`;
-                          if (userConfirmedExtendedStandby) {
-                            return (
-                              <div style={{ marginTop: '28px', padding: '9px 12px', borderRadius: '12px', background: '#ecfdf5', border: '1.5px solid #6ee7b7', fontSize: '11px', color: '#064e3b', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                                <span>✓ <b>Extended Standby ({selBillableHrs} Billable Hrs)</b> until {formatTimeStr(endTime)}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => { setUserConfirmedExtendedStandby(false); setSyncEndTime(true); setEndTime(syncedEndStr); }}
-                                  style={{ padding: '4px 9px', borderRadius: '7px', background: '#2563eb', color: 'white', border: 'none', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
-                                >
-                                  Match Route ({formatTimeStr(syncedEndStr)} · {expBillableHrs} Hrs)
-                                </button>
-                              </div>
-                            );
-                          }
+                        // 2. Optional Mode: Matched to Route + Stop Waits
+                        if (syncEndTime) {
                           return (
-                            <div style={{ marginTop: '28px', padding: '10px 12px', borderRadius: '12px', background: '#fffbeb', border: '1.5px solid #fcd34d', fontSize: '11px', color: '#78350f', lineHeight: 1.45 }}>
-                              <div style={{ fontWeight: 800, color: '#92400e', marginBottom: '3px' }}>
-                                ⏱️ Heads-Up: +{extraLabel} Above Expected Route Time
-                              </div>
-                              <div>
-                                Selected schedule reserves <b>{selBillableHrs} billable hrs</b> vs. <b>{expBillableHrs} billable hrs</b> for your route &amp; stops. Group transport operators bill hourly (not per minute):
-                              </div>
-                              <div style={{ display: 'flex', gap: '6px', marginTop: '7px', flexWrap: 'wrap' }}>
-                                <button
-                                  type="button"
-                                  onClick={() => { setUserConfirmedExtendedStandby(false); setSyncEndTime(true); setEndTime(syncedEndStr); }}
-                                  style={{ padding: '5px 10px', borderRadius: '8px', background: '#2563eb', color: 'white', border: 'none', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
-                                >
-                                  Match Route ({formatTimeStr(syncedEndStr)} · {expBillableHrs} Hrs)
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => { setUserConfirmedExtendedStandby(true); setSyncEndTime(false); }}
-                                  style={{ padding: '5px 10px', borderRadius: '8px', background: 'white', color: '#334155', border: '1px solid #cbd5e1', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}
-                                >
-                                  Keep {formatTimeStr(endTime)} ({selBillableHrs} Hrs)
-                                </button>
-                              </div>
+                            <div style={{ marginTop: '28px', padding: '9px 12px', borderRadius: '12px', background: '#f0f9ff', border: '1px solid #bae6fd', fontSize: '11px', color: '#0c4a6e', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                              <span>
+                                🔗 <b>Matched to Route &amp; Waits ({selBillableHrs} Billable Hrs)</b> · Finishes at {formatTimeStr(endTime)}
+                              </span>
                             </div>
                           );
                         }
-                        return null;
+
+                        // 3. Default Mode: All Selected Hours Active (Auto-Split across stops + Optional Match Route button)
+                        return (
+                          <div style={{ marginTop: '28px', padding: '10px 12px', borderRadius: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '11px', color: '#334155', lineHeight: 1.45 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '3px', flexWrap: 'wrap' }}>
+                              <span style={{ fontWeight: 800, color: '#0f172a', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                <span style={{ width: '7px', height: '7px', borderRadius: '999px', background: '#10b981', display: 'inline-block' }} />
+                                Full Schedule Active ({selBillableHrs} Billable Hrs · {formatTimeStr(startTime)} – {formatTimeStr(endTime)})
+                              </span>
+                            </div>
+                            <div style={{ color: '#475569' }}>
+                              {proactiveTimingNotice
+                                ? proactiveTimingNotice
+                                : unallocatedMins > 15
+                                  ? `Includes +${formatHumanWaitLabel(unallocatedMins)} flexible standby buffer beyond your custom stop waits.`
+                                  : activityCount > 0
+                                    ? `Waiting time is automatically split across your ${activityCount === 1 ? 'destination' : `${activityCount} stops`}. Update any stop and other times rebalance automatically.`
+                                    : `Full ${selBillableHrs}-hour charter window reserved.`}
+                            </div>
+                            {(selectedMins > pureBaselineTotalMins + 15 || hasAnyManualWait || unallocatedMins > 15) && (
+                              <div style={{ display: 'flex', gap: '6px', marginTop: '7px', flexWrap: 'wrap' }}>
+                                {(hasAnyManualWait || unallocatedMins > 15) && activityCount > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => distributeSelectedWindowAcrossStops(selectedMins, { resetAllManual: true })}
+                                    style={{ padding: '4px 9px', borderRadius: '7px', background: '#0f172a', color: 'white', border: 'none', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    {unallocatedMins > 15 ? `Split +${formatHumanWaitLabel(unallocatedMins)} Across Stops` : 'Reset Equal Split'}
+                                  </button>
+                                )}
+                                {unallocatedMins > 15 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setProactiveTimingNotice("");
+                                      setSyncEndTime(true);
+                                      setEndTime(syncedEndStr);
+                                    }}
+                                    style={{ padding: '4px 9px', borderRadius: '7px', background: 'white', color: '#2563eb', border: '1px solid #bfdbfe', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    Match Route + Custom Waits ({formatTimeStr(syncedEndStr)} · {expBillableHrs} Hrs)
+                                  </button>
+                                )}
+                                {!unallocatedMins && selectedMins > pureBaselineTotalMins + 15 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const minS = smartGroupWaitThresholds.minStop;
+                                      const minD = smartGroupWaitThresholds.minDropoff;
+                                      setStops(prev => prev.map(s => ({ ...s, stopDurationMin: minS, isManualWait: false, waitConfirmed: true })));
+                                      if (dropoffIsActivityTarget) {
+                                        setDropoffWaitMin(minD);
+                                        setIsDropoffWaitCustom(false);
+                                      }
+                                      setProactiveTimingNotice("");
+                                      setSyncEndTime(true);
+                                      setEndTime(minBaselineEndStr);
+                                    }}
+                                    style={{ padding: '4px 9px', borderRadius: '7px', background: 'white', color: '#2563eb', border: '1px solid #bfdbfe', fontSize: '10px', fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    Match Min Route + Waits ({formatTimeStr(minBaselineEndStr)} · {minBaselineBillableHrs} Hrs)
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
                       })()}
                     </div>
                   </div>
@@ -3350,7 +3653,20 @@ export function BookingPanel({
                                   const handleWaitChange = (newMin: number) => {
                                     const minS = smartGroupWaitThresholds.minStop;
                                     const validNewMin = Math.min(720, Math.max(minS, newMin));
-                                    updateStop(stop.id, { stopDurationMin: validNewMin, waitConfirmed: true });
+                                    const nextStops = stops.map(s =>
+                                      s.id === stop.id ? { ...s, stopDurationMin: validNewMin, waitConfirmed: true, isManualWait: true } : s
+                                    );
+                                    setStops(nextStops);
+                                    if (!syncEndTime && startTime && endTime && (tripType === 'roundtrip' || tripType === 'multi-day')) {
+                                      const [sH, sM] = startTime.split(':').map(Number);
+                                      const [eH, eM] = endTime.split(':').map(Number);
+                                      let selW = ((eH || 0) * 60 + (eM || 0)) - ((sH || 0) * 60 + (sM || 0));
+                                      if (selW < 0) selW += 1440;
+                                      distributeSelectedWindowAcrossStops(selW, {
+                                        nextStops,
+                                        announceSource: `Stop #${idx + 1} set to ${formatHumanWaitLabel(validNewMin)}`,
+                                      });
+                                    }
                                   };
 
                                   return (
@@ -3391,7 +3707,7 @@ export function BookingPanel({
                                   </span>
                                 )}
                                 <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 800, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '1px 7px', borderRadius: '999px' }}>
-                                  ⏱ Stop Wait: {stop.stopDurationMin >= 60 && stop.stopDurationMin % 30 === 0 ? `${stop.stopDurationMin / 60} hr` : `${stop.stopDurationMin}m`}
+                                  ⏱ Stop Wait: {formatHumanWaitLabel(stop.stopDurationMin)}{stop.isManualWait ? '' : ' · Auto-split'}
                                 </span>
                                 {stop.loc && legInfo?.departEta && (
                                   <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700 }}>
@@ -3399,34 +3715,6 @@ export function BookingPanel({
                                   </span>
                                 )}
                               </div>
-
-                              {stop.waitConfirmed === false && (
-                                <div style={{ marginTop: '5px', padding: '5px 8px', borderRadius: '8px', background: '#fffbeb', border: '1px dashed #f59e0b', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                                  <span style={{ fontSize: '10px', fontWeight: 700, color: '#b45309' }}>
-                                    ⏰ Confirm waiting duration at Stop #{idx + 1}:
-                                  </span>
-                                  <div style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap' }}>
-                                    {[
-                                      { label: '30m', mins: 30, unit: 'min' as const },
-                                      { label: '1 hr', mins: 60, unit: 'hr' as const },
-                                      { label: '2 hr', mins: 120, unit: 'hr' as const },
-                                      { label: '3 hr', mins: 180, unit: 'hr' as const },
-                                    ].map((p) => (
-                                      <button
-                                        key={p.label}
-                                        type="button"
-                                        onClick={() => {
-                                          setStopDurationUnit((prev: any) => ({ ...prev, [stop.id]: p.unit }));
-                                          updateStop(stop.id, { stopDurationMin: Math.max(smartGroupWaitThresholds.minStop, p.mins), waitConfirmed: true });
-                                        }}
-                                        style={{ padding: '2px 7px', borderRadius: '6px', fontSize: '10px', fontWeight: 800, background: 'white', color: '#92400e', border: '1px solid #fcd34d', cursor: 'pointer' }}
-                                      >
-                                        {p.label}
-                                      </button>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
                             </div>
                           </div>
                         );
@@ -3517,8 +3805,19 @@ export function BookingPanel({
                           const handleWaitChange = (newMin: number) => {
                             const minD = smartGroupWaitThresholds.minDropoff;
                             const validNewMin = Math.min(720, Math.max(minD, newMin));
-                            setIsDropoffWaitCustom(validNewMin > minD);
+                            setIsDropoffWaitCustom(true);
                             setDropoffWaitMin(validNewMin);
+                            if (!syncEndTime && startTime && endTime && (tripType === 'roundtrip' || tripType === 'multi-day')) {
+                              const [sH, sM] = startTime.split(':').map(Number);
+                              const [eH, eM] = endTime.split(':').map(Number);
+                              let selW = ((eH || 0) * 60 + (eM || 0)) - ((sH || 0) * 60 + (sM || 0));
+                              if (selW < 0) selW += 1440;
+                              distributeSelectedWindowAcrossStops(selW, {
+                                nextDropoffWait: validNewMin,
+                                nextDropoffManual: true,
+                                announceSource: `Destination wait set to ${formatHumanWaitLabel(validNewMin)}`,
+                              });
+                            }
                           };
 
                           return (
