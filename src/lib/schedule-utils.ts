@@ -161,6 +161,11 @@ export interface ShuttleHudData {
   roundTripDistM: number
   headwayMins: number
   loopsPerBus: number
+  maxBusLoops?: number
+  pureDrivingMinsPerBus?: number
+  onDutyWaitMinsPerBus?: number
+  offDutyWaitMinsPerBus?: number
+  waitBlocksPerBusMins?: number[]
   allBusesEqualLoops: boolean
   totalLoopsAllBuses: number
   totalServiceMins: number
@@ -630,4 +635,69 @@ export function computeWaypointTimings(detailsRaw?: any, dbRow?: any, dayIdx: nu
     stopTimings,
   }
 }
+
+/**
+ * Commercial Passenger Hours-of-Service (HOS) Standby Threshold:
+ * - Individual waits <= 45 min keep the driver On-Duty (Not Driving) (e.g. boarding, turnaround, brief stops).
+ * - Individual waits > 45 min allow the driver to park the vehicle and log Off-Duty Rest, saving HOS
+ *   so clients are never charged for a Second Driver simply because the vehicle waits at a destination!
+ */
+export const DEFAULT_OFF_DUTY_WAIT_THRESHOLD_MINS = 45
+
+export interface CharterHosClassification {
+  pureDrivingHours: number
+  onDutyWaitHours: number
+  offDutyWaitHours: number
+  activeOnDutyHours: number
+  waitBlocksMins: number[]
+}
+
+export function classifyCharterHosHours(params: {
+  pureDrivingMins: number
+  explicitWaitBlocksMins: number[]
+  totalScheduledMins?: number
+  offDutyThresholdMins?: number
+}): CharterHosClassification {
+  const threshold = Math.max(30, Number(params.offDutyThresholdMins || DEFAULT_OFF_DUTY_WAIT_THRESHOLD_MINS))
+  const pureDriveMins = Math.max(5, Number(params.pureDrivingMins || 0))
+  const blocks: number[] = []
+  let explicitSum = 0
+
+  for (const raw of params.explicitWaitBlocksMins || []) {
+    const w = Math.max(0, Number(raw || 0))
+    if (w > 0) {
+      blocks.push(w)
+      explicitSum += w
+    }
+  }
+
+  const totalSched = Number(params.totalScheduledMins || 0)
+  if (totalSched > pureDriveMins + explicitSum + 1) {
+    blocks.push(totalSched - pureDriveMins - explicitSum)
+  }
+
+  let onDutyMins = 0
+  let offDutyMins = 0
+  for (const w of blocks) {
+    if (w > threshold) {
+      offDutyMins += w
+    } else {
+      onDutyMins += w
+    }
+  }
+
+  const pureDrivingHours = +(pureDriveMins / 60).toFixed(4)
+  const onDutyWaitHours = +(onDutyMins / 60).toFixed(4)
+  const offDutyWaitHours = +(offDutyMins / 60).toFixed(4)
+  const activeOnDutyHours = +((pureDriveMins + onDutyMins) / 60).toFixed(4)
+
+  return {
+    pureDrivingHours,
+    onDutyWaitHours,
+    offDutyWaitHours,
+    activeOnDutyHours,
+    waitBlocksMins: blocks.map((b) => Math.round(b * 10) / 10),
+  }
+}
+
 

@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { format, parseISO } from "date-fns"
 import { SmartWaitStepper } from "./smart-wait-stepper"
-import { formatSmartWaitDuration, formatOrdinal, type ShuttleHudData, type ShuttleVehicleDispatchRow } from "@/lib/schedule-utils"
+import { formatSmartWaitDuration, formatOrdinal, classifyCharterHosHours, type ShuttleHudData, type ShuttleVehicleDispatchRow } from "@/lib/schedule-utils"
 
 type ServiceMode = "scheduled" | "asap"
 
@@ -2272,7 +2272,21 @@ export function BookingPanel({
     const totalLoopsAllBuses = Number(totalLoopsSum.toFixed(1))
     const allBusesEqualLoops = vehicleRows.every(r => r.completedLoops === vehicleRows[0]?.completedLoops)
 
-    const validStopCount = stops.filter(s => Boolean(s.loc?.coordinate)).length
+    const validStopObjs = stops.filter(s => Boolean(s.loc?.coordinate))
+    const validStopCount = validStopObjs.length
+    const maxBusLoops = Math.max(1, ...vehicleRows.map(r => r.completedLoops))
+    const perLoopWaitBlocks = isClosed
+      ? [Math.max(pickupWaitMin || 5, dropoffWaitMin || 5), ...validStopObjs.map(s => Math.max(1, s.stopDurationMin ?? 2))]
+      : [Math.max(1, pickupWaitMin || 5), ...validStopObjs.map(s => Math.max(1, s.stopDurationMin ?? 2)), Math.max(1, dropoffWaitMin || 5)]
+    const perLoopWaitSum = perLoopWaitBlocks.reduce((a, b) => a + b, 0)
+    const pureDrivePerLoopMins = Math.max(1, roundTripMins - perLoopWaitSum)
+    const maxLoopRepeats = Math.max(1, Math.ceil(maxBusLoops))
+    const waitBlocksPerBusMins = Array.from({ length: maxLoopRepeats }).flatMap(() => perLoopWaitBlocks)
+    const shuttleBusHos = classifyCharterHosHours({
+      pureDrivingMins: maxBusLoops * pureDrivePerLoopMins,
+      explicitWaitBlocksMins: waitBlocksPerBusMins,
+    })
+
     return {
       ready: true,
       loading: shuttleLoading,
@@ -2292,6 +2306,11 @@ export function BookingPanel({
       roundTripDistM,
       headwayMins,
       loopsPerBus,
+      maxBusLoops,
+      pureDrivingMinsPerBus: Math.round(shuttleBusHos.pureDrivingHours * 60),
+      onDutyWaitMinsPerBus: Math.round(shuttleBusHos.onDutyWaitHours * 60),
+      offDutyWaitMinsPerBus: Math.round(shuttleBusHos.offDutyWaitHours * 60),
+      waitBlocksPerBusMins: shuttleBusHos.waitBlocksMins,
       allBusesEqualLoops,
       totalLoopsAllBuses,
       totalServiceMins: maxFinishMins,
@@ -5253,6 +5272,7 @@ export function BookingPanel({
               routeLegs,
               shuttleVehicles,
               shuttleTotalLoops: shuttleHudMemo?.totalLoopsAllBuses,
+              shuttleMaxBusLoops: shuttleHudMemo?.maxBusLoops,
               shuttleEstFinishFormatted: shuttleHudMemo?.estFleetFinishFormatted,
               shuttleVehicleOvertimes,
               shuttleVehicleEndings,
@@ -5268,11 +5288,17 @@ export function BookingPanel({
                 ? Math.max(1, Math.round((shuttleHudMemo.totalServiceDistM / shuttleHudMemo.vehiclesCount) * (clientGeoContext.distanceUnit === 'mi' ? 0.000621371 : 0.001)))
                 : (routeDistance ? Math.round(clientGeoContext.distanceUnit === 'mi' ? routeDistance * 0.000621371 : routeDistance / 1000) : 40),
               duration: tripType === 'shuttle' && shuttleHudMemo?.ready
-                ? Math.max(60, Math.round((shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount) * 60))
+                ? Math.max(60, Math.round((shuttleHudMemo.pureDrivingMinsPerBus || (shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount)) * 60))
                 : (routeDuration || 3600),
-              effectiveTotalHours: (() => {
+              ...(() => {
                 if (tripType === 'shuttle' && shuttleHudMemo?.ready) {
-                  return Math.max(1, (shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount) / 60);
+                  return {
+                    effectiveTotalHours: Math.max(1, (shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount) / 60),
+                    pureDrivingHours: (shuttleHudMemo.pureDrivingMinsPerBus ?? (shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount)) / 60,
+                    onDutyWaitHours: (shuttleHudMemo.onDutyWaitMinsPerBus ?? 0) / 60,
+                    offDutyWaitHours: (shuttleHudMemo.offDutyWaitMinsPerBus ?? 0) / 60,
+                    waitBlocksMins: shuttleHudMemo.waitBlocksPerBusMins ?? [],
+                  };
                 }
                 const parseClockToMins = (tStr?: string): number | null => {
                   if (!tStr) return null;
@@ -5290,7 +5316,12 @@ export function BookingPanel({
                   return null;
                 };
                 const driveSec = (routeDuration || 3600) * (tripType === 'roundtrip' && !(roundTripMode === 'continuous' && routeLegs && routeLegs.length > 1) ? 2 : 1);
-                const waitsSec = ((pickupWaitMin || 0) + (dropoffWaitMin || 0) + stops.reduce((sum, s) => sum + (s.stopDurationMin || 0), 0)) * 60;
+                const explicitBlocks = [
+                  pickupWaitMin || 0,
+                  ...stops.map(s => s.stopDurationMin || 0),
+                  dropoffWaitMin || 0,
+                ].filter(v => v > 0);
+                const waitsSec = explicitBlocks.reduce((sum, v) => sum + v, 0) * 60;
                 let windowSec = 0;
                 if (startTime && endTime && (tripType === 'roundtrip' || tripType === 'shuttle' || tripType === 'multi-day')) {
                   const sMins = parseClockToMins(startTime);
@@ -5301,7 +5332,19 @@ export function BookingPanel({
                     windowSec = diffM * 60;
                   }
                 }
-                return Math.max(driveSec + waitsSec, windowSec) / 3600;
+                const totalCharterSec = Math.max(driveSec + waitsSec, windowSec);
+                const hos = classifyCharterHosHours({
+                  pureDrivingMins: driveSec / 60,
+                  explicitWaitBlocksMins: explicitBlocks,
+                  totalScheduledMins: totalCharterSec / 60,
+                });
+                return {
+                  effectiveTotalHours: totalCharterSec / 3600,
+                  pureDrivingHours: hos.pureDrivingHours,
+                  onDutyWaitHours: hos.onDutyWaitHours,
+                  offDutyWaitHours: hos.offDutyWaitHours,
+                  waitBlocksMins: hos.waitBlocksMins,
+                };
               })(),
               quotation_db_id: quotationDbId,
               option: hydratedOption,

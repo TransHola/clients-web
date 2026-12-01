@@ -85,6 +85,7 @@ function normalizeCustomerLineItems(
   let secondDriverTotal = 0
   let hasSecondDriver = false
   let secondDriverKickHrs = 10
+  let secondDriverAuthoritativeSub = ''
 
   let mealTotal = 0
   let hasMealRow = false
@@ -132,7 +133,11 @@ function normalizeCustomerLineItems(
     if (cat === 'secondary_driver' || lblLow.includes('secondary driver') || lblLow.includes('second driver') || lblLow.includes('relief')) {
       secondDriverTotal = +(secondDriverTotal + amt).toFixed(2)
       hasSecondDriver = true
-      const matchHrs = (lbl + ' ' + String(item?.sublabel || '')).match(/(\d+)\s*hr/i)
+      const rawSub = String(item?.sublabel || '').trim()
+      if (rawSub && !/@/.test(rawSub)) {
+        secondDriverAuthoritativeSub = rawSub
+      }
+      const matchHrs = (lbl + ' ' + rawSub).match(/(\d+)\s*-?\s*hr/i)
       if (matchHrs) {
         const parsed = Number(matchHrs[1])
         if (parsed >= 6 && parsed <= 16) secondDriverKickHrs = parsed
@@ -200,9 +205,10 @@ function normalizeCustomerLineItems(
     out.push({
       label: 'Second Driver (Extended Driving Safety)',
       sublabel:
-        count > 1
-          ? `1 relief co-driver per vehicle (${count} co-drivers) · Required for safe continuous driving over ${secondDriverKickHrs} hrs without fatigue`
-          : `Relief co-driver included for continuous service over ${secondDriverKickHrs} hrs so drivers rotate safely without fatigue`,
+        secondDriverAuthoritativeSub ||
+        (count > 1
+          ? `1 relief co-driver per vehicle (${count} co-drivers) · Required when continuous driving & active on-duty stops exceed the ${secondDriverKickHrs}-hr single-driver HOS policy`
+          : `Relief co-driver included because continuous driving & active on-duty stops exceed the ${secondDriverKickHrs}-hr single-driver HOS safety limit`),
       totalAmount: secondDriverTotal,
       category: 'secondary_driver',
     })
