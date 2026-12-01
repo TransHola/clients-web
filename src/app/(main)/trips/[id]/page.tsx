@@ -1614,7 +1614,7 @@ export default function BookingDetailsProfile() {
                                  {secondaryDrivers.map((driver, idx) => (
                                     <div key={`sd-${idx}`} className="p-3 border rounded-xl border-amber-200 bg-amber-50/20 hover:bg-amber-50/50 transition-colors group cursor-pointer relative">
                                        <div className="flex items-center justify-between mb-2">
-                                          <p className="text-[10px] font-black uppercase text-amber-700 tracking-widest">Secondary Driver</p>
+                                          <p className="text-[10px] font-black uppercase text-amber-700 tracking-widest">Second Driver · Relief Co-Driver</p>
                                           <div className="flex items-center gap-2">
                                              <Badge variant="outline" className="text-[9px] px-1.5 border-amber-200 text-amber-700 bg-white">Assigned</Badge>
 
