@@ -15,6 +15,13 @@ const PUBLIC_PATHS = [
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
+  const ua = request.headers.get('user-agent') || ''
+  if (ua && /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|wpscan|acunetix|nessus|openvas/i.test(ua)) {
+    return new NextResponse('Forbidden', {
+      status: 403,
+      headers: { 'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet' },
+    })
+  }
 
   // Allow static Next.js assets, public images, icons, GoTrue endpoints, API endpoints, and PostgREST rewrites
   if (
@@ -63,6 +70,7 @@ export async function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next({ request })
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet')
   response.headers.set('X-Frame-Options', 'DENY')
   response.headers.set('X-Content-Type-Options', 'nosniff')
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')

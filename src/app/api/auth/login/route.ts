@@ -1,5 +1,10 @@
 import { createAdminClient } from '@/lib/supabase/server'
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
+import {
+  CLIENT_TRUSTED_DEVICE_COOKIE,
+  issueClientOtpChallenge,
+  verifyClientTrustedDeviceCookie,
+} from '@/lib/security/loginOtpGuard'
 import {
   extractClientIp,
   validateAuthInputs,
@@ -41,7 +46,7 @@ export async function OPTIONS(request: Request) {
   return withCors(new NextResponse(null, { status: 204 }), request.headers.get('origin'))
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   const startTime = Date.now()
   const origin = request.headers.get('origin')
   const host = request.headers.get('x-forwarded-host') || request.headers.get('host')
@@ -62,7 +67,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const { email, password } = body || {}
+    const { email, password, rememberMe } = body || {}
 
     // 1. Rigorous input validation & Hash-Flooding DoS mitigation
     const validation = validateAuthInputs(email, password)
@@ -259,7 +264,59 @@ export async function POST(request: Request) {
       )
     }
 
-    // 5. Issue real customer HS256 JWT & session cookies (never static admin mock)
+    const userPhone =
+      profile?.phone ||
+      profile?.phone_number ||
+      verifiedUser.user_metadata?.phone ||
+      ''
+    const redirectTo =
+      profile?.status === 'Pending Verification'
+        ? `/verify?email=${encodeURIComponent(normalizedEmail)}&phone=${encodeURIComponent(userPhone)}`
+        : '/'
+
+    // 5. Enforce 7-digit Email Verification on direct Client Portal logins unless trusted device cookie is present
+    const isExpressLandingCheckout = origin === 'https://transhola.com'
+    const trustedCookie = request.cookies.get(CLIENT_TRUSTED_DEVICE_COOKIE)?.value
+    const isDeviceTrusted = verifyClientTrustedDeviceCookie(
+      trustedCookie,
+      verifiedUser.id,
+      normalizedEmail
+    )
+
+    if (!isExpressLandingCheckout && !isDeviceTrusted) {
+      const challenge = await issueClientOtpChallenge({
+        userId: verifiedUser.id,
+        email: normalizedEmail,
+        rememberMe: rememberMe !== false,
+        redirectTo,
+        clientIp,
+        userAgent,
+      })
+
+      if (!challenge.ok) {
+        return withCors(
+          NextResponse.json(
+            { error: challenge.error || 'Unable to send email verification code.' },
+            { status: 502 }
+          ),
+          origin
+        )
+      }
+
+      return withCors(
+        NextResponse.json({
+          requiresVerification: true,
+          challengeToken: challenge.challengeToken,
+          email: challenge.email,
+          attemptTimeUtc: challenge.attemptTimeUtc,
+          ipAddress: challenge.ipAddress,
+          expiresInSeconds: challenge.expiresInSeconds,
+        }),
+        origin
+      )
+    }
+
+    // 6. Issue real customer HS256 JWT & session cookies (never static admin mock)
     const bundle = await createClientSessionBundle({
       id: verifiedUser.id,
       email: verifiedUser.email || normalizedEmail,
@@ -297,16 +354,6 @@ export async function POST(request: Request) {
         policy: gate.policy,
       }),
     ])
-
-    const userPhone =
-      profile?.phone ||
-      profile?.phone_number ||
-      verifiedUser.user_metadata?.phone ||
-      ''
-    const redirectTo =
-      profile?.status === 'Pending Verification'
-        ? `/verify?email=${encodeURIComponent(normalizedEmail)}&phone=${encodeURIComponent(userPhone)}`
-        : '/'
 
     const res = NextResponse.json({
       success: true,

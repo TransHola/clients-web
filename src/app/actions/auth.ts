@@ -24,16 +24,26 @@ import {
   resolveCookieDomain,
   resolveVerifiedUserFromCookiesOrHeader,
 } from '@/lib/auth/clientSession'
+import {
+  CLIENT_TRUSTED_DEVICE_COOKIE,
+  issueClientOtpChallenge,
+  resendClientOtpCode,
+  signClientTrustedDeviceCookie,
+  verifyClientOtpCode,
+  verifyClientTrustedDeviceCookie,
+} from '@/lib/security/loginOtpGuard'
 
 export async function login(formData: FormData) {
   const startTime = Date.now()
   let clientIp = '127.0.0.1'
+  let userAgent = 'Unknown Browser'
   let hostHeader: string | null = null
   let protoHeader: string | null = 'https'
 
   try {
     const reqHeaders = await headers()
     clientIp = extractClientIp(reqHeaders)
+    userAgent = reqHeaders.get('user-agent') || 'Unknown Browser'
     hostHeader = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host')
     protoHeader = reqHeaders.get('x-forwarded-proto') || 'https'
   } catch {
@@ -42,6 +52,7 @@ export async function login(formData: FormData) {
 
   const rawEmail = formData.get('email') as string
   const rawPassword = formData.get('password') as string
+  const rememberMe = formData.get('rememberMe') !== 'false'
 
   // 1. Rigorous input validation & Hash-Flooding DoS mitigation
   const validation = validateAuthInputs(rawEmail, rawPassword)
@@ -114,7 +125,54 @@ export async function login(formData: FormData) {
     return { error: 'Access Denied: Unauthorized role for this portal.' }
   }
 
-  // 5. Establish real customer authenticated session cookies
+  const userPhone =
+    profile?.phone ||
+    profile?.phone_number ||
+    verifiedUser.user_metadata?.phone ||
+    ''
+  const targetRedirect =
+    profile?.status === 'Pending Verification'
+      ? `/verify?email=${encodeURIComponent(normalizedEmail)}&phone=${encodeURIComponent(userPhone)}`
+      : '/'
+
+  // 5. Enforce 7-digit Email Verification unless device already holds a signed trusted-device cookie
+  const cookieStore = await cookies()
+  const trustedDeviceVal = cookieStore.get(CLIENT_TRUSTED_DEVICE_COOKIE)?.value
+  const isDeviceTrusted = verifyClientTrustedDeviceCookie(
+    trustedDeviceVal,
+    verifiedUser.id,
+    normalizedEmail
+  )
+
+  if (!isDeviceTrusted) {
+    const challenge = await issueClientOtpChallenge({
+      userId: verifiedUser.id,
+      email: normalizedEmail,
+      rememberMe,
+      redirectTo: targetRedirect,
+      clientIp,
+      userAgent,
+    })
+
+    if (!challenge.ok) {
+      return {
+        error:
+          challenge.error ||
+          'Unable to send verification code to your registered email. Please try again.',
+      }
+    }
+
+    return {
+      requiresVerification: true,
+      challengeToken: challenge.challengeToken,
+      email: challenge.email,
+      attemptTimeUtc: challenge.attemptTimeUtc,
+      ipAddress: challenge.ipAddress,
+      expiresInSeconds: challenge.expiresInSeconds,
+    }
+  }
+
+  // 6. Establish real customer authenticated session cookies (trusted device)
   const bundle = await createClientSessionBundle({
     id: verifiedUser.id,
     email: verifiedUser.email || normalizedEmail,
@@ -123,32 +181,107 @@ export async function login(formData: FormData) {
     profile,
   })
 
-  const cookieStore = await cookies()
   const cookieOpts = buildSessionCookieOptions(hostHeader, protoHeader)
   cookieStore.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
   cookieStore.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
 
   recordLoginSuccess(clientIp, normalizedEmail)
 
-  const userPhone =
-    profile?.phone ||
-    profile?.phone_number ||
-    verifiedUser.user_metadata?.phone ||
-    ''
-  if (profile?.status === 'Pending Verification') {
-    revalidatePath('/', 'layout')
-    return {
-      success: true,
-      user: bundle.user,
-      redirectTo: `/verify?email=${encodeURIComponent(normalizedEmail)}&phone=${encodeURIComponent(userPhone)}`,
-    }
-  }
-
   revalidatePath('/', 'layout')
   return {
     success: true,
     user: bundle.user,
-    redirectTo: '/',
+    redirectTo: targetRedirect,
+  }
+}
+
+export async function verifyClientLoginOtp(payload: {
+  challengeToken: string
+  otpCode: string
+}) {
+  const startTime = Date.now()
+  let clientIp = '127.0.0.1'
+  let hostHeader: string | null = null
+  let protoHeader: string | null = 'https'
+
+  try {
+    const reqHeaders = await headers()
+    clientIp = extractClientIp(reqHeaders)
+    hostHeader = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host')
+    protoHeader = reqHeaders.get('x-forwarded-proto') || 'https'
+  } catch {}
+
+  const check = verifyClientOtpCode(payload?.challengeToken, payload?.otpCode)
+  if (!check.ok || !check.envelope) {
+    recordLoginFailure(clientIp, 'cw-otp')
+    await enforceConstantTime(startTime, 250)
+    return { error: check.error || 'Invalid verification code.' }
+  }
+
+  const env = check.envelope
+  const adminClient = createAdminClient()
+  const [{ data: authUserRes }, { data: profile }] = await Promise.all([
+    adminClient.auth.admin.getUserById(env.userId),
+    (adminClient as any).from('profiles').select('*').eq('id', env.userId).maybeSingle(),
+  ])
+
+  const authUser = authUserRes?.user
+  const bundle = await createClientSessionBundle({
+    id: env.userId,
+    email: env.email,
+    user_metadata: authUser?.user_metadata || {},
+    app_metadata: authUser?.app_metadata || {},
+    profile,
+  })
+
+  const cookieStore = await cookies()
+  const cookieOpts = buildSessionCookieOptions(hostHeader, protoHeader)
+  cookieStore.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
+  cookieStore.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+
+  if (env.rememberMe) {
+    cookieStore.set(
+      CLIENT_TRUSTED_DEVICE_COOKIE,
+      signClientTrustedDeviceCookie(env.userId, env.email),
+      {
+        httpOnly: true,
+        secure: protoHeader === 'https',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 30 * 24 * 3600,
+      }
+    )
+  }
+
+  recordLoginSuccess(clientIp, env.email)
+  revalidatePath('/', 'layout')
+  return {
+    success: true,
+    user: bundle.user,
+    redirectTo: env.redirectTo || '/',
+  }
+}
+
+export async function resendClientLoginOtp(payload: { challengeToken: string }) {
+  let clientIp = '127.0.0.1'
+  let userAgent = 'Unknown Browser'
+  try {
+    const reqHeaders = await headers()
+    clientIp = extractClientIp(reqHeaders)
+    userAgent = reqHeaders.get('user-agent') || 'Unknown Browser'
+  } catch {}
+
+  const res = await resendClientOtpCode(payload?.challengeToken, clientIp, userAgent)
+  if (!res.ok) {
+    return { error: res.error || 'Unable to resend verification code.' }
+  }
+  return {
+    requiresVerification: true,
+    challengeToken: res.challengeToken,
+    email: res.email,
+    attemptTimeUtc: res.attemptTimeUtc,
+    ipAddress: res.ipAddress,
+    expiresInSeconds: res.expiresInSeconds,
   }
 }
 
