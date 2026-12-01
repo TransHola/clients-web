@@ -133,11 +133,12 @@ export function formatOrdinal(n: number): string {
 export interface ShuttleVehicleDispatchRow {
   index: number
   endingId: string
-  lateReturn: boolean
+  baseLoops: number
+  completedLoops: number
+  startTimeFormatted: string
   finishTimeFormatted: string
   finishDayDiff: string
-  completedLoops: number
-  completedLegs: number
+  activeDurationMins: number
   distanceM: number
 }
 
@@ -160,36 +161,15 @@ export interface ShuttleHudData {
   roundTripDistM: number
   headwayMins: number
   loopsPerBus: number
+  allBusesEqualLoops: boolean
   totalLoopsAllBuses: number
   totalServiceMins: number
+  totalFleetActiveMins: number
   totalServiceDistM: number
   startTimeFormatted: string
   selectedEndTimeFormatted: string
   estFleetFinishFormatted: string
   estFleetFinishDayDiff: string
-  hasLateReturnNotice: boolean
-  choice: {
-    hasMidLoopRemainder: boolean
-    activeSelection: 'less' | 'extra' | 'keep_stop' | 'keep_finish' | 'exact'
-    anchorEndTimeFormatted: string
-    fitLoops: number
-    currentTargetLoops: number
-    lessDiffMins: number
-    extraDiffMins: number
-    exactLessFinishFormatted: string
-    exactExtraFinishFormatted: string
-    pickerLessTimeFormatted: string
-    pickerExtraTimeFormatted: string
-    prevLoopCount: number | null
-    prevLoopFinishFormatted: string
-    nextLoopCount: number
-    nextLoopFinishFormatted: string
-    allOvertimeAllowed: boolean
-    onSelectLessDuration: () => void
-    onSelectExtraDuration: () => void
-    onKeepScheduleSetOvertime: (allow: boolean) => void
-    onSelectExactLoops: (loops: number) => void
-  } | null
   staggered: boolean
   manualIntervalMin: number | null
   waypoints: { id: string; name: string }[]
@@ -197,7 +177,7 @@ export interface ShuttleHudData {
   onSetStaggered: (staggered: boolean) => void
   onSetManualInterval: (mins: number | null) => void
   onSetVehicleEnding: (vehicleIdx: number, endingId: string) => void
-  onSetVehicleLateReturn: (vehicleIdx: number, allow: boolean) => void
+  onStepVehicleLoops: (vehicleIdx: number, delta: 1 | -1) => void
 }
 
 export function normalizeDateIso(raw?: any): string {
