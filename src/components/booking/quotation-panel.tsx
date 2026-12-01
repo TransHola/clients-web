@@ -595,6 +595,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
           dropoffWaitMin: bookingDetails?.dropoffWaitMin,
           countryCode: bookingDetails?.countryCode || 'AE',
           passengers,
+          shuttleVehicles: tripType === 'shuttle' ? Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1)) : undefined,
           routeDistanceKm,
           returnDistanceKm: bookingDetails?.returnDistanceKm,
           returnDurationHours: bookingDetails?.returnDurationHours,
@@ -713,6 +714,77 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
               { id: 'coach', name: '56-Pax Luxury Motorcoach', capacity: 56, baseCostIndex: computeFallbackUnitQuote(Math.round(165 * rateFactor), Math.round(158 * rateFactor), 5, 2.0 * rateFactor, Math.round(1500 * rateFactor), Math.round(25 * rateFactor), Math.round(145 * rateFactor), taxPct, uMiles), iconName: 'coach', cat: 'Charter Bus' },
               { id: 'double-decker', name: '81-Pax Panoramic Double Decker', capacity: 81, baseCostIndex: computeFallbackUnitQuote(Math.round(245 * rateFactor), Math.round(235 * rateFactor), 5, 2.5 * rateFactor, Math.round(2100 * rateFactor), Math.round(25 * rateFactor), Math.round(145 * rateFactor), taxPct, uMiles), iconName: 'coach', cat: 'Charter Bus' },
             ];
+          }
+
+          if (isShuttle) {
+            const reqVehs = Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1));
+            const sortedSpecs = [...catalogSpecs].sort((a, b) => {
+              const aGroup = a.capacity >= 10 ? 0 : 1;
+              const bGroup = b.capacity >= 10 ? 0 : 1;
+              if (aGroup !== bGroup) return aGroup - bGroup;
+              return a.baseCostIndex - b.baseCostIndex;
+            });
+            const maxCap = Math.max(...sortedSpecs.map(s => s.capacity));
+
+            const fallbackList: any[] = sortedSpecs.map((spec, idx) => ({
+              id: `local_shuttle_${spec.id}_${reqVehs}`,
+              label: `${reqVehs} × ${spec.name}`,
+              vehicles: [{ count: reqVehs, type: spec.name, seats: spec.capacity, iconName: spec.iconName }],
+              totalSeats: spec.capacity * reqVehs,
+              vehicleCount: reqVehs,
+              price: Math.round(spec.baseCostIndex * reqVehs),
+              eta: localIsServed ? 'Guaranteed Shuttle Fleet' : 'Estimated Rate · Unserved Area',
+              isRecommended: idx === 0,
+              isMixedService: false,
+              tag: !localIsServed ? 'Estimated Rate' : (idx === 0 ? 'Best Value' : spec.capacity === maxCap ? 'Maximum Capacity' : 'Dedicated Shuttle Fleet'),
+              serviceCategory: spec.cat,
+              currency: fallbackCurrency,
+              currencySymbol: fallbackSymbol,
+              daysCount: numDays,
+              isEstimatedRate: !localIsServed,
+              isServedArea: localIsServed,
+            }));
+
+            if (reqVehs >= 2) {
+              const groupSpecs = sortedSpecs.filter(s => s.capacity >= 10).sort((a, b) => b.capacity - a.capacity);
+              const pool = groupSpecs.length >= 2 ? groupSpecs : sortedSpecs;
+              const mixes: any[] = [];
+              for (let a = 0; a < pool.length; a++) {
+                for (let b = a + 1; b < pool.length; b++) {
+                  for (let qa = reqVehs - 1; qa >= 1; qa--) {
+                    const qb = reqVehs - qa;
+                    const sa = pool[a];
+                    const sb = pool[b];
+                    const mixPrice = Math.round(sa.baseCostIndex * qa + sb.baseCostIndex * qb);
+                    mixes.push({
+                      id: `local_shuttle_mix_${sa.id}_${qa}_${sb.id}_${qb}`,
+                      label: `${qa} × ${sa.name} + ${qb} × ${sb.name}`,
+                      vehicles: [
+                        { count: qa, type: sa.name, seats: sa.capacity, iconName: sa.iconName },
+                        { count: qb, type: sb.name, seats: sb.capacity, iconName: sb.iconName },
+                      ],
+                      totalSeats: sa.capacity * qa + sb.capacity * qb,
+                      vehicleCount: reqVehs,
+                      price: mixPrice,
+                      eta: localIsServed ? 'Synchronized Shuttle Fleet' : 'Estimated Rate · Unserved Area',
+                      isRecommended: false,
+                      isMixedService: true,
+                      tag: !localIsServed ? 'Estimated Split Fleet' : 'Mixed Shuttle Fleet',
+                      serviceCategory: 'Mixed Services',
+                      currency: fallbackCurrency,
+                      currencySymbol: fallbackSymbol,
+                      daysCount: numDays,
+                      isEstimatedRate: !localIsServed,
+                      isServedArea: localIsServed,
+                    });
+                  }
+                }
+              }
+              mixes.sort((x, y) => x.price - y.price);
+              fallbackList.push(...mixes.slice(0, 8));
+            }
+
+            return { fallbackList, fallbackCurrency, fallbackSymbol, localIsServed };
           }
 
           const uniformResults = OptimizationSolver.calculateUniformFleet(paxCount, catalogSpecs);
@@ -871,7 +943,8 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
     // Stable primitives from bookingDetails to avoid re-fetch on every parent render
   }, [passengers, routeDistanceKm, tripType,
     bookingDetails?.pickup?.address, bookingDetails?.dropoff?.address,
-    bookingDetails?.countryCode, bookingDetails?.duration]);
+    bookingDetails?.countryCode, bookingDetails?.duration,
+    bookingDetails?.shuttleVehicles, bookingDetails?.effectiveTotalHours]);
 
   const [selected, setSelected] = React.useState<VehicleOption | null>(null)
   const [step, setStep] = React.useState<"select" | "payment" | "confirmed">("select")
@@ -908,7 +981,13 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
 
   const countdown = useCountdown(expiresAt);
   const [showAdvanced, setShowAdvanced] = React.useState(false)
-  const [showMixed, setShowMixed] = React.useState(false)
+  const [showMixed, setShowMixed] = React.useState(() => tripType === 'shuttle')
+
+  React.useEffect(() => {
+    if (tripType === 'shuttle') {
+      setShowMixed(true)
+    }
+  }, [tripType])
 
   // Smart scrolling header state
   const headerRef = React.useRef<HTMLDivElement>(null)
@@ -1076,14 +1155,14 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
   }, [])
 
   // Split options by mixed service vs single service
-  const singleServiceOptions = options.filter((o: any) => !o.isMixedService);
-  const mixedServiceOptions = options.filter((o: any) => o.isMixedService);
+  const singleServiceOptions = options.filter((o: any) => !o.isMixedService && (!Array.isArray(o.vehicles) || o.vehicles.length <= 1));
+  const mixedServiceOptions = options.filter((o: any) => o.isMixedService || (Array.isArray(o.vehicles) && o.vehicles.length > 1));
 
-  // Show the top 4 AI-ranked single-service choices directly on the main feed
-  const shown = singleServiceOptions.slice(0, 4)
+  // In Shuttle mode, show ALL uniform per-type N-vehicle options directly; otherwise show top 4 AI-ranked choices
+  const shown = tripType === 'shuttle' ? singleServiceOptions : singleServiceOptions.slice(0, 4)
 
   // Place any additional single-service choices into the Advanced Combinations drawer
-  const advancedOptions = singleServiceOptions.slice(4)
+  const advancedOptions = tripType === 'shuttle' ? [] : singleServiceOptions.slice(4)
 
   if (step === "payment" && selected) {
     return <PaymentPanel option={selected} bookingDetails={{ ...bookingDetails, isThirdParty, thirdPartyInfo: isThirdParty ? thirdPartyInfo : undefined }} currency={currency} onBack={() => setStep("select")} onConfirm={(id?: string) => { if(id) setBookingId(id); router.replace(`/booking-success/${id || bookingDetails?.ref || 'TRN-PENDING'}`) }} isThirdParty={isThirdParty} setIsThirdParty={setIsThirdParty} thirdPartyInfo={thirdPartyInfo} setThirdPartyInfo={setThirdPartyInfo} />
@@ -1103,15 +1182,19 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
       ? vehicles.map((v: any) => v.count).join('+')
       : (vehicles[0]?.count > 1 ? `×${vehicles[0].count}` : '')
 
+    const isShuttleOpt = tripType === 'shuttle'
+    const optVehCount = vehicles.reduce((acc: number, v: any) => acc + Math.max(1, Number(v.count || 1)), 0)
     const paxNum = Math.max(1, Number(passengers) || 1)
-    const totalSeats = Math.max(paxNum, Number(opt.totalSeats || paxNum))
+    const totalSeats = Math.max(isShuttleOpt ? 1 : paxNum, Number(opt.totalSeats || paxNum))
     const bufferSeats = Math.max(0, totalSeats - paxNum)
     const seatEffPct = Math.min(100, Math.round((paxNum / totalSeats) * 100))
     const co2Val = opt.co2GramsPerPaxKm || 15.4
     const totalBags = opt.totalLuggage || Math.round(totalSeats * 0.88)
 
     const vehiclesSummary = isDual
-      ? `${vehicles.map((v: any) => `${v.count}× ${v.seats}-Pax`).join(' + ')} (${totalSeats} Seats)`
+      ? (isShuttleOpt
+          ? vehicles.map((v: any) => `${v.count}× ${v.type}`).join(' + ')
+          : `${vehicles.map((v: any) => `${v.count}× ${v.seats}-Pax`).join(' + ')} (${totalSeats} Seats)`)
       : `${vehicles[0]?.count || 1}× ${vehicles[0]?.type || opt.label}`
 
     const tagText = String(opt.tag || (opt.isRecommended ? 'Best Price & Lowest CO₂' : 'Verified Fleet'))
@@ -1255,7 +1338,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
           </div>
         </div>
 
-        {/* Bottom Row: Website Seat Efficiency & CO2 Green Box + Bags/Summary Meta Bar */}
+        {/* Bottom Row: Capacity & CO2 Green Box + Bags/Summary Meta Bar */}
         <div style={{
           background: '#f0fdf4',
           border: '1px solid #dcfce7',
@@ -1266,7 +1349,9 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
           gap: '6px',
         }}>
           <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803d', lineHeight: 1.35 }}>
-            ✓ {totalSeats} Total Seats for {paxNum} Pax ({seatEffPct === 100 ? '100% Exact Seat Fit' : `${seatEffPct}% Seat Efficiency · +${bufferSeats} buffer seats`} · {co2Val}g CO₂/pax-km)
+            {isShuttleOpt
+              ? `✓ ${optVehCount} Shuttle ${optVehCount === 1 ? 'Vehicle' : 'Vehicles'} · ${totalSeats} Simultaneous Seats per Wave (${co2Val}g CO₂/seat-km)`
+              : `✓ ${totalSeats} Total Seats for ${paxNum} Pax (${seatEffPct === 100 ? '100% Exact Seat Fit' : `${seatEffPct}% Seat Efficiency · +${bufferSeats} buffer seats`} · ${co2Val}g CO₂/pax-km)`}
           </div>
           <div style={{
             display: 'flex',
@@ -1281,7 +1366,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
             <span style={{ color: '#166534', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
               ✓ {totalSeats} Seats · {totalBags} Bags Capacity
             </span>
-            <span style={{ color: '#2563eb', whiteSpace: 'nowrap' }}>
+            <span style={{ color: '#2563eb', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '62%' }}>
               {vehiclesSummary}
             </span>
           </div>
@@ -1310,13 +1395,18 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
             <h2 style={{ fontSize: '21px', fontWeight: 900, letterSpacing: '-0.5px', margin: 0, color: '#0f172a' }}>Recommended Fleet</h2>
             <div style={{ marginTop: '5px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <span style={{ fontSize: '10.5px', fontWeight: 800, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '2px 9px', borderRadius: '999px' }}>
-                Pricing based on vehicle type &amp; combination
+                {tripType === 'shuttle'
+                  ? `${Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1))} ${Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1)) === 1 ? 'Vehicle' : 'Vehicles'} — Per Type & Mixed Fleet`
+                  : 'Pricing based on vehicle type & combination'}
               </span>
             </div>
             <p style={{ margin: '5px 0 0', fontSize: '11.5px', fontWeight: 600, color: '#64748b' }}>
-              {passengers} Passengers
+              {tripType === 'shuttle'
+                ? `${Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1))} Shuttle ${Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1)) === 1 ? 'Vehicle' : 'Vehicles'}`
+                : `${passengers} Passengers`}
               {bookingDetails?.startDate ? ` · ${new Date(bookingDetails.startDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
-              {routeDistanceKm ? ` · ${routeDistanceKm} km` : ''}
+              {tripType === 'shuttle' && bookingDetails?.shuttleTotalLoops ? ` · ${bookingDetails.shuttleTotalLoops} Loops` : ''}
+              {routeDistanceKm ? ` · ${routeDistanceKm} km${tripType === 'shuttle' && Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1)) > 1 ? '/bus' : ''}` : ''}
               {bookingDetails?.duration ? ` · ${Math.floor(bookingDetails.duration / 3600)}h ${Math.round((bookingDetails.duration % 3600) / 60)}m` : ''}
             </p>
           </div>
@@ -1446,7 +1536,11 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
                     <ShieldCheck style={{ width: '13px', height: '13px', color: isEstimatedUnservedArea ? '#d97706' : '#2563eb' }} />
                   </div>
                   <h3 style={{ fontSize: '12px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.5px', margin: 0 }}>
-                    {isEstimatedUnservedArea ? 'Estimated Fleet Rates' : 'Recommended Fleet'}
+                    {isEstimatedUnservedArea
+                      ? 'Estimated Fleet Rates'
+                      : tripType === 'shuttle'
+                        ? `Recommended Fleet · Per Vehicle Type (${Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1))} ${Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1)) === 1 ? 'Vehicle' : 'Vehicles'})`
+                        : 'Recommended Fleet'}
                   </h3>
                   <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', background: '#f1f5f9', padding: '2px 8px', borderRadius: '999px', border: '1px solid #e2e8f0' }}>
                     {shown.length} {shown.length === 1 ? 'Option' : 'Options'}
@@ -1462,10 +1556,15 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
               <div style={{ marginBottom: '32px' }}>
                 <button onClick={() => setShowMixed(!showMixed)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'none', border: 'none', cursor: 'pointer', padding: '0', marginBottom: showMixed ? '14px' : '0' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <RefreshCw style={{ width: '12px', height: '12px', color: '#64748b' }} />
+                    <div style={{ width: '24px', height: '24px', borderRadius: '6px', background: '#f5f3ff', border: '1px solid #ddd6fe', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <RefreshCw style={{ width: '12px', height: '12px', color: '#6d28d9' }} />
                     </div>
-                    <h3 style={{ fontSize: '14px', fontWeight: 900, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.5px', margin: 0 }}>Mixed Services</h3>
+                    <h3 style={{ fontSize: '12.5px', fontWeight: 900, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.5px', margin: 0 }}>
+                      {tripType === 'shuttle' ? `Mixed Fleet Combinations (${Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1))} Vehicles Mix)` : 'Mixed Services'}
+                    </h3>
+                    <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#6d28d9', background: '#f5f3ff', padding: '2px 8px', borderRadius: '999px', border: '1px solid #ddd6fe' }}>
+                      {mixedServiceOptions.length} {mixedServiceOptions.length === 1 ? 'Mix' : 'Mixes'}
+                    </span>
                   </div>
                   <ChevronDown style={{ width: '18px', height: '18px', color: '#94a3b8', transform: showMixed ? 'rotate(180deg)' : 'none', transition: 'transform 0.3s' }} />
                 </button>

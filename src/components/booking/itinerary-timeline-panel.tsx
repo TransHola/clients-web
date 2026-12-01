@@ -83,7 +83,10 @@ export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onAct
           )}
           {passengers && (
             <span className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-md border shadow-sm">
-              <Users className="w-4 h-4 text-blue-600" /> {passengers} passengers
+              <Users className="w-4 h-4 text-blue-600" />
+              {tripType === 'shuttle'
+                ? `${bookingDetails?.shuttleVehicles || passengers} shuttle ${(bookingDetails?.shuttleVehicles || passengers) === 1 ? 'vehicle' : 'vehicles'}`
+                : `${passengers} passengers`}
             </span>
           )}
           {tripType && (

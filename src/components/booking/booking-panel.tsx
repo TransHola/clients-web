@@ -2447,23 +2447,45 @@ export function BookingPanel({
                   {tripType === 'multi-day' && 'Multi-Day Itinerary'}
                 </h2>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
-                    <Users style={{ width: '14px', height: '14px', color: '#8b5cf6' }} /> {passengers} Pax
-                  </span>
-                  {routeDuration !== null && (
-                    <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
-                      <Clock style={{ width: '14px', height: '14px', color: '#f59e0b' }} /> {formatDuration(routeDuration)}
-                    </span>
-                  )}
-                  {routeDistance !== null && (
-                    <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
-                      <Navigation style={{ width: '14px', height: '14px', color: '#ec4899' }} /> {formatDistance(routeDistance, clientGeoContext.distanceUnit)}
-                    </span>
-                  )}
-                  {tripType === 'shuttle' && (
-                    <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
-                      <Car style={{ width: '14px', height: '14px', color: '#10b981' }} /> {shuttleVehicles} Van{shuttleVehicles > 1 ? 's' : ''}
-                    </span>
+                  {tripType === 'shuttle' ? (
+                    <>
+                      <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
+                        <Car style={{ width: '14px', height: '14px', color: '#6d28d9' }} /> {shuttleVehicles} {shuttleVehicles === 1 ? 'Vehicle' : 'Vehicles'}
+                      </span>
+                      {shuttleHudMemo?.ready && (
+                        <span style={{ fontSize: '12.5px', color: '#5b21b6', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
+                          ↺ {shuttleHudMemo.totalLoopsAllBuses} {shuttleHudMemo.totalLoopsAllBuses === 1 ? 'Loop' : 'Loops'}
+                        </span>
+                      )}
+                      {(shuttleHudMemo?.ready || routeDuration !== null) && (
+                        <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                          <Clock style={{ width: '14px', height: '14px', color: '#f59e0b' }} />
+                          {shuttleHudMemo?.ready ? formatSmartWaitDuration(shuttleHudMemo.totalServiceMins) : formatDuration(routeDuration || 0)}
+                        </span>
+                      )}
+                      {(shuttleHudMemo?.ready || routeDistance !== null) && (
+                        <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                          <Navigation style={{ width: '14px', height: '14px', color: '#ec4899' }} />
+                          {formatDistance(shuttleHudMemo?.ready ? shuttleHudMemo.totalServiceDistM : (routeDistance || 0), clientGeoContext.distanceUnit)}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                        <Users style={{ width: '14px', height: '14px', color: '#8b5cf6' }} /> {passengers} Pax
+                      </span>
+                      {routeDuration !== null && (
+                        <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                          <Clock style={{ width: '14px', height: '14px', color: '#f59e0b' }} /> {formatDuration(routeDuration)}
+                        </span>
+                      )}
+                      {routeDistance !== null && (
+                        <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600 }}>
+                          <Navigation style={{ width: '14px', height: '14px', color: '#ec4899' }} /> {formatDistance(routeDistance, clientGeoContext.distanceUnit)}
+                        </span>
+                      )}
+                    </>
                   )}
                   {tripType !== 'multi-day' && startDate && (
                     <span style={{ fontSize: '13px', color: '#475569', display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 600, flexWrap: 'wrap' }}>
@@ -5202,7 +5224,11 @@ export function BookingPanel({
             onSelectionChange={onQuoteSelected}
             tripType={tripType}
             passengers={tripType === 'shuttle' ? shuttleVehicles : passengers}
-            routeDistanceKm={routeDistance ? Math.round(clientGeoContext.distanceUnit === 'mi' ? routeDistance * 0.000621371 : routeDistance / 1000) : 40}
+            routeDistanceKm={
+              tripType === 'shuttle' && shuttleHudMemo?.ready
+                ? Math.max(1, Math.round((shuttleHudMemo.totalServiceDistM / shuttleHudMemo.vehiclesCount) * (clientGeoContext.distanceUnit === 'mi' ? 0.000621371 : 0.001)))
+                : (routeDistance ? Math.round(clientGeoContext.distanceUnit === 'mi' ? routeDistance * 0.000621371 : routeDistance / 1000) : 40)
+            }
             bookingDetails={{
               pickup: pickupLoc,
               dropoff: dropoffLoc,
@@ -5225,6 +5251,9 @@ export function BookingPanel({
               roundTripMode,
               serviceMode,
               routeLegs,
+              shuttleVehicles,
+              shuttleTotalLoops: shuttleHudMemo?.totalLoopsAllBuses,
+              shuttleEstFinishFormatted: shuttleHudMemo?.estFleetFinishFormatted,
               shuttleVehicleOvertimes,
               shuttleVehicleEndings,
               shuttleVehicleCustomLoops,
