@@ -99,21 +99,20 @@ export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onAct
 
       {/* Multi-Day Tab Selector */}
       {isMultiDay && (
-         <div className="px-6 py-3 border-b bg-slate-50/50 overflow-x-auto flex gap-2 shrink-0">
-           {multiDayStore.map((day: any, i: number) => (
-             <button
-               key={i}
-               onClick={() => handleDayChange(i)}
-               className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${
-                 currentDayIdx === i 
-                   ? "bg-blue-600 text-white shadow-md shadow-blue-600/20" 
-                   : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-               }`}
-             >
-               Day {i + 1}
-             </button>
-           ))}
-         </div>
+        <div className="px-6 py-3 border-b bg-slate-50/50 overflow-x-auto flex gap-2 shrink-0">
+          {multiDayStore.map((day: any, i: number) => (
+            <button
+              key={i}
+              onClick={() => handleDayChange(i)}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors ${currentDayIdx === i
+                ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+                }`}
+            >
+              Day {i + 1}
+            </button>
+          ))}
+        </div>
       )}
 
       {/* Body: Timeline */}
@@ -127,11 +126,11 @@ export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onAct
             const isLast = idx === waypoints.length - 1
             const isStop = !isFirst && !isLast
             const Icon = isFirst ? Navigation : isLast ? Flag : MapPin
-            const circleClass = isFirst 
-              ? "bg-emerald-500 text-white shadow-emerald-500/20" 
-              : isLast 
-              ? "bg-rose-500 text-white shadow-rose-500/20" 
-              : "bg-white border-2 border-blue-500 shadow-sm"
+            const circleClass = isFirst
+              ? "bg-emerald-500 text-white shadow-emerald-500/20"
+              : isLast
+                ? "bg-rose-500 text-white shadow-rose-500/20"
+                : "bg-white border-2 border-blue-500 shadow-sm"
 
             const labelColor = isFirst ? "text-emerald-500" : isLast ? "text-rose-500" : "text-blue-500"
 
@@ -140,12 +139,12 @@ export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onAct
                 {/* Circle Marker */}
                 <div className={`w-10 h-10 rounded-full flex items-center justify-center shadow-md relative z-10 shrink-0 ring-4 ring-white transition-transform duration-300 group-hover:scale-110 ${circleClass}`}>
                   {isStop ? (
-                     <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
+                    <div className="w-2.5 h-2.5 rounded-full bg-blue-500" />
                   ) : (
-                     <Icon className="w-4 h-4" strokeWidth={2.5} />
+                    <Icon className="w-4 h-4" strokeWidth={2.5} />
                   )}
                 </div>
-                
+
                 {/* Content */}
                 <div className="pt-1 flex-1 min-w-0 pb-2">
                   <p className={`text-[11px] font-black uppercase tracking-widest mb-1 ${labelColor}`}>
@@ -157,7 +156,7 @@ export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onAct
                   <p className="text-sm text-slate-500 line-clamp-2">
                     {wp.address}
                   </p>
-                  
+
                   {/* Badges container */}
                   <div className="flex flex-wrap items-center gap-2 mt-2">
                     {wp.arriveTime && (
@@ -192,7 +191,7 @@ export function ItineraryTimelinePanel({ bookingDetails, activeDayIdx = 0, onAct
           })}
         </div>
       </div>
-      
+
       {/* Footer Info */}
       {option && (
         <div className="p-6 bg-slate-50 border-t shrink-0 flex items-center justify-between">

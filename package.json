@@ -28,7 +28,7 @@
     "leaflet-routing-machine": "^3.2.12",
     "libphonenumber-js": "^1.13.8",
     "lucide-react": "^1.14.0",
-    "next": "16.2.0",
+    "next": "16.4.6",
     "react": "19.2.4",
     "react-day-picker": "^10.0.0",
     "react-dom": "19.2.4",
@@ -44,12 +44,12 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
+    "@types/node": "^26.6.11",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.0",
+    "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "7.0.2"
   }
 }
