@@ -637,14 +637,17 @@ export function computeWaypointTimings(detailsRaw?: any, dbRow?: any, dayIdx: nu
 }
 
 /**
- * Commercial Passenger Hours-of-Service (HOS) Standby Threshold:
- * - Individual waits <= 45 min keep the driver On-Duty (Not Driving) (e.g. boarding, turnaround, brief stops).
+ * Commercial Passenger Hours-of-Service (HOS) Standby Thresholds:
+ * - Individual waits <= 3 min (Wait-to-On-Duty default) remain part of Driving Time (e.g. brief shuttle curb stops).
+ * - Individual waits > 3 min and <= 45 min switch the driver to On-Duty (Not Driving) (O.D. short stops).
  * - Individual waits > 45 min allow the driver to park the vehicle and log Off-Duty Rest, saving HOS
  *   so clients are never charged for a Second Driver simply because the vehicle waits at a destination!
  */
+export const DEFAULT_ON_DUTY_WAIT_THRESHOLD_MINS = 3
 export const DEFAULT_OFF_DUTY_WAIT_THRESHOLD_MINS = 45
 
 export interface CharterHosClassification {
+  roadDrivingHours: number
   pureDrivingHours: number
   onDutyWaitHours: number
   offDutyWaitHours: number
@@ -656,10 +659,22 @@ export function classifyCharterHosHours(params: {
   pureDrivingMins: number
   explicitWaitBlocksMins: number[]
   totalScheduledMins?: number
+  onDutyThresholdMins?: number
   offDutyThresholdMins?: number
 }): CharterHosClassification {
-  const threshold = Math.max(30, Number(params.offDutyThresholdMins || DEFAULT_OFF_DUTY_WAIT_THRESHOLD_MINS))
-  const pureDriveMins = Math.max(5, Number(params.pureDrivingMins || 0))
+  const onDutyThreshold = Math.max(
+    0,
+    Number(
+      params.onDutyThresholdMins !== undefined
+        ? params.onDutyThresholdMins
+        : DEFAULT_ON_DUTY_WAIT_THRESHOLD_MINS
+    )
+  )
+  const offDutyThreshold = Math.max(
+    onDutyThreshold,
+    Number(params.offDutyThresholdMins || DEFAULT_OFF_DUTY_WAIT_THRESHOLD_MINS)
+  )
+  const roadDriveMins = Math.max(5, Number(params.pureDrivingMins || 0))
   const blocks: number[] = []
   let explicitSum = 0
 
@@ -672,26 +687,32 @@ export function classifyCharterHosHours(params: {
   }
 
   const totalSched = Number(params.totalScheduledMins || 0)
-  if (totalSched > pureDriveMins + explicitSum + 1) {
-    blocks.push(totalSched - pureDriveMins - explicitSum)
+  if (totalSched > roadDriveMins + explicitSum + 1) {
+    blocks.push(totalSched - roadDriveMins - explicitSum)
   }
 
+  let microStopDriveMins = 0
   let onDutyMins = 0
   let offDutyMins = 0
   for (const w of blocks) {
-    if (w > threshold) {
-      offDutyMins += w
-    } else {
+    if (w <= onDutyThreshold) {
+      microStopDriveMins += w
+    } else if (w <= offDutyThreshold) {
       onDutyMins += w
+    } else {
+      offDutyMins += w
     }
   }
 
-  const pureDrivingHours = +(pureDriveMins / 60).toFixed(4)
+  const effectiveDriveMins = roadDriveMins + microStopDriveMins
+  const roadDrivingHours = +(roadDriveMins / 60).toFixed(4)
+  const pureDrivingHours = +(effectiveDriveMins / 60).toFixed(4)
   const onDutyWaitHours = +(onDutyMins / 60).toFixed(4)
   const offDutyWaitHours = +(offDutyMins / 60).toFixed(4)
-  const activeOnDutyHours = +((pureDriveMins + onDutyMins) / 60).toFixed(4)
+  const activeOnDutyHours = +((effectiveDriveMins + onDutyMins) / 60).toFixed(4)
 
   return {
+    roadDrivingHours,
     pureDrivingHours,
     onDutyWaitHours,
     offDutyWaitHours,

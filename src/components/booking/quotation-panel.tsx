@@ -602,6 +602,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
           returnDistanceKm: bookingDetails?.returnDistanceKm,
           returnDurationHours: bookingDetails?.returnDurationHours,
           durationHours: bookingDetails?.duration ? bookingDetails.duration / 3600 : undefined,
+          roadDrivingHours: bookingDetails?.roadDrivingHours,
           pureDrivingHours: bookingDetails?.pureDrivingHours,
           onDutyWaitHours: bookingDetails?.onDutyWaitHours,
           offDutyWaitHours: bookingDetails?.offDutyWaitHours,

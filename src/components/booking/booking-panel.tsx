@@ -2307,6 +2307,7 @@ export function BookingPanel({
       headwayMins,
       loopsPerBus,
       maxBusLoops,
+      roadDrivingMinsPerBus: Math.round(shuttleBusHos.roadDrivingHours * 60),
       pureDrivingMinsPerBus: Math.round(shuttleBusHos.pureDrivingHours * 60),
       onDutyWaitMinsPerBus: Math.round(shuttleBusHos.onDutyWaitHours * 60),
       offDutyWaitMinsPerBus: Math.round(shuttleBusHos.offDutyWaitHours * 60),
@@ -5294,6 +5295,7 @@ export function BookingPanel({
                 if (tripType === 'shuttle' && shuttleHudMemo?.ready) {
                   return {
                     effectiveTotalHours: Math.max(1, (shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount) / 60),
+                    roadDrivingHours: ((shuttleHudMemo as any).roadDrivingMinsPerBus ?? shuttleHudMemo.pureDrivingMinsPerBus ?? (shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount)) / 60,
                     pureDrivingHours: (shuttleHudMemo.pureDrivingMinsPerBus ?? (shuttleHudMemo.totalFleetActiveMins / shuttleHudMemo.vehiclesCount)) / 60,
                     onDutyWaitHours: (shuttleHudMemo.onDutyWaitMinsPerBus ?? 0) / 60,
                     offDutyWaitHours: (shuttleHudMemo.offDutyWaitMinsPerBus ?? 0) / 60,
@@ -5340,6 +5342,7 @@ export function BookingPanel({
                 });
                 return {
                   effectiveTotalHours: totalCharterSec / 3600,
+                  roadDrivingHours: hos.roadDrivingHours,
                   pureDrivingHours: hos.pureDrivingHours,
                   onDutyWaitHours: hos.onDutyWaitHours,
                   offDutyWaitHours: hos.offDutyWaitHours,
