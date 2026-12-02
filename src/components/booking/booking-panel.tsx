@@ -232,6 +232,11 @@ export function BookingPanel({
     }
   }, [clientGeoContext.city, clientGeoContext.country, clientGeoContext.countryCode, clientGeoContext.lat, clientGeoContext.lon, onAreaContextChange])
 
+  const [liveHosThresholds, setLiveHosThresholds] = React.useState<{ onDutyMins: number; offDutyMins: number }>({
+    onDutyMins: 3,
+    offDutyMins: 45,
+  })
+
   React.useEffect(() => {
     if (onCountryCodeChange && clientGeoContext.countryCode) {
       onCountryCodeChange(clientGeoContext.countryCode)
@@ -240,15 +245,33 @@ export function BookingPanel({
     const fetchUnit = async () => {
       if (!clientGeoContext.countryCode) return
       const supabase = createClient()
-      const { data } = await supabase.from('country_configurations').select('distance_unit').eq('country_code', clientGeoContext.countryCode).maybeSingle()
+      const { data } = await supabase.from('country_configurations').select('distance_unit, config').eq('country_code', clientGeoContext.countryCode).maybeSingle()
       
-      const newUnit = data?.distance_unit === 'mi' ? 'mi' : 'km'
+      const cfgAny = (data as any)?.config
+      const cfgDist = String(cfgAny?.units?.distance || '').toLowerCase()
+      const newUnit = ((data as any)?.distance_unit === 'mi' || cfgDist.startsWith('mi')) ? 'mi' : 'km'
       setClientGeoContext(prev => ({
         ...prev,
         distanceUnit: newUnit
       }))
       if (onDistanceUnitChange) {
         onDistanceUnitChange(newUnit)
+      }
+
+      // Extract dynamic country HOS thresholds from SuperAdmin solutions cascade
+      const rawSols = cfgAny?.solutions
+      const solArr = Array.isArray(rawSols)
+        ? rawSols
+        : (rawSols && typeof rawSols === 'object' ? (rawSols.default || Object.values(rawSols)[0]) : null)
+      const firstVehRc = Array.isArray(solArr) ? solArr[0]?.vehicles?.[0]?.rateCards : null
+      const sampleCard = firstVehRc?.roundTrip || firstVehRc?.shuttle || firstVehRc?.oneWay
+      if (sampleCard) {
+        const parsedOn = Number(sampleCard.onDutyWaitThresholdMins)
+        const parsedOff = Number(sampleCard.offDutyWaitThresholdMins)
+        setLiveHosThresholds({
+          onDutyMins: Number.isFinite(parsedOn) && parsedOn >= 0 ? parsedOn : 3,
+          offDutyMins: Number.isFinite(parsedOff) && parsedOff > 0 ? parsedOff : 45,
+        })
       }
     }
     fetchUnit()
@@ -2285,6 +2308,8 @@ export function BookingPanel({
     const shuttleBusHos = classifyCharterHosHours({
       pureDrivingMins: maxBusLoops * pureDrivePerLoopMins,
       explicitWaitBlocksMins: waitBlocksPerBusMins,
+      onDutyThresholdMins: liveHosThresholds.onDutyMins,
+      offDutyThresholdMins: liveHosThresholds.offDutyMins,
     })
 
     return {
@@ -2359,6 +2384,7 @@ export function BookingPanel({
     shuttleVehicleCustomLoops,
     routeDistance,
     today,
+    liveHosThresholds,
   ])
 
   React.useEffect(() => {
@@ -5339,6 +5365,8 @@ export function BookingPanel({
                   pureDrivingMins: driveSec / 60,
                   explicitWaitBlocksMins: explicitBlocks,
                   totalScheduledMins: totalCharterSec / 60,
+                  onDutyThresholdMins: liveHosThresholds.onDutyMins,
+                  offDutyThresholdMins: liveHosThresholds.offDutyMins,
                 });
                 return {
                   effectiveTotalHours: totalCharterSec / 3600,
