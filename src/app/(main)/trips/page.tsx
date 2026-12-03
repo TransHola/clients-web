@@ -24,6 +24,7 @@ import { resolveTripSchedule } from "@/lib/schedule-utils"
 type Booking = {
   id: string
   ref: string
+  brandCode: string
   vehicle: string
   driver?: { name: string; phone: string; rating: number; plate: string }
   operator?: { name: string; phone: string }
@@ -64,6 +65,7 @@ export default function TripsPage() {
   const [cancellingId, setCancellingId] = React.useState<string | null>(null)
   const [isCancelling, setIsCancelling] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState("")
+  const [brandFilter, setBrandFilter] = React.useState<"all" | "bushola" | "tourshola">("all")
   const [currentUser, setCurrentUser] = React.useState<any>(null)
   const [guestLookupRef, setGuestLookupRef] = React.useState("")
   const [isLookingUp, setIsLookingUp] = React.useState(false)
@@ -202,6 +204,7 @@ export default function TripsPage() {
           return {
             id: b.id,
             ref: b.booking_ref || b.booking_reference || `BK-${b.id.substring(0, 8).toUpperCase()}`,
+            brandCode: String(b.brand_code || details.brandCode || 'bushola').toLowerCase(),
             vehicle: b.requested_vehicle_class || details.option?.name || b.vehicle_type || "Executive Vehicle",
             from: fromAddress,
             to: toAddress,
@@ -286,15 +289,16 @@ export default function TripsPage() {
   const tabs = ["all", "upcoming", "in_progress", "completed", "cancelled"] as const
 
   const filteredBookings = React.useMemo(() => {
-    if (!searchQuery.trim()) return bookings
+    const byBrand = brandFilter === "all" ? bookings : bookings.filter(b => b.brandCode === brandFilter)
+    if (!searchQuery.trim()) return byBrand
     const q = searchQuery.toLowerCase()
-    return bookings.filter(b =>
+    return byBrand.filter(b =>
       b.ref.toLowerCase().includes(q) ||
       b.from.toLowerCase().includes(q) ||
       b.to.toLowerCase().includes(q) ||
       b.vehicle.toLowerCase().includes(q)
     )
-  }, [bookings, searchQuery])
+  }, [bookings, searchQuery, brandFilter])
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -371,6 +375,34 @@ export default function TripsPage() {
           </div>
         </div>
       )}
+
+      {/* Unified Ecosystem Brand Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex items-center gap-1.5">
+          {[
+            { code: "all", label: "All Ecosystem" },
+            { code: "bushola", label: "BusHola Charters" },
+            { code: "tourshola", label: "ToursHola Experiences" },
+          ].map((item) => (
+            <button
+              key={item.code}
+              type="button"
+              onClick={() => setBrandFilter(item.code as any)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                brandFilter === item.code
+                  ? "bg-slate-900 text-white border-slate-900"
+                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-3 text-xs font-bold">
+          <a href="https://bushola.com" className="text-sky-600 hover:underline">Book BusHola →</a>
+          <a href="https://tourshola.com" className="text-emerald-600 hover:underline">Explore ToursHola →</a>
+        </div>
+      </div>
 
       {/* Tabs Filter */}
       <Tabs defaultValue="all" className="flex-col">
@@ -612,6 +644,13 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
         <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1 flex-wrap">
             <span className="font-black text-base truncate max-w-[150px]">{b.vehicle}</span>
+            <span className={`shrink-0 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider rounded-md border ${
+              b.brandCode === 'tourshola'
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-sky-50 text-sky-700 border-sky-200'
+            }`}>
+              {b.brandCode === 'tourshola' ? 'ToursHola' : 'BusHola'}
+            </span>
             {b.rawDetails?.isThirdParty && (
               <span className="shrink-0 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-amber-700 bg-amber-100 rounded-md border border-amber-200">Agency</span>
             )}
