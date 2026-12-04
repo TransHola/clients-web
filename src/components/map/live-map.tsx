@@ -9,6 +9,7 @@ import "leaflet-routing-machine"
 import { GisClient, type CurbMeshResponse, type RecommendedPickupSpot } from "@/lib/gis-client"
 import { formatSmartWaitDuration, formatOrdinal, type ShuttleHudData } from "@/lib/schedule-utils"
 import { SmartWaitStepper } from "@/components/booking/smart-wait-stepper"
+import { getTransholaPinSpec } from "@transhola/ui"
 
 const WORLD_MERCATOR_BOUNDS: L.LatLngBoundsExpression = [
   [-85.0511, -180],
@@ -124,92 +125,16 @@ export interface SavedRoute {
   stops: StopLocation[]
 }
 
-// ─── Unified Modern Luxury Badge Markers (Start [▶], End [⚑], Dual [▶|⚑], Stop [1..N]) ───
+// ─── Unified Modern Luxury Badge Markers (Centralized in @transhola/ui) ───
 function makePin(type: "start" | "stop" | "end" | "dual", label?: string | number) {
-  if (type === "dual") {
-    const dualHtml = `
-      <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
-        <div class="transhola-pin-shell transhola-dual-badge" style="position:relative;display:inline-flex;align-items:center;background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);border:2.5px solid #ffffff;border-radius:16px;box-shadow:0 8px 20px rgba(15,23,42,0.38),0 2px 6px rgba(15,23,42,0.22);height:30px;padding:1.5px;box-sizing:border-box;">
-          <div style="display:flex;align-items:center;justify-content:center;width:23px;height:23px;padding-left:1px;">
-            <svg width="10.5" height="10.5" viewBox="0 0 24 24" fill="#ffffff"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-          </div>
-          <div style="width:1px;height:14px;background:rgba(255,255,255,0.26);"></div>
-          <div style="display:flex;align-items:center;justify-content:center;width:24px;height:23px;background:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);border-radius:12px;">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="#ffffff"><path d="M4 2v20h2.2V14h12.8l-2.4-4.5L19 4H6.2V2H4z"/></svg>
-          </div>
-          <div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5.5px solid transparent;border-right:5.5px solid transparent;border-top:6px solid #0f172a;filter:drop-shadow(0 2px 2px rgba(15,23,42,0.28));"></div>
-        </div>
-        <span style="margin-top:4px;width:8px;height:4px;border-radius:999px;background:rgba(15,23,42,0.28);display:block;"></span>
-      </div>
-    `
-    return L.divIcon({
-      className: "transhola-marker-root",
-      html: dualHtml,
-      iconSize: [54, 40],
-      iconAnchor: [27, 38],
-      popupAnchor: [0, -38],
-      tooltipAnchor: [0, -36],
-    })
-  }
-
-  if (type === "start") {
-    const startHtml = `
-      <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
-        <div class="transhola-pin-shell" style="position:relative;display:inline-flex;align-items:center;justify-content:center;gap:5px;background:linear-gradient(135deg,#0f172a 0%,#1e293b 100%);border:2.5px solid #ffffff;border-radius:16px;box-shadow:0 8px 20px rgba(15,23,42,0.38),0 2px 6px rgba(15,23,42,0.22);width:34px;height:30px;box-sizing:border-box;">
-          <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="#ffffff" style="margin-left:1.5px;"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-          <span style="position:absolute;top:4px;right:4px;width:5px;height:5px;border-radius:999px;background:#10b981;box-shadow:0 0 6px rgba(16,185,129,0.8);"></span>
-          <div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5.5px solid transparent;border-right:5.5px solid transparent;border-top:6px solid #0f172a;filter:drop-shadow(0 2px 2px rgba(15,23,42,0.28));"></div>
-        </div>
-        <span style="margin-top:4px;width:8px;height:4px;border-radius:999px;background:rgba(15,23,42,0.28);display:block;"></span>
-      </div>
-    `
-    return L.divIcon({
-      className: "transhola-marker-root",
-      html: startHtml,
-      iconSize: [36, 40],
-      iconAnchor: [18, 38],
-      popupAnchor: [0, -38],
-      tooltipAnchor: [0, -36],
-    })
-  }
-
-  if (type === "end") {
-    const endHtml = `
-      <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
-        <div class="transhola-pin-shell" style="position:relative;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#2563eb 0%,#1d4ed8 100%);border:2.5px solid #ffffff;border-radius:16px;box-shadow:0 8px 20px rgba(37,99,235,0.42),0 2px 6px rgba(15,23,42,0.2);width:34px;height:30px;box-sizing:border-box;">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="#ffffff" style="margin-left:1px;"><path d="M4 2v20h2.2V14h12.8l-2.4-4.5L19 4H6.2V2H4z"/></svg>
-          <div style="position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5.5px solid transparent;border-right:5.5px solid transparent;border-top:6px solid #1d4ed8;filter:drop-shadow(0 2px 2px rgba(37,99,235,0.3));"></div>
-        </div>
-        <span style="margin-top:4px;width:8px;height:4px;border-radius:999px;background:rgba(37,99,235,0.28);display:block;"></span>
-      </div>
-    `
-    return L.divIcon({
-      className: "transhola-marker-root",
-      html: endHtml,
-      iconSize: [36, 40],
-      iconAnchor: [18, 38],
-      popupAnchor: [0, -38],
-      tooltipAnchor: [0, -36],
-    })
-  }
-
-  // Numbered shuttle / intermediate stop — Electric Violet capsule badge
-  const stopHtml = `
-    <div class="transhola-pin-wrap" style="position:relative;display:flex;flex-direction:column;align-items:center;user-select:none;">
-      <div class="transhola-pin-shell" style="position:relative;display:inline-flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#7c3aed 0%,#6d28d9 100%);border:2.5px solid #ffffff;border-radius:15px;box-shadow:0 8px 18px rgba(124,58,237,0.38),0 2px 6px rgba(15,23,42,0.18);min-width:30px;height:28px;padding:0 7px;box-sizing:border-box;">
-        <span style="color:#ffffff;font-size:11.5px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1;">${label ?? 1}</span>
-        <div style="position:absolute;bottom:-5.5px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-top:5.5px solid #6d28d9;"></div>
-      </div>
-      <span style="margin-top:3.5px;width:7px;height:3.5px;border-radius:999px;background:rgba(124,58,237,0.28);display:block;"></span>
-    </div>
-  `
+  const spec = getTransholaPinSpec(type, { label })
   return L.divIcon({
     className: "transhola-marker-root",
-    html: stopHtml,
-    iconSize: [32, 37],
-    iconAnchor: [16, 35],
-    popupAnchor: [0, -35],
-    tooltipAnchor: [0, -33],
+    html: spec.html,
+    iconSize: spec.iconSize,
+    iconAnchor: spec.iconAnchor,
+    popupAnchor: spec.popupAnchor,
+    tooltipAnchor: spec.tooltipAnchor,
   })
 }
 
