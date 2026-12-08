@@ -265,6 +265,55 @@ function buildSmoothGeodesicFallback(waypoints: RouteWayPoint[], hasReturnLoop: 
   }
 }
 
+function decodeOsrmPolyline5(encoded: string): [number, number][] {
+  const coords: [number, number][] = []
+  let index = 0
+  let lat = 0
+  let lng = 0
+  while (index < encoded.length) {
+    let b = 0
+    let shift = 0
+    let result = 0
+    do {
+      b = encoded.charCodeAt(index++) - 63
+      result |= (b & 0x1f) << shift
+      shift += 5
+    } while (b >= 0x20 && index <= encoded.length)
+    lat += result & 1 ? ~(result >> 1) : result >> 1
+
+    shift = 0
+    result = 0
+    do {
+      b = encoded.charCodeAt(index++) - 63
+      result |= (b & 0x1f) << shift
+      shift += 5
+    } while (b >= 0x20 && index <= encoded.length)
+    lng += result & 1 ? ~(result >> 1) : result >> 1
+
+    const dLat = lat / 1e5
+    const dLon = lng / 1e5
+    if (Number.isFinite(dLat) && Number.isFinite(dLon)) {
+      coords.push([dLat, dLon])
+    }
+  }
+  return coords
+}
+
+function extractRouteLatLngs(geometry: any): [number, number][] | null {
+  if (!geometry) return null
+  if (typeof geometry === "string" && geometry.length >= 2) {
+    const decoded = decodeOsrmPolyline5(geometry)
+    return decoded.length >= 2 ? decoded : null
+  }
+  if (Array.isArray(geometry?.coordinates) && geometry.coordinates.length >= 2) {
+    return geometry.coordinates.map(([lon, lat]: [number, number]) => [Number(lat), Number(lon)])
+  }
+  if (Array.isArray(geometry) && geometry.length >= 2 && Array.isArray(geometry[0])) {
+    return geometry.map(([a, b]: [number, number]) => [Number(a), Number(b)])
+  }
+  return null
+}
+
 async function resolveFailSafeStreetRoute(
   waypoints: RouteWayPoint[],
   hasReturnLoop: boolean,
@@ -297,11 +346,8 @@ async function resolveFailSafeStreetRoute(
       if (res.ok) {
         const data = await res.json()
         const route = data?.routes?.[0]
-        const rawCoords = route?.geometry?.coordinates
-        if (Array.isArray(rawCoords) && rawCoords.length >= 2) {
-          const latLngs: [number, number][] = rawCoords.map(
-            ([lon, lat]: [number, number]) => [Number(lat), Number(lon)]
-          )
+        const latLngs = extractRouteLatLngs(route?.geometry)
+        if (latLngs && latLngs.length >= 2) {
           const legs: Array<{ distance?: number; duration?: number }> = Array.isArray(route.legs)
             ? route.legs
             : []

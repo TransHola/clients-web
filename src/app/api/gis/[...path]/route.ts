@@ -115,6 +115,38 @@ function forwardGeoHeaders(req: NextRequest): Record<string, string> {
   return headers;
 }
 
+function decodePolyline5ToGeoJsonCoords(encoded: string): [number, number][] {
+  const coords: [number, number][] = [];
+  let index = 0;
+  let lat = 0;
+  let lng = 0;
+  while (index < encoded.length) {
+    let b = 0;
+    let shift = 0;
+    let result = 0;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && index <= encoded.length);
+    lat += result & 1 ? ~(result >> 1) : result >> 1;
+    shift = 0;
+    result = 0;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= (b & 0x1f) << shift;
+      shift += 5;
+    } while (b >= 0x20 && index <= encoded.length);
+    lng += result & 1 ? ~(result >> 1) : result >> 1;
+    const dLat = lat / 1e5;
+    const dLon = lng / 1e5;
+    if (Number.isFinite(dLat) && Number.isFinite(dLon)) {
+      coords.push([dLon, dLat]);
+    }
+  }
+  return coords;
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
@@ -122,6 +154,7 @@ export async function GET(
   const { path } = await context.params;
   const subPath = (path || []).join('/');
   const search = req.nextUrl.search || '';
+  const wantsGeoJson = req.nextUrl.searchParams.get('geometries') === 'geojson';
   const targetUrl = `${GIS_INTERNAL_URL}/${subPath}${search}`;
 
   const ctrl = new AbortController();
@@ -135,6 +168,16 @@ export async function GET(
     });
     if (upstream.ok) {
       const data = await upstream.json();
+      if (wantsGeoJson && Array.isArray(data?.routes)) {
+        for (const r of data.routes) {
+          if (typeof r?.geometry === 'string' && r.geometry.length >= 2) {
+            r.geometry = {
+              type: 'LineString',
+              coordinates: decodePolyline5ToGeoJsonCoords(r.geometry),
+            };
+          }
+        }
+      }
       return NextResponse.json(data, { status: upstream.status });
     }
     if (subPath === 'context') {
