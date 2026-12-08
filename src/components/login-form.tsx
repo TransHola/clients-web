@@ -260,7 +260,22 @@ export function LoginForm({
                               <KeyRound size={14} className="text-orange-500" />
                               7-Digit Security Code
                           </span>
-                          <span className="text-[10px] text-slate-400">Valid 10 min</span>
+                          <span className="flex items-center gap-2">
+                              <button
+                                  type="button"
+                                  onClick={async () => {
+                                      try {
+                                          const clip = await navigator.clipboard.readText()
+                                          const digits = (clip || "").replace(/\D/g, "").slice(0, 7)
+                                          if (digits) setOtpCode(digits)
+                                      } catch {}
+                                  }}
+                                  className="px-2 py-0.5 rounded-md bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/25 text-[10px] font-extrabold tracking-normal normal-case transition-colors cursor-pointer"
+                              >
+                                  Paste code
+                              </button>
+                              <span className="text-[10px] text-slate-400">Valid 10 min</span>
+                          </span>
                       </label>
                       <input
                           ref={otpInputRef}
@@ -268,9 +283,17 @@ export function LoginForm({
                           type="text"
                           inputMode="numeric"
                           autoComplete="one-time-code"
-                          maxLength={7}
+                          maxLength={14}
                           placeholder="8789707"
                           value={otpCode}
+                          onPaste={(e) => {
+                              const pasted = e.clipboardData?.getData("text") || ""
+                              const digits = pasted.replace(/\D/g, "").slice(0, 7)
+                              if (digits) {
+                                  e.preventDefault()
+                                  setOtpCode(digits)
+                              }
+                          }}
                           onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 7))}
                           className="w-full h-14 text-center font-mono text-2xl font-extrabold tracking-[0.28em] bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl outline-none focus:border-orange-500 focus:ring-4 focus:ring-orange-500/10"
                       />
