@@ -27,13 +27,19 @@ export async function GET(request: NextRequest) {
 
   const adminClient = createAdminClient()
 
-  // Single-UUID quotation/booking hydration (e.g. ?quote=<uuid> Edit Quotation flow)
-  if (singleId && /^[0-9a-f-]{36}$/i.test(singleId)) {
-    const { data, error } = await (adminClient as any)
+  // Single-UUID or Single-PNR booking/quotation hydration (e.g. /booking-success/[id] or ?quote=<uuid>)
+  if (singleId) {
+    const isUuid = /^[0-9a-f-]{36}$/i.test(singleId)
+    const cleanRef = singleId.trim().toUpperCase()
+    let queryBuilder = (adminClient as any)
       .from('bookings')
       .select('*, operator:assigned_operator_id(company_name, phone_number)')
-      .eq('id', singleId)
-      .maybeSingle()
+
+    queryBuilder = isUuid
+      ? queryBuilder.eq('id', singleId)
+      : queryBuilder.eq('booking_ref', cleanRef)
+
+    const { data, error } = await queryBuilder.maybeSingle()
 
     if (error || !data) {
       return NextResponse.json({ found: false, error: error?.message || 'Not found' }, { status: 200 })
@@ -41,20 +47,36 @@ export async function GET(request: NextRequest) {
 
     const uid = verifiedUser?.id || null
     let userOrgId: string | null = verifiedUser?.user_metadata?.organization_id || null
-    if (uid && !userOrgId) {
+    let ownerFullName: string | null =
+      verifiedUser?.user_metadata?.full_name ||
+      verifiedUser?.user_metadata?.name ||
+      null
+
+    const profileLookupId = data.user_id || data.customer_id || uid
+    if (profileLookupId) {
       try {
         const { data: prof } = await (adminClient as any)
           .from('profiles')
-          .select('preferences')
-          .eq('id', uid)
+          .select('full_name, first_name, last_name, email, preferences')
+          .eq('id', profileLookupId)
           .maybeSingle()
-        userOrgId = prof?.preferences?.organizationId || null
+        if (prof) {
+          if (!userOrgId && profileLookupId === uid) {
+            userOrgId = prof?.preferences?.organizationId || null
+          }
+          const resolvedProfName =
+            prof.full_name ||
+            `${prof.first_name || ''} ${prof.last_name || ''}`.trim() ||
+            null
+          if (resolvedProfName) ownerFullName = resolvedProfName
+        }
       } catch {}
     }
 
     const rowRef = String(data.booking_ref || data.booking_details?.ref || '').toUpperCase()
+    const isDirectRefLookup = !isUuid && rowRef === cleanRef
     const isGuestRefMatch = rowRef && guestRefs.some((r) => r.toUpperCase() === rowRef)
-    const isUnclaimedGuestQuote = !data.customer_id && !data.user_id && String(data.status || '').toLowerCase() === 'quotation'
+    const isUnclaimedGuestRecord = !data.customer_id && !data.user_id
     const isAuthorizedOwner =
       Boolean(
         uid &&
@@ -62,14 +84,24 @@ export async function GET(request: NextRequest) {
             data.user_id === uid ||
             (userOrgId && (data.customer_id === userOrgId || data.user_id === userOrgId)))
       ) ||
+      isDirectRefLookup ||
       isGuestRefMatch ||
-      isUnclaimedGuestQuote
+      isUnclaimedGuestRecord
 
     if (!isAuthorizedOwner) {
       return NextResponse.json({ found: false, error: 'Unauthorized' }, { status: 403 })
     }
 
-    return NextResponse.json({ found: true, record: data }, { status: 200 })
+    return NextResponse.json(
+      {
+        found: true,
+        record: {
+          ...data,
+          resolved_passenger_name: ownerFullName || data.booking_details?.userEmail || null,
+        },
+      },
+      { status: 200 }
+    )
   }
 
   // Optional single-reference lookup for guest booking search

@@ -50,11 +50,12 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
     ? option.vehicles.map((v: any) => `${v.count}x ${v.type}`).join(' + ')
     : b.vehicle_type || option.label || 'Premium Fleet'
 
-  const total = option.price || b.price || 0
-  const baseFare = Math.round(total * 0.75)
-  const tax = Math.round(total * 0.05)
-  const fees = total - baseFare - tax
-  const ataTime = b.ataTime ? formatTimeStr(b.ataTime) : option.eta || "TBD"
+  const passengerName = b.passengerName || "Charter Passenger"
+  const currency = String(b.currency || "AED").toUpperCase()
+  const total = Number(option.price ?? b.price ?? 0)
+  const tax = Number((total * 0.05).toFixed(2))
+  const baseFare = Number((total - tax).toFixed(2))
+  const ataTime = b.ataTime ? formatTimeStr(b.ataTime) : b.endTime ? formatTimeStr(b.endTime) : option.eta || "Scheduled"
 
   return (
     <div className="fixed inset-0 z-[99999] flex flex-col bg-slate-900/95 backdrop-blur-md overflow-y-auto no-print">
@@ -122,7 +123,7 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
             <div className="grid grid-cols-3 gap-8 mb-12 pb-12 border-b border-slate-200">
               <div className="col-span-2">
                 <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4">Passenger Details</h3>
-                <p className="text-xl font-bold text-slate-900 mb-1">Guest Passenger</p>
+                <p className="text-xl font-bold text-slate-900 mb-1">{passengerName}</p>
                 <div className="flex items-center gap-4 mt-3">
                   <Badge icon={Users} label={`${passengers} Passenger${passengers !== 1 ? 's' : ''}`} />
                   <Badge icon={Car} label={exactVehicles} />
@@ -186,22 +187,18 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     <tr>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-700">Base Fare ({option.label})</td>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-900 text-right">${baseFare.toFixed(2)}</td>
+                      <td className="py-4 px-6 text-sm font-medium text-slate-700">Charter Fare ({exactVehicles})</td>
+                      <td className="py-4 px-6 text-sm font-medium text-slate-900 text-right">{currency} {baseFare.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                     </tr>
                     <tr>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-700">Taxes &amp; Surcharges</td>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-900 text-right">${tax.toFixed(2)}</td>
-                    </tr>
-                    <tr>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-700">Service Fees</td>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-900 text-right">${fees.toFixed(2)}</td>
+                      <td className="py-4 px-6 text-sm font-medium text-slate-700">Applicable Taxes &amp; Regulatory Fees</td>
+                      <td className="py-4 px-6 text-sm font-medium text-slate-900 text-right">{currency} {tax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                     </tr>
                   </tbody>
                   <tfoot className="bg-[#0f172a] text-white">
                     <tr>
-                      <td className="py-5 px-6 font-bold text-sm">TOTAL AMOUNT PAID</td>
-                      <td className="py-5 px-6 font-black text-xl text-emerald-400 text-right">${total.toFixed(2)}</td>
+                      <td className="py-5 px-6 font-bold text-sm">TOTAL AMOUNT CONFIRMED</td>
+                      <td className="py-5 px-6 font-black text-xl text-emerald-400 text-right">{currency} {total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                     </tr>
                   </tfoot>
                 </table>

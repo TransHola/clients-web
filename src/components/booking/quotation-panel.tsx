@@ -3046,33 +3046,30 @@ function ConfirmationPanel({ bookingId, option, bookingDetails, currency = "EUR"
 
       <div style={{ padding: '24px', flex: 1, display: 'flex', flexDirection: 'column', marginTop: '-30px', position: 'relative', zIndex: 10 }}>
         
-        {/* Dynamic Timeline */}
-        <div className="glass-panel" style={{ padding: '28px 20px', marginBottom: '20px', animation: 'slideUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both' }}>
-          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', position: 'relative' }}>
-            <div style={{ position: 'absolute', top: '16px', left: '10%', right: '10%', height: '4px', background: '#f1f5f9', zIndex: 0, borderRadius: '2px' }} />
-            <div style={{ position: 'absolute', top: '16px', left: '10%', width: mounted ? '40%' : '0%', height: '4px', background: 'linear-gradient(90deg, #10b981, #3b82f6)', zIndex: 0, borderRadius: '2px', transition: 'width 1s cubic-bezier(0.4, 0, 0.2, 1) 0.5s' }} />
-            
-            {steps.map((s, i) => {
-              const Step = s.icon;
-              return (
-                <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px', minWidth: '76px', position: 'relative', zIndex: 1, opacity: mounted ? 1 : 0, transform: mounted ? 'translateY(0)' : 'translateY(15px)', transition: `all 0.5s cubic-bezier(0.4, 0, 0.2, 1) ${(i * 0.15) + 0.3}s` }}>
-                  <div style={{ 
-                    width: '36px', height: '36px', borderRadius: '50%', 
-                    background: s.status === 'done' ? '#10b981' : s.status === 'active' ? '#3b82f6' : 'white', 
-                    border: `4px solid ${s.status === 'done' ? '#10b981' : s.status === 'active' ? '#3b82f6' : '#e2e8f0'}`, 
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', 
-                    boxShadow: s.status !== 'pending' ? `0 4px 12px ${s.status === 'done' ? 'rgba(16,185,129,0.3)' : 'rgba(59,130,246,0.3)'}` : '0 2px 4px rgba(0,0,0,0.02)',
-                    transition: 'all 0.3s ease'
-                  }}>
-                    <Step style={{ width: '16px', height: '16px', color: s.status !== 'pending' ? 'white' : '#cbd5e1' }} />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
-                    <span style={{ fontSize: '12px', fontWeight: 800, color: s.status !== 'pending' ? '#0f172a' : '#94a3b8', textAlign: 'center', lineHeight: 1.2 }}>{s.label}</span>
-                    <span style={{ fontSize: '10px', fontWeight: 600, color: '#94a3b8', textAlign: 'center' }}>{s.text}</span>
-                  </div>
-                </div>
-              )
-            })}
+        {/* Official E-Ticket Summary (Zero Internal Backend Pipeline Progress) */}
+        <div className="glass-panel" style={{ padding: '20px 22px', marginBottom: '20px', animation: 'slideUp 0.6s cubic-bezier(0.16, 1, 0.3, 1) 0.2s both' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+            <span style={{ fontSize: '10px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.14em', color: '#64748b' }}>
+              Electronic Charter Ticket
+            </span>
+            <span style={{ fontSize: '10px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', color: '#059669', background: '#ecfdf5', border: '1px solid #a7f3d0', padding: '2px 8px', borderRadius: '999px' }}>
+              OK to Board
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Origin</div>
+              <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {bookingDetails?.pickup?.name || bookingDetails?.pickup?.address?.split(',')[0] || 'Confirmed Pickup'}
+              </div>
+            </div>
+            <div style={{ color: '#0284c7', fontWeight: 900, fontSize: '14px' }}>&rarr;</div>
+            <div style={{ minWidth: 0, flex: 1, textAlign: 'right' }}>
+              <div style={{ fontSize: '10px', fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>Destination</div>
+              <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {bookingDetails?.dropoff?.name || bookingDetails?.dropoff?.address?.split(',')[0] || 'Confirmed Destination'}
+              </div>
+            </div>
           </div>
         </div>
 
