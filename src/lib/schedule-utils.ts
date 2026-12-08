@@ -721,4 +721,228 @@ export function classifyCharterHosHours(params: {
   }
 }
 
+export interface ResolvedBookingLifecycle {
+  category: 'upcoming' | 'in_progress' | 'completed' | 'cancelled'
+  effectiveDbStatus: string
+  scheduleBadge?: { label: string; color: string }
+  customStatusLabel?: string
+  startMs: number
+  endMs: number
+  isPastWindow: boolean
+  canCancel: boolean
+}
+
+const CUSTOM_BADGE_COLORS: Record<string, string> = {
+  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  blue: 'bg-blue-50 text-blue-700 border-blue-200',
+  indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  amber: 'bg-amber-50 text-amber-700 border-amber-200',
+  purple: 'bg-purple-50 text-purple-700 border-purple-200',
+  rose: 'bg-rose-50 text-rose-700 border-rose-200',
+  slate: 'bg-slate-100 text-slate-700 border-slate-200',
+}
+
+function localCalendarYmd(ms: number): string {
+  const d = new Date(ms)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/**
+ * Authoritative Time-Aware Booking Lifecycle Resolver:
+ * - Respects explicit terminal statuses (cancelled / completed / no_show) and operator custom statuses.
+ * - Automatically transitions confirmed/scheduled trips whose scheduled finish time has already passed
+ *   into "completed" (never leaving a past trip stuck in "Upcoming" or "Scheduled Today").
+ * - Restricts "Scheduled Today" strictly to trips scheduled on today's local calendar date whose window hasn't ended.
+ * - Restricts `canCancel` strictly to future trips (`nowMs < startMs`).
+ */
+export function resolveBookingLifecycleState(
+  dbRow: any,
+  detailsRaw?: any,
+  nowMs: number = Date.now()
+): ResolvedBookingLifecycle {
+  const b = dbRow || {}
+  const details = detailsRaw || b.booking_details || {}
+  const rawStatus = String(b.status || details.status || 'confirmed').trim().toLowerCase()
+
+  const mds = Array.isArray(details.multiDayStore) ? details.multiDayStore : []
+  const lastDayIdx = mds.length > 1 ? mds.length - 1 : 0
+
+  const firstDaySched = resolveTripSchedule(details, b, 0)
+  const lastDaySched = lastDayIdx > 0 ? resolveTripSchedule(details, b, lastDayIdx) : firstDaySched
+
+  let startMs = 0
+  if (details.actualStartAt) {
+    const t = new Date(details.actualStartAt).getTime()
+    if (!Number.isNaN(t)) startMs = t
+  }
+  if (!startMs && firstDaySched.startLocalIso) {
+    const t = new Date(firstDaySched.startLocalIso).getTime()
+    if (!Number.isNaN(t)) startMs = t
+  }
+  if (!startMs && (b.scheduled_at || b.pickup_date || b.start_time)) {
+    const t = new Date(b.scheduled_at || b.pickup_date || b.start_time).getTime()
+    if (!Number.isNaN(t)) startMs = t
+  }
+
+  let endMs = 0
+  if (details.actualEndAt) {
+    const t = new Date(details.actualEndAt).getTime()
+    if (!Number.isNaN(t)) endMs = t
+  }
+  if (!endMs && b.end_time) {
+    const t = new Date(b.end_time).getTime()
+    if (!Number.isNaN(t) && t > startMs) endMs = t
+  }
+  if (!endMs && lastDaySched.endLocalIso) {
+    const t = new Date(lastDaySched.endLocalIso).getTime()
+    if (!Number.isNaN(t)) endMs = t
+  }
+  if (startMs > 0 && (!endMs || endMs <= startMs)) {
+    // Minimum 2-hour operational window when only a pickup timestamp was stored
+    endMs = startMs + 2 * 60 * 60 * 1000
+  }
+
+  const isPastWindow = endMs > 0 && nowMs > endMs
+  const customLabel = typeof details.customStatusLabel === 'string' && details.customStatusLabel.trim()
+    ? details.customStatusLabel.trim()
+    : undefined
+  const customColorKey = String(details.customStatusColor || 'indigo').toLowerCase()
+  const customColorClass = CUSTOM_BADGE_COLORS[customColorKey] || CUSTOM_BADGE_COLORS.indigo
+  const customCategory = typeof details.customStatusCategory === 'string'
+    ? details.customStatusCategory.toLowerCase()
+    : undefined
+  const operatorUpdatedMs = details.operatorStatusUpdatedAt
+    ? new Date(details.operatorStatusUpdatedAt).getTime() || 0
+    : 0
+  // If operator manually set an active/hold status AFTER the original scheduled end time, honor their live override
+  const operatorOverrideAfterEnd = operatorUpdatedMs > endMs && endMs > 0
+
+  // 1. Terminal Cancelled / No-Show
+  if (b.cancelled_at || rawStatus === 'cancelled' || rawStatus === 'canceled' || rawStatus === 'no_show') {
+    return {
+      category: 'cancelled',
+      effectiveDbStatus: rawStatus === 'no_show' ? 'no_show' : 'cancelled',
+      scheduleBadge: customLabel
+        ? { label: customLabel, color: CUSTOM_BADGE_COLORS.rose }
+        : rawStatus === 'no_show'
+          ? { label: 'Passenger No-Show', color: CUSTOM_BADGE_COLORS.rose }
+          : undefined,
+      customStatusLabel: customLabel,
+      startMs,
+      endMs,
+      isPastWindow,
+      canCancel: false,
+    }
+  }
+
+  // 2. Explicit Completed
+  if (b.completed_at || rawStatus === 'completed') {
+    return {
+      category: 'completed',
+      effectiveDbStatus: 'completed',
+      scheduleBadge: customLabel
+        ? { label: customLabel, color: customColorClass }
+        : undefined,
+      customStatusLabel: customLabel,
+      startMs,
+      endMs,
+      isPastWindow: true,
+      canCancel: false,
+    }
+  }
+
+  // 3. Operator explicit custom category override (if set after scheduled end or trip hasn't ended yet)
+  if (
+    customCategory &&
+    ['upcoming', 'in_progress', 'completed', 'cancelled'].includes(customCategory) &&
+    (!isPastWindow || operatorOverrideAfterEnd || customCategory === 'completed' || customCategory === 'cancelled')
+  ) {
+    const cat = customCategory as 'upcoming' | 'in_progress' | 'completed' | 'cancelled'
+    return {
+      category: cat,
+      effectiveDbStatus: rawStatus,
+      scheduleBadge: customLabel ? { label: customLabel, color: customColorClass } : undefined,
+      customStatusLabel: customLabel,
+      startMs,
+      endMs,
+      isPastWindow,
+      canCancel: cat === 'upcoming' && (startMs === 0 || nowMs < startMs),
+    }
+  }
+
+  // 4. Past Trip Auto-Completion (scheduled finish window has elapsed!)
+  if (isPastWindow && !operatorOverrideAfterEnd) {
+    return {
+      category: 'completed',
+      effectiveDbStatus: 'completed',
+      scheduleBadge: customLabel
+        ? { label: customLabel, color: customColorClass }
+        : undefined,
+      customStatusLabel: customLabel,
+      startMs,
+      endMs,
+      isPastWindow: true,
+      canCancel: false,
+    }
+  }
+
+  // 5. Active / In-Progress Window
+  const isActiveStatus = ['in_progress', 'en_route', 'arrived', 'active', 'delayed', 'on_hold'].includes(rawStatus)
+  const isInsideScheduledWindow = startMs > 0 && endMs > 0 && nowMs >= startMs && nowMs <= endMs
+
+  if (isActiveStatus || Boolean(b.started_at) || isInsideScheduledWindow) {
+    let badge = customLabel ? { label: customLabel, color: customColorClass } : undefined
+    if (!badge) {
+      if (rawStatus === 'en_route') badge = { label: 'Chauffeur En Route', color: CUSTOM_BADGE_COLORS.indigo }
+      else if (rawStatus === 'arrived') badge = { label: 'Arrived at Pickup', color: CUSTOM_BADGE_COLORS.emerald }
+      else if (rawStatus === 'delayed') badge = { label: 'Delayed', color: CUSTOM_BADGE_COLORS.amber }
+      else if (rawStatus === 'on_hold') badge = { label: 'On Hold', color: CUSTOM_BADGE_COLORS.amber }
+      else badge = { label: 'In Progress', color: CUSTOM_BADGE_COLORS.indigo }
+    }
+    return {
+      category: 'in_progress',
+      effectiveDbStatus: isActiveStatus ? rawStatus : 'in_progress',
+      scheduleBadge: badge,
+      customStatusLabel: customLabel,
+      startMs,
+      endMs,
+      isPastWindow: false,
+      canCancel: false,
+    }
+  }
+
+  // 6. Future Upcoming Trip (startMs > nowMs)
+  const todayYmd = localCalendarYmd(nowMs)
+  const tomorrowYmd = localCalendarYmd(nowMs + 86_400_000)
+  const tripYmd = startMs > 0 ? localCalendarYmd(startMs) : firstDaySched.dateIso
+
+  let upcomingBadge: { label: string; color: string }
+  if (customLabel) {
+    upcomingBadge = { label: customLabel, color: customColorClass }
+  } else if (rawStatus === 'assigned') {
+    upcomingBadge = { label: 'Chauffeur Assigned', color: CUSTOM_BADGE_COLORS.blue }
+  } else if (tripYmd && tripYmd === todayYmd) {
+    upcomingBadge = { label: 'Scheduled Today', color: CUSTOM_BADGE_COLORS.blue }
+  } else if (tripYmd && tripYmd === tomorrowYmd) {
+    upcomingBadge = { label: 'Scheduled Tomorrow', color: CUSTOM_BADGE_COLORS.indigo }
+  } else {
+    upcomingBadge = { label: 'On Schedule', color: CUSTOM_BADGE_COLORS.emerald }
+  }
+
+  return {
+    category: 'upcoming',
+    effectiveDbStatus: rawStatus || 'confirmed',
+    scheduleBadge: upcomingBadge,
+    customStatusLabel: customLabel,
+    startMs,
+    endMs,
+    isPastWindow: false,
+    canCancel: startMs === 0 || nowMs < startMs,
+  }
+}
+
+
 

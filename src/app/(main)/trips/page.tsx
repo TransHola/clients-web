@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { createClient } from "@/lib/supabase/client"
 import { useRouter } from "next/navigation"
-import { resolveTripSchedule } from "@/lib/schedule-utils"
+import { resolveTripSchedule, resolveBookingLifecycleState } from "@/lib/schedule-utils"
 
 type Booking = {
   id: string
@@ -36,6 +36,7 @@ type Booking = {
   price: string
   rawPrice: number
   status: "upcoming" | "in_progress" | "completed" | "cancelled"
+  canCancel?: boolean
   scheduleState?: { label: string; color: string }
   cancellationReason?: string
   refundStatus?: string
@@ -149,46 +150,23 @@ export default function TripsPage() {
 
           // Canonical trip dates, AM/PM times, and Est. Finish resolution
           const dbScheduleMeta = {
+            status: b.status,
             start_date: b.start_date,
+            end_date: b.end_date,
+            start_time: b.start_time,
+            end_time: b.end_time,
             pickup_date: b.pickup_date,
             scheduled_at: b.scheduled_at,
+            started_at: b.started_at,
+            completed_at: b.completed_at,
+            cancelled_at: b.cancelled_at,
             trip_type: b.trip_type,
+            booking_details: details,
           }
           const resolvedSched = resolveTripSchedule(details, dbScheduleMeta, 0)
-
-          let start = now
-          if (resolvedSched.startLocalIso) {
-            const parsed = new Date(resolvedSched.startLocalIso).getTime()
-            if (!isNaN(parsed)) start = parsed
-          } else if (b.pickup_date) {
-            const parsed = new Date(b.pickup_date).getTime()
-            if (!isNaN(parsed)) start = parsed
-          }
-
-          // Compute status without auto-completing active trips
-          let computedStatus: "upcoming" | "in_progress" | "completed" | "cancelled" = "upcoming"
-          if (b.cancelled_at || rawStatusCode === "cancelled") {
-            computedStatus = "cancelled"
-          } else if (b.completed_at || rawStatusCode === "completed") {
-            computedStatus = "completed"
-          } else if (rawStatusCode === "in_progress" || rawStatusCode === "en_route" || b.started_at) {
-            computedStatus = "in_progress"
-          } else {
-            // Keep pending, confirmed, assigned in upcoming
-            computedStatus = "upcoming"
-          }
-
-          // Schedule State Badge
-          let scheduleState: { label: string; color: string } | undefined = undefined
-          if (computedStatus === "upcoming") {
-            if (now > start) {
-              scheduleState = { label: "Scheduled Today", color: "bg-blue-50 text-blue-700 border-blue-200" }
-            } else {
-              scheduleState = { label: "On Schedule", color: "bg-emerald-50 text-emerald-700 border-emerald-200" }
-            }
-          } else if (computedStatus === "in_progress") {
-            scheduleState = { label: "In Progress", color: "bg-indigo-50 text-indigo-700 border-indigo-200" }
-          }
+          const lifecycle = resolveBookingLifecycleState(dbScheduleMeta, details, now)
+          const computedStatus = lifecycle.category
+          const scheduleState = lifecycle.scheduleBadge
 
           const displayDate = resolvedSched.displayDateWithWeekday
 
@@ -214,6 +192,7 @@ export default function TripsPage() {
             price: priceFormatted,
             rawPrice,
             status: computedStatus,
+            canCancel: lifecycle.canCancel,
             scheduleState,
             driver: b.driver ? {
               name: `${b.driver.first_name} ${b.driver.last_name}`,
@@ -603,7 +582,7 @@ function BookingList({
                   <DropdownMenuItem onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
                     <FileText className="w-4 h-4 mr-2 text-slate-500" /> View Trip Details
                   </DropdownMenuItem>
-                  {b.status === "upcoming" && (
+                  {b.canCancel && (
                     <DropdownMenuItem className="text-rose-600 focus:text-rose-700" onClick={(e) => { e.stopPropagation(); onCancelClick(b.id); }}>
                       <Trash2 className="w-4 h-4 mr-2 text-rose-500" /> Cancel Trip
                     </DropdownMenuItem>
@@ -756,7 +735,7 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
               <DropdownMenuItem onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
                 <FileText className="w-4 h-4 mr-2 text-slate-500" /> View Detailed Profile
               </DropdownMenuItem>
-              {b.status === "upcoming" && (
+              {b.canCancel && (
                 <DropdownMenuItem className="text-rose-600 focus:text-rose-700" onClick={(e) => { e.stopPropagation(); onCancelClick(b.id); }}>
                   <Trash2 className="w-4 h-4 mr-2 text-rose-500" /> Cancel Trip
                 </DropdownMenuItem>

@@ -1,8 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { resolveVerifiedUserFromCookiesOrHeader } from '@/lib/auth/clientSession'
+import { resolveBookingLifecycleState } from '@/lib/schedule-utils'
 
 export const dynamic = 'force-dynamic'
+
+async function autoCompleteElapsedBookingsIfNeeded(adminClient: any, rows: any[]): Promise<any[]> {
+  if (!Array.isArray(rows) || rows.length === 0) return rows
+  const nowMs = Date.now()
+  const graceMs = 15 * 60 * 1000 // 15 min post-finish grace before DB auto-heal
+  const toHealIds: Array<{ id: string; endIso: string }> = []
+
+  const normalized = rows.map((r) => {
+    if (!r) return r
+    const st = String(r.status || '').toLowerCase()
+    const ref = String(r.booking_ref || r.booking_details?.ref || '').toUpperCase()
+    const isQuote = st === 'quotation' || ref.startsWith('QTE-') || ref.startsWith('Q-') || ref.startsWith('TH-Q-')
+    if (isQuote || st === 'completed' || st === 'cancelled' || st === 'canceled' || st === 'no_show') {
+      return r
+    }
+    const lifecycle = resolveBookingLifecycleState(r, r.booking_details, nowMs)
+    if (lifecycle.category === 'completed' && lifecycle.isPastWindow && lifecycle.endMs > 0 && nowMs - lifecycle.endMs >= graceMs) {
+      const endIso = new Date(lifecycle.endMs).toISOString()
+      toHealIds.push({ id: r.id, endIso })
+      return {
+        ...r,
+        status: 'completed',
+        completed_at: r.completed_at || endIso,
+      }
+    }
+    return r
+  })
+
+  if (toHealIds.length > 0) {
+    // Non-blocking DB sync so PostgreSQL stays 100% consistent across Client, Operator & SuperAdmin portals
+    Promise.allSettled(
+      toHealIds.map((item) =>
+        adminClient
+          .from('bookings')
+          .update({ status: 'completed', completed_at: item.endIso })
+          .eq('id', item.id)
+      )
+    ).catch(() => {})
+  }
+
+  return normalized
+}
 
 export async function GET(request: NextRequest) {
   const mode = (request.nextUrl.searchParams.get('mode') || 'quotations').toLowerCase()
@@ -92,12 +135,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ found: false, error: 'Unauthorized' }, { status: 403 })
     }
 
+    const [healedSingle] = await autoCompleteElapsedBookingsIfNeeded(adminClient, [data])
     return NextResponse.json(
       {
         found: true,
         record: {
-          ...data,
-          resolved_passenger_name: ownerFullName || data.booking_details?.userEmail || null,
+          ...healedSingle,
+          resolved_passenger_name: ownerFullName || healedSingle.booking_details?.userEmail || null,
         },
       },
       { status: 200 }
@@ -115,7 +159,10 @@ export async function GET(request: NextRequest) {
     if (error) {
       return NextResponse.json({ found: false, error: error.message }, { status: 200 })
     }
-    return NextResponse.json({ found: Boolean(data), record: data || null }, { status: 200 })
+    const healedLookup = data
+      ? (await autoCompleteElapsedBookingsIfNeeded(adminClient, [data]))[0]
+      : null
+    return NextResponse.json({ found: Boolean(healedLookup), record: healedLookup || null }, { status: 200 })
   }
 
   const userId = verifiedUser?.id || null
@@ -163,7 +210,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ authenticated: Boolean(userId), records: [], error: error.message }, { status: 200 })
     }
 
-    const rows: any[] = Array.isArray(data) ? data : []
+    const rows: any[] = await autoCompleteElapsedBookingsIfNeeded(
+      adminClient,
+      Array.isArray(data) ? data : []
+    )
     const filtered = rows.filter((r) => {
       const st = String(r.status || '').toLowerCase()
       const ref = String(r.booking_ref || r.booking_details?.ref || '').toUpperCase()

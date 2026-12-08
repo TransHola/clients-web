@@ -1,5 +1,6 @@
 "use client"
 import { LiveMapWrapper } from "@/components/map/live-map-wrapper"
+import { resolveBookingLifecycleState } from "@/lib/schedule-utils"
 import { useParams, useRouter } from "next/navigation"
 import { useState, useRef } from "react"
 import { Button } from "@/components/ui/button"
@@ -608,12 +609,13 @@ export default function BookingDetailsProfile() {
             ),
             isThirdParty: details.isThirdParty,
             thirdPartyInfo: details.thirdPartyInfo,
+            createdAtIso: data.created_at,
+            operatorName: data.operator?.company_name || details.operatorName || null,
+            customStatusLabel: details.customStatusLabel || null,
+            manualStatusTimeline: Array.isArray(details.manualStatusTimeline) ? details.manualStatusTimeline : [],
          });
-         if (data.status === 'pending') {
-            setBookingStatus('confirmed'); // Default display for operator who accepted
-         } else {
-            setBookingStatus(data.status || 'confirmed');
-         }
+         const resolvedLifecycle = resolveBookingLifecycleState(data, details, Date.now());
+         setBookingStatus(resolvedLifecycle.effectiveDbStatus || 'confirmed');
          if (details?.legalAcceptance?.status === 'signed') {
             setContractStatus('signed');
          }
@@ -795,33 +797,24 @@ export default function BookingDetailsProfile() {
                               </div>
 
                               {/* Status Pill */}
-                              <div className="flex items-center">
+                              <div className="flex items-center gap-2">
                                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border shadow-2xs ${
                                     bookingStatus === 'completed'
                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
+                                       : bookingStatus === 'cancelled' || bookingStatus === 'no_show'
+                                       ? 'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
                                        : bookingStatus === 'in_progress'
                                        ? 'bg-blue-50 text-blue-700 border-blue-200/80 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800'
-                                       : bookingStatus === 'en_route'
+                                       : bookingStatus === 'en_route' || bookingStatus === 'arrived'
                                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800'
+                                       : bookingStatus === 'delayed' || bookingStatus === 'on_hold'
+                                       ? 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800'
                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
                                  }`}>
-                                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                                    {bookingStatus.replace('_', ' ')}
+                                    <span className={`h-2 w-2 rounded-full ${bookingStatus === 'cancelled' || bookingStatus === 'no_show' ? 'bg-rose-500' : bookingStatus === 'delayed' || bookingStatus === 'on_hold' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500 animate-pulse'}`} />
+                                    {booking.customStatusLabel || bookingStatus.replace('_', ' ')}
                                  </span>
                               </div>
-
-                              {/* Optional testing status dropdown */}
-                              <select
-                                 value={bookingStatus}
-                                 onChange={(e) => setBookingStatus(e.target.value)}
-                                 className="text-[10px] font-bold text-muted-foreground bg-transparent border border-border/60 rounded-lg px-2 py-0.5 outline-none hover:border-border cursor-pointer"
-                              >
-                                 <option value="confirmed">Confirmed</option>
-                                 <option value="en_route">En Route</option>
-                                 <option value="in_progress">In Progress</option>
-                                 <option value="completed">Completed</option>
-                                 <option value="draft">Draft</option>
-                              </select>
                            </div>
 
                            <p className="text-xs text-muted-foreground font-medium flex flex-wrap items-center gap-2">
@@ -887,12 +880,44 @@ export default function BookingDetailsProfile() {
                   <div className="pt-2 border-t border-border/60">
                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 relative">
                         {[
-                           { step: 1, title: "Booked", desc: "Sep 09, 2026", done: true, current: false },
-                           { step: 2, title: "Partner Assigned", desc: "Costa del Sol SL", done: true, current: bookingStatus === 'confirmed' },
-                           { step: 3, title: "Chauffeur En Route", desc: "Prior to pickup", done: ['en_route', 'in_progress', 'completed'].includes(bookingStatus), current: bookingStatus === 'en_route' },
-                           { step: 4, title: "Trip In Progress", desc: "Live tracking", done: ['in_progress', 'completed'].includes(bookingStatus), current: bookingStatus === 'in_progress' },
-                           { step: 5, title: "Completed", desc: "Final arrival", done: bookingStatus === 'completed', current: bookingStatus === 'completed' },
-                        ].map((item, idx) => (
+                           {
+                              step: 1,
+                              title: "Booked",
+                              desc: booking.createdAtIso
+                                 ? new Date(booking.createdAtIso).toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" })
+                                 : "Confirmed",
+                              done: true,
+                              current: false,
+                           },
+                           {
+                              step: 2,
+                              title: "Reservation Confirmed",
+                              desc: booking.operatorName || "Verified Fleet",
+                              done: true,
+                              current: bookingStatus === 'confirmed' || bookingStatus === 'assigned',
+                           },
+                           {
+                              step: 3,
+                              title: "Chauffeur En Route",
+                              desc: bookingStatus === 'arrived' ? "Arrived at curb" : "Prior to pickup",
+                              done: ['en_route', 'arrived', 'in_progress', 'completed'].includes(bookingStatus),
+                              current: bookingStatus === 'en_route' || bookingStatus === 'arrived',
+                           },
+                           {
+                              step: 4,
+                              title: booking.customStatusLabel && !['completed', 'cancelled'].includes(bookingStatus) ? booking.customStatusLabel : "Trip In Progress",
+                              desc: "Active service",
+                              done: ['in_progress', 'completed'].includes(bookingStatus),
+                              current: bookingStatus === 'in_progress' || bookingStatus === 'delayed' || bookingStatus === 'on_hold',
+                           },
+                           {
+                              step: 5,
+                              title: "Completed",
+                              desc: "Final arrival",
+                              done: bookingStatus === 'completed',
+                              current: bookingStatus === 'completed',
+                           },
+                        ].map((item) => (
                            <div key={item.step} className="flex items-center gap-3 p-2.5 rounded-2xl bg-muted/30 border border-border/50">
                               <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-black transition-all ${
                                  item.done
