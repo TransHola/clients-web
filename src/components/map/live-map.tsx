@@ -5,7 +5,6 @@ import { Layers, LocateFixed, RotateCcw, History, Check, ChevronDown, ChevronUp 
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Tooltip, useMap, ZoomControl } from "react-leaflet"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
-import "leaflet-routing-machine"
 import { GisClient, type CurbMeshResponse, type RecommendedPickupSpot } from "@/lib/gis-client"
 import { formatSmartWaitDuration, formatOrdinal, type ShuttleHudData } from "@/lib/schedule-utils"
 import { SmartWaitStepper } from "@/components/booking/smart-wait-stepper"
@@ -107,9 +106,231 @@ export interface StopLocation {
 }
 
 // ─── Stored route snapshot for history ────────────────────────────────────────
+interface RouteWayPoint {
+  lat: number
+  lon: number
+}
+
 interface RouteSnapshot {
   label: string
-  waypoints: L.LatLng[]
+  waypoints: RouteWayPoint[]
+}
+
+interface ResolvedStreetRoute {
+  coordinates: [number, number][]
+  distanceM: number
+  durationSec: number
+  oneWayDistanceM?: number
+  oneWayDurationSec?: number
+  isFallback: boolean
+}
+
+const LIVE_MAP_ROUTE_CACHE = new Map<string, ResolvedStreetRoute>()
+
+function extractValidLatLon(c: any): RouteWayPoint | null {
+  if (!c) return null
+  const lat = typeof c.lat === "string" ? parseFloat(c.lat) : Number(c.lat)
+  const lonRaw = c.lon !== undefined ? c.lon : c.lng
+  const lon = typeof lonRaw === "string" ? parseFloat(lonRaw) : Number(lonRaw)
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    Math.abs(lat) > 85.0511 ||
+    Math.abs(lon) > 180 ||
+    (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001)
+  ) {
+    return null
+  }
+  return { lat, lon }
+}
+
+function collectSequentialWaypoints({
+  pickup,
+  dropoff,
+  stops,
+  tripType,
+  roundTripMode,
+  multiDayStore,
+}: {
+  pickup?: PinLocation | null
+  dropoff?: PinLocation | null
+  stops?: StopLocation[]
+  tripType?: string
+  roundTripMode?: string
+  multiDayStore?: any[]
+}): { waypoints: RouteWayPoint[]; hasReturnLoop: boolean } {
+  const pushDistinct = (list: RouteWayPoint[], pt: RouteWayPoint | null) => {
+    if (!pt) return
+    if (list.length > 0) {
+      const prev = list[list.length - 1]
+      if (haversineSpanKm([prev.lat, prev.lon], [pt.lat, pt.lon]) < 0.02) {
+        return
+      }
+    }
+    list.push(pt)
+  }
+
+  const activePropsWps: RouteWayPoint[] = []
+  pushDistinct(activePropsWps, extractValidLatLon(pickup?.coordinate))
+  stops?.forEach((s) => pushDistinct(activePropsWps, extractValidLatLon(s?.loc?.coordinate)))
+  pushDistinct(activePropsWps, extractValidLatLon(dropoff?.coordinate))
+
+  let baseWps: RouteWayPoint[] = activePropsWps
+
+  if (tripType === "multi-day" && Array.isArray(multiDayStore) && multiDayStore.length > 0) {
+    const multiDayWps: RouteWayPoint[] = []
+    multiDayStore.forEach((day) => {
+      pushDistinct(multiDayWps, extractValidLatLon(day?.pickupLoc?.coordinate || day?.pickup?.coordinate))
+      day?.stops?.forEach((s: any) => pushDistinct(multiDayWps, extractValidLatLon(s?.loc?.coordinate)))
+      pushDistinct(multiDayWps, extractValidLatLon(day?.dropoffLoc?.coordinate || day?.dropoff?.coordinate))
+    })
+
+    // Prefer multiDayWps when spanning multiple days with complete data; otherwise prefer immediate activePropsWps so Day-1 partial input (e.g. Start + Stop 1) renders with 0-tick latency
+    if (multiDayStore.length > 1 && multiDayWps.length >= activePropsWps.length && multiDayWps.length >= 2) {
+      baseWps = multiDayWps
+    } else if (activePropsWps.length >= 2) {
+      baseWps = activePropsWps
+    } else if (multiDayWps.length > activePropsWps.length) {
+      baseWps = multiDayWps
+    }
+  }
+
+  const wps = [...baseWps]
+  let hasReturnLoop = false
+  const isLoopMode = tripType === "shuttle" || (tripType === "roundtrip" && roundTripMode !== "transfer")
+  if (isLoopMode && wps.length >= 2) {
+    const first = wps[0]
+    const last = wps[wps.length - 1]
+    if (haversineSpanKm([first.lat, first.lon], [last.lat, last.lon]) >= 0.05) {
+      wps.push({ lat: first.lat, lon: first.lon })
+      hasReturnLoop = true
+    } else if (wps.length >= 3) {
+      hasReturnLoop = true
+    }
+  }
+
+  return { waypoints: wps, hasReturnLoop }
+}
+
+function buildSmoothGeodesicFallback(waypoints: RouteWayPoint[], hasReturnLoop: boolean): ResolvedStreetRoute {
+  const coords: [number, number][] = []
+  let totalDistM = 0
+  let oneWayDistM = 0
+
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i]
+    const b = waypoints[i + 1]
+    const segKm = haversineSpanKm([a.lat, a.lon], [b.lat, b.lon])
+    const segRoadM = segKm * 1000 * 1.28
+    totalDistM += segRoadM
+    if (!hasReturnLoop || i < waypoints.length - 2) {
+      oneWayDistM += segRoadM
+    }
+
+    const steps = 18
+    const dLat = b.lat - a.lat
+    const dLon = b.lon - a.lon
+    // Subtle perpendicular curvature so optimistic/offline preview looks natural
+    const arcScale = segKm > 0.25 ? 0.055 : 0
+    const perpLat = -dLon * arcScale
+    const perpLon = dLat * arcScale
+
+    for (let s = 0; s <= steps; s++) {
+      if (i > 0 && s === 0) continue
+      const t = s / steps
+      const bulge = Math.sin(Math.PI * t)
+      coords.push([
+        a.lat + dLat * t + perpLat * bulge,
+        a.lon + dLon * t + perpLon * bulge,
+      ])
+    }
+  }
+
+  if (coords.length < 2 && waypoints.length >= 2) {
+    waypoints.forEach((w) => coords.push([w.lat, w.lon]))
+  }
+
+  const durationSec = Math.max(60, Math.round((totalDistM / 1000 / 55) * 3600))
+  const oneWayDurationSec = hasReturnLoop
+    ? Math.max(60, Math.round((oneWayDistM / 1000 / 55) * 3600))
+    : undefined
+
+  return {
+    coordinates: coords,
+    distanceM: Math.round(totalDistM),
+    durationSec,
+    oneWayDistanceM: hasReturnLoop ? Math.round(oneWayDistM) : undefined,
+    oneWayDurationSec,
+    isFallback: true,
+  }
+}
+
+async function resolveFailSafeStreetRoute(
+  waypoints: RouteWayPoint[],
+  hasReturnLoop: boolean,
+  parentSignal: AbortSignal
+): Promise<ResolvedStreetRoute> {
+  const coordsParam = waypoints.map((w) => `${w.lon.toFixed(6)},${w.lat.toFixed(6)}`).join(";")
+  const endpoints: Array<{ url: string; timeoutMs: number }> = [
+    {
+      url: `/api/gis/osrm/route/v1/driving/${coordsParam}?overview=full&geometries=geojson`,
+      timeoutMs: 1800,
+    },
+    {
+      url: `https://router.project-osrm.org/route/v1/driving/${coordsParam}?overview=full&geometries=geojson`,
+      timeoutMs: 2400,
+    },
+    {
+      url: `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordsParam}?overview=full&geometries=geojson`,
+      timeoutMs: 2500,
+    },
+  ]
+
+  for (const ep of endpoints) {
+    if (parentSignal.aborted) break
+    const ctrl = new AbortController()
+    const onParentAbort = () => ctrl.abort()
+    parentSignal.addEventListener("abort", onParentAbort, { once: true })
+    const tid = setTimeout(() => ctrl.abort(), ep.timeoutMs)
+    try {
+      const res = await fetch(ep.url, { signal: ctrl.signal })
+      if (res.ok) {
+        const data = await res.json()
+        const route = data?.routes?.[0]
+        const rawCoords = route?.geometry?.coordinates
+        if (Array.isArray(rawCoords) && rawCoords.length >= 2) {
+          const latLngs: [number, number][] = rawCoords.map(
+            ([lon, lat]: [number, number]) => [Number(lat), Number(lon)]
+          )
+          const legs: Array<{ distance?: number; duration?: number }> = Array.isArray(route.legs)
+            ? route.legs
+            : []
+          let oneWayDist: number | undefined
+          let oneWayDur: number | undefined
+          if (hasReturnLoop && legs.length >= 2) {
+            const outboundLegs = legs.slice(0, legs.length - 1)
+            oneWayDist = outboundLegs.reduce((acc, l) => acc + (Number(l.distance) || 0), 0)
+            oneWayDur = outboundLegs.reduce((acc, l) => acc + (Number(l.duration) || 0), 0)
+          }
+          return {
+            coordinates: latLngs,
+            distanceM: Number(route.distance) || 0,
+            durationSec: Number(route.duration) || 0,
+            oneWayDistanceM: oneWayDist,
+            oneWayDurationSec: oneWayDur,
+            isFallback: false,
+          }
+        }
+      }
+    } catch {
+      // Advance immediately to next OSRM tier
+    } finally {
+      clearTimeout(tid)
+      parentSignal.removeEventListener("abort", onParentAbort)
+    }
+  }
+
+  return buildSmoothGeodesicFallback(waypoints, hasReturnLoop)
 }
 
 // ─── Saved route record (for "Save Route" button) ─────────────────────────────
@@ -569,11 +790,13 @@ function MapController({
 
         if (tripType === "multi-day" && Array.isArray(multiDayStore) && multiDayStore.length > 0) {
           multiDayStore.forEach((day) => {
-            addIfValid(day?.pickupLoc?.coordinate)
+            addIfValid(day?.pickupLoc?.coordinate || day?.pickup?.coordinate)
             day?.stops?.forEach((s: any) => addIfValid(s?.loc?.coordinate))
-            addIfValid(day?.dropoffLoc?.coordinate)
+            addIfValid(day?.dropoffLoc?.coordinate || day?.dropoff?.coordinate)
           })
-        } else {
+        }
+        // Always merge active day's immediate props if multiDayStore hasn't flushed >= 2 distinct pins yet
+        if (all.length < 2) {
           addIfValid(pickup?.coordinate)
           stops?.forEach((s) => addIfValid(s?.loc?.coordinate))
           addIfValid(dropoff?.coordinate)
@@ -735,7 +958,7 @@ function MapController({
   return null
 }
 
-// ─── Multi-waypoint routing machine with route history ─────────────────────────
+// ─── Fail-Safe Multi-Waypoint Polyline & 4-Tier Street Routing Engine ─────────
 function RoutingMachine({
   pickup,
   dropoff,
@@ -748,8 +971,8 @@ function RoutingMachine({
   onRouteBoundsFound,
   onAutoSaveTrigger,
 }: {
-  pickup: PinLocation
-  dropoff: PinLocation
+  pickup?: PinLocation | null
+  dropoff?: PinLocation | null
   stops?: StopLocation[]
   tripType?: string
   roundTripMode?: string
@@ -759,276 +982,290 @@ function RoutingMachine({
   onRouteBoundsFound?: (bounds: L.LatLngBounds | null) => void
   onAutoSaveTrigger?: () => void
 }) {
-  const map = useMap()
-  const controlRef = React.useRef<any>(null)
-  // Route snapshot history: index 0 = initial
   const historyRef = React.useRef<RouteSnapshot[]>([])
-  const isFirstRoute = React.useRef(true)
+  const isFirstRouteRef = React.useRef(true)
+  const prevWaypointsRef = React.useRef<RouteWayPoint[]>([])
+  const prevKeyRef = React.useRef<string>("")
 
-  const tripTypeRef = React.useRef(tripType)
-  React.useEffect(() => {
-    tripTypeRef.current = tripType
-  }, [tripType])
+  const propPlan = React.useMemo(
+    () =>
+      collectSequentialWaypoints({
+        pickup,
+        dropoff,
+        stops,
+        tripType,
+        roundTripMode,
+        multiDayStore,
+      }),
+    [pickup, dropoff, stops, tripType, roundTripMode, multiDayStore]
+  )
 
-  const safeRemove = (ctrl: any) => {
-    try {
-      if (ctrl) {
-        // Prevent 'Cannot read properties of null (reading removeLayer)' on unmount
-        if (ctrl.getPlan) {
-          ctrl.getPlan().setWaypoints([]);
-        }
-        if (ctrl._map) {
-          ctrl._map.removeControl(ctrl);
-        }
-      }
-    } catch (e) {
-      console.warn("Leaflet cleanup warning:", e);
-    }
-  }
+  const [overrideWaypoints, setOverrideWaypoints] = React.useState<RouteWayPoint[] | null>(null)
 
-  const buildWaypoints = React.useCallback(() => {
-    const wps: L.LatLng[] = []
-    const isValidCoord = (c: any) => {
-      if (!c) return false;
-      const lat = typeof c.lat === 'string' ? parseFloat(c.lat) : Number(c.lat);
-      const lon = typeof c.lon === 'string' ? parseFloat(c.lon) : Number(c.lon);
-      return typeof lat === 'number' && typeof lon === 'number' && !isNaN(lat) && !isNaN(lon);
-    };
+  const activeWaypoints = overrideWaypoints && overrideWaypoints.length >= 2 ? overrideWaypoints : propPlan.waypoints
+  const hasReturnLoop = propPlan.hasReturnLoop
 
-    const addIfValid = (c: any) => {
-      if (isValidCoord(c)) wps.push(L.latLng(Number(c.lat), Number(c.lon)));
-    };
+  const routeKey = React.useMemo(
+    () =>
+      `${hasReturnLoop ? "loop" : "seq"}:${activeWaypoints
+        .map((w) => `${w.lat.toFixed(5)},${w.lon.toFixed(5)}`)
+        .join("|")}`,
+    [activeWaypoints, hasReturnLoop]
+  )
 
-    if (tripType === 'multi-day' && multiDayStore && multiDayStore.length > 0) {
-      multiDayStore.forEach(day => {
-        if (isValidCoord(day.pickupLoc?.coordinate)) addIfValid(day.pickupLoc!.coordinate)
-        day.stops?.forEach((s: any) => { if (isValidCoord(s.loc?.coordinate)) addIfValid(s.loc!.coordinate) })
-        if (isValidCoord(day.dropoffLoc?.coordinate)) addIfValid(day.dropoffLoc!.coordinate)
-      })
-      return wps
-    }
+  const reinstateHandlersRef = React.useRef<{ prev: () => void; initial: () => void }>({
+    prev: () => {},
+    initial: () => {},
+  })
 
-    if (isValidCoord(pickup?.coordinate)) addIfValid(pickup!.coordinate)
-    
-    // For all trip types, we now follow the sequential form layout:
-    // Pickup -> Stops -> Dropoff (End Location)
-    stops?.forEach(s => { if (isValidCoord(s.loc?.coordinate)) addIfValid(s.loc!.coordinate) })
-    if (isValidCoord(dropoff?.coordinate)) addIfValid(dropoff!.coordinate)
-
-    if (tripType === 'roundtrip' && roundTripMode === 'continuous') {
-      if (isValidCoord(pickup?.coordinate)) addIfValid(pickup!.coordinate)
-    }
-
-    return wps
-  }, [pickup, dropoff, stops, tripType, roundTripMode])
-
-  // Apply a specific set of waypoints (for reinstate)
-  const applyWaypoints = React.useCallback((wps: L.LatLng[], label: string) => {
-    if (!controlRef.current) return
-    // Push current state to history before applying
-    const currentWps = controlRef.current.getWaypoints().map((wp: any) => wp.latLng).filter(Boolean)
-    if (currentWps.length >= 2) {
-      historyRef.current.push({ label: 'Before reinstate', waypoints: currentWps })
-    }
-    controlRef.current.setWaypoints(wps)
-    onHistoryChange?.(historyRef.current.length, reinstateHandlers.prev, reinstateHandlers.initial)
-  }, [])
-
-  // Reinstate handlers (stable refs updated via effect)
-  const reinstateHandlers = React.useMemo(() => ({
+  reinstateHandlersRef.current = {
     prev: () => {
       const hist = historyRef.current
-      if (hist.length === 0 || !controlRef.current) return
+      if (hist.length === 0) return
       const snap = hist.pop()!
-      controlRef.current.setWaypoints(snap.waypoints)
-      onHistoryChange?.(hist.length, reinstateHandlers.prev, reinstateHandlers.initial)
+      setOverrideWaypoints(snap.waypoints)
+      onHistoryChange?.(
+        hist.length,
+        () => reinstateHandlersRef.current.prev(),
+        () => reinstateHandlersRef.current.initial()
+      )
     },
     initial: () => {
       const hist = historyRef.current
-      if (hist.length === 0 || !controlRef.current) return
+      if (hist.length === 0) return
       const snap = hist[0]
-      // Keep all history, just apply initial
-      controlRef.current.setWaypoints(snap.waypoints)
-      onHistoryChange?.(hist.length, reinstateHandlers.prev, reinstateHandlers.initial)
+      setOverrideWaypoints(snap.waypoints)
+      onHistoryChange?.(
+        hist.length,
+        () => reinstateHandlersRef.current.prev(),
+        () => reinstateHandlersRef.current.initial()
+      )
     },
-  }), [onHistoryChange])
+  }
 
-  // 1. Initialize control once
+  // Clear reinstate override and record snapshot history whenever parent itinerary pins change
+  const propKey = React.useMemo(
+    () => propPlan.waypoints.map((w) => `${w.lat.toFixed(5)},${w.lon.toFixed(5)}`).join("|"),
+    [propPlan.waypoints]
+  )
+
   React.useEffect(() => {
-    if (!map) return
-
-    const control = L.Routing.control({
-      waypoints: [], // Start empty, will be set in the next effect
-      lineOptions: {
-        styles: [{ color: "#0ea5e9", weight: 5, opacity: 0.8, className: "animated-polyline" }],
-        extendToWaypoints: true,
-        missingRouteTolerance: 10,
-      },
-      routeLine: function (route: any, options: any) {
-        const type = tripTypeRef.current;
-        if ((type === 'shuttle' || type === 'roundtrip' || type === 'multi-day') && route.waypointIndices && route.waypointIndices.length >= 2) {
-          const splitIdx = route.waypointIndices[route.waypointIndices.length - 2];
-          const forwardCoords = route.coordinates.slice(0, splitIdx + 1);
-          const returnCoords = route.coordinates.slice(splitIdx);
-
-          const forwardTrack = L.polyline(forwardCoords, { color: "#0ea5e9", weight: 5, opacity: 0.2 });
-          const returnTrack = L.polyline(returnCoords, { color: type === 'shuttle' ? "#7c3aed" : "#f59e0b", weight: 5, opacity: 0.2 });
-
-          const forwardLine = L.polyline(forwardCoords, { color: "#0ea5e9", weight: 5, opacity: 0.9, className: "snake-forward" });
-          forwardLine.on('add', () => {
-            const el = forwardLine.getElement() as SVGPathElement;
-            if (el && el.getTotalLength) {
-              el.style.setProperty('--path-length', el.getTotalLength().toString());
-            }
-          });
-
-          const returnLine = L.polyline(returnCoords, { color: type === 'shuttle' ? "#7c3aed" : "#f59e0b", weight: 5, opacity: 0.9, className: "snake-return" });
-          returnLine.on('add', () => {
-            const el = returnLine.getElement() as SVGPathElement;
-            if (el && el.getTotalLength) {
-              el.style.setProperty('--path-length', el.getTotalLength().toString());
-            }
-          });
-
-          return L.layerGroup([forwardTrack, returnTrack, forwardLine, returnLine]);
-        }
-        
-        // One-way or standard multi-stop
-        const track = L.polyline(route.coordinates, { color: "#0ea5e9", weight: 5, opacity: 0.2 });
-        const line = L.polyline(route.coordinates, { color: "#0ea5e9", weight: 5, opacity: 0.9, className: "snake-oneway" });
-        line.on('add', () => {
-          const el = line.getElement() as SVGPathElement;
-          if (el && el.getTotalLength) {
-            el.style.setProperty('--path-length', el.getTotalLength().toString());
-          }
-        });
-        
-        return L.layerGroup([track, line]);
-      },
-      createMarker: (() => null) as any,
-      router: (() => {
-        const primaryUrl = (process.env.NEXT_PUBLIC_GIS_API_URL || "http://localhost:4000") + "/api/v1/gis/osrm/route/v1";
-        const fallbackUrl = "https://router.project-osrm.org/route/v1";
-
-        const primaryRouter = L.Routing.osrmv1({
-          serviceUrl: primaryUrl,
-          profile: "driving",
-          timeout: 2000,
-        });
-
-        const fallbackRouter = L.Routing.osrmv1({
-          serviceUrl: fallbackUrl,
-          profile: "driving",
-          timeout: 8000,
-        });
-
-        return {
-          route: function (waypoints: any, callback: any, context: any, options: any) {
-            (primaryRouter as any).route(waypoints, (...args: any[]) => {
-              const err = args[0] instanceof Error ? args[0] : null;
-              const routes = Array.isArray(args[0]) ? args[0] : args[1];
-              if (!err && Array.isArray(routes) && routes.length > 0) {
-                callback.call(context, null, routes);
-              } else {
-                (fallbackRouter as any).route(waypoints, callback, context, options);
-              }
-            }, context, options);
-          }
-        };
-      })(),
-      show: false,
-      fitSelectedRoutes: false,
-      addWaypoints: false,
-      draggableWaypoints: false,
-    } as any).addTo(map)
-
-    control.on("routesfound", (e: any) => {
-      const container = control.getContainer()
-      if (container) container.style.display = "none"
-
-      const route = e.routes?.[0]
-      if (route?.coordinates && Array.isArray(route.coordinates) && route.coordinates.length >= 2) {
-        try {
-          const polyBounds = L.latLngBounds(route.coordinates)
-          if (polyBounds.isValid()) {
-            onRouteBoundsFound?.(polyBounds)
-          }
-        } catch {}
-      }
-      if (route && onRouteFound) {
-        let oneWayTime = 0;
-        let oneWayDistance = 0;
-        const type = tripTypeRef.current;
-        if ((type === 'shuttle' || type === 'roundtrip' || type === 'multi-day') && route.waypointIndices && route.waypointIndices.length >= 2) {
-          const splitIdx = route.waypointIndices[route.waypointIndices.length - 2];
-          if (route.instructions) {
-            for (const inst of route.instructions) {
-              if (inst.index < splitIdx) {
-                oneWayTime += (inst.time || 0);
-                oneWayDistance += (inst.distance || 0);
-              }
-            }
-          }
-        }
-        onRouteFound(
-          route.summary?.totalTime ?? 0,
-          route.summary?.totalDistance ?? 0,
-          oneWayTime || undefined,
-          oneWayDistance || undefined
-        )
-        // Trigger auto-save request to parent after route is resolved
-        if (onAutoSaveTrigger) onAutoSaveTrigger()
-      }
-    })
-
-    controlRef.current = control
-
-    return () => {
-      safeRemove(control)
-      controlRef.current = null
-    }
-  }, [map]) // Run only on map init
-
-  // 2. Update waypoints (and history) when pickup/dropoff/stops change
-  React.useEffect(() => {
-    if (!controlRef.current) return
-
-    if (!pickup?.coordinate || !dropoff?.coordinate) {
-      const currentWps = controlRef.current.getWaypoints().map((wp: any) => wp.latLng).filter(Boolean)
-      if (currentWps.length > 0) {
-        controlRef.current.setWaypoints([])
-        if (onRouteFound) onRouteFound(0, 0, undefined, undefined)
-        onRouteBoundsFound?.(null)
-      }
+    if (propPlan.waypoints.length < 2) {
+      prevKeyRef.current = ""
+      prevWaypointsRef.current = []
+      setOverrideWaypoints(null)
+      onRouteFound?.(0, 0, undefined, undefined)
+      onRouteBoundsFound?.(null)
       return
     }
 
-    const waypoints = buildWaypoints()
-    const currentWps = controlRef.current.getWaypoints().map((wp: any) => wp.latLng).filter(Boolean)
-
-    // Check if waypoints actually changed
-    const wpsChanged = JSON.stringify(waypoints) !== JSON.stringify(currentWps)
-
-    if (wpsChanged) {
-      if (isFirstRoute.current) {
+    if (propKey !== prevKeyRef.current) {
+      setOverrideWaypoints(null)
+      if (isFirstRouteRef.current) {
         historyRef.current = []
-        isFirstRoute.current = false
-      } else if (currentWps.length >= 2) {
-        // Push current prior state to history before changing
-        historyRef.current.push({ label: `Adjustment ${historyRef.current.length + 1}`, waypoints: [...currentWps] })
-        onHistoryChange?.(historyRef.current.length, reinstateHandlers.prev, reinstateHandlers.initial)
+        isFirstRouteRef.current = false
+      } else if (prevWaypointsRef.current.length >= 2) {
+        historyRef.current.push({
+          label: `Adjustment ${historyRef.current.length + 1}`,
+          waypoints: [...prevWaypointsRef.current],
+        })
+        onHistoryChange?.(
+          historyRef.current.length,
+          () => reinstateHandlersRef.current.prev(),
+          () => reinstateHandlersRef.current.initial()
+        )
       }
-      
-      // Clear route metrics immediately while the new route is fetching
-      if (onRouteFound) onRouteFound(0, 0, undefined, undefined)
+      prevKeyRef.current = propKey
+      prevWaypointsRef.current = propPlan.waypoints
+    }
+  }, [propKey, propPlan.waypoints, onHistoryChange, onRouteFound, onRouteBoundsFound])
+
+  const [resolvedRoute, setResolvedRoute] = React.useState<ResolvedStreetRoute | null>(() => {
+    if (activeWaypoints.length < 2) return null
+    return LIVE_MAP_ROUTE_CACHE.get(routeKey) || buildSmoothGeodesicFallback(activeWaypoints, hasReturnLoop)
+  })
+
+  // Resolve street-accurate polyline via 4-tier fail-safe pipeline (with 0ms optimistic preview)
+  React.useEffect(() => {
+    if (activeWaypoints.length < 2) {
+      setResolvedRoute(null)
+      onRouteFound?.(0, 0, undefined, undefined)
       onRouteBoundsFound?.(null)
-      
-      controlRef.current.setWaypoints(waypoints)
+      return
     }
 
-  }, [pickup, dropoff, stops, buildWaypoints, onHistoryChange, reinstateHandlers])
+    const publishMetrics = (route: ResolvedStreetRoute) => {
+      onRouteFound?.(
+        route.durationSec,
+        route.distanceM,
+        route.oneWayDurationSec,
+        route.oneWayDistanceM
+      )
+      if (route.coordinates.length >= 2) {
+        try {
+          const bounds = L.latLngBounds(route.coordinates)
+          if (bounds.isValid()) {
+            onRouteBoundsFound?.(bounds)
+          }
+        } catch {}
+      }
+      if (!route.isFallback) {
+        onAutoSaveTrigger?.()
+      }
+    }
 
-  return null
+    const cached = LIVE_MAP_ROUTE_CACHE.get(routeKey)
+    if (cached && !cached.isFallback) {
+      setResolvedRoute(cached)
+      publishMetrics(cached)
+      return
+    }
+
+    // Immediate 0ms optimistic polyline so the map is NEVER blank while network resolves
+    const optimistic = buildSmoothGeodesicFallback(activeWaypoints, hasReturnLoop)
+    setResolvedRoute(optimistic)
+    publishMetrics(optimistic)
+
+    const abortCtrl = new AbortController()
+    let active = true
+
+    resolveFailSafeStreetRoute(activeWaypoints, hasReturnLoop, abortCtrl.signal)
+      .then((streetRoute) => {
+        if (!active || abortCtrl.signal.aborted) return
+        if (!streetRoute.isFallback) {
+          if (LIVE_MAP_ROUTE_CACHE.size > 250) {
+            const oldestKey = LIVE_MAP_ROUTE_CACHE.keys().next().value
+            if (oldestKey) LIVE_MAP_ROUTE_CACHE.delete(oldestKey)
+          }
+          LIVE_MAP_ROUTE_CACHE.set(routeKey, streetRoute)
+        }
+        setResolvedRoute(streetRoute)
+        publishMetrics(streetRoute)
+      })
+      .catch(() => {})
+
+    return () => {
+      active = false
+      abortCtrl.abort()
+    }
+  }, [routeKey, activeWaypoints, hasReturnLoop, onRouteFound, onRouteBoundsFound, onAutoSaveTrigger])
+
+  // Unmount cleanup
+  React.useEffect(() => {
+    return () => {
+      onRouteBoundsFound?.(null)
+    }
+  }, [onRouteBoundsFound])
+
+  if (!resolvedRoute || resolvedRoute.coordinates.length < 2) {
+    return null
+  }
+
+  const coords = resolvedRoute.coordinates
+
+  // Split outbound vs return legs for Shuttle & Continuous Round-Trip loops
+  if (hasReturnLoop && activeWaypoints.length >= 3 && coords.length >= 4) {
+    const turnaroundTarget = activeWaypoints[activeWaypoints.length - 2]
+    let splitIdx = Math.floor(coords.length / 2)
+    let bestDistSq = Number.POSITIVE_INFINITY
+    for (let i = 1; i < coords.length - 1; i++) {
+      const dLat = coords[i][0] - turnaroundTarget.lat
+      const dLon = coords[i][1] - turnaroundTarget.lon
+      const dSq = dLat * dLat + dLon * dLon
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq
+        splitIdx = i
+      }
+    }
+
+    const forwardCoords = coords.slice(0, splitIdx + 1)
+    const returnCoords = coords.slice(splitIdx)
+    const returnCoreColor = tripType === "shuttle" ? "#7c3aed" : "#f59e0b"
+    const returnFlowColor = tripType === "shuttle" ? "#e9d5ff" : "#fef08a"
+
+    return (
+      <>
+        {/* Outbound Casing + Solid High-Contrast Core + Animated Directional Flow */}
+        <Polyline
+          positions={forwardCoords}
+          interactive={false}
+          pathOptions={{ color: "#ffffff", weight: 9, opacity: 0.9, lineCap: "round", lineJoin: "round" }}
+        />
+        <Polyline
+          positions={forwardCoords}
+          interactive={false}
+          pathOptions={{ color: "#2563eb", weight: 5.5, opacity: 0.94, lineCap: "round", lineJoin: "round" }}
+        />
+        <Polyline
+          positions={forwardCoords}
+          interactive={false}
+          pathOptions={{
+            color: "#38bdf8",
+            weight: 3,
+            opacity: 0.95,
+            dashArray: "10, 18",
+            lineCap: "round",
+            lineJoin: "round",
+            className: "transhola-route-flow",
+          }}
+        />
+
+        {/* Return Leg Casing + Solid Core + Animated Directional Flow */}
+        <Polyline
+          positions={returnCoords}
+          interactive={false}
+          pathOptions={{ color: "#ffffff", weight: 8.5, opacity: 0.88, lineCap: "round", lineJoin: "round" }}
+        />
+        <Polyline
+          positions={returnCoords}
+          interactive={false}
+          pathOptions={{ color: returnCoreColor, weight: 5, opacity: 0.92, lineCap: "round", lineJoin: "round" }}
+        />
+        <Polyline
+          positions={returnCoords}
+          interactive={false}
+          pathOptions={{
+            color: returnFlowColor,
+            weight: 2.8,
+            opacity: 0.95,
+            dashArray: "10, 18",
+            lineCap: "round",
+            lineJoin: "round",
+            className: "transhola-route-flow",
+          }}
+        />
+      </>
+    )
+  }
+
+  // Standard One-Way / Multi-Stop / Partial Itinerary (e.g. Start + Stop 1, Start + Stop 1 + Stop 2, Start + End)
+  return (
+    <>
+      <Polyline
+        positions={coords}
+        interactive={false}
+        pathOptions={{ color: "#ffffff", weight: 9, opacity: 0.9, lineCap: "round", lineJoin: "round" }}
+      />
+      <Polyline
+        positions={coords}
+        interactive={false}
+        pathOptions={{ color: "#2563eb", weight: 5.5, opacity: 0.94, lineCap: "round", lineJoin: "round" }}
+      />
+      <Polyline
+        positions={coords}
+        interactive={false}
+        pathOptions={{
+          color: "#38bdf8",
+          weight: 3,
+          opacity: 0.95,
+          dashArray: "10, 18",
+          lineCap: "round",
+          lineJoin: "round",
+          className: "transhola-route-flow",
+        }}
+      />
+    </>
+  )
 }
 
 // ─── Main map component ───────────────────────────────────────────────────────
@@ -1316,15 +1553,23 @@ export function LiveMap({
     ) < 0.12 ||
       (String(pickup?.address || "").trim().length > 3 &&
         String(pickup?.address || "").trim().toLowerCase() === String(dropoff?.address || "").trim().toLowerCase()))
+  const routePlan = React.useMemo(
+    () =>
+      collectSequentialWaypoints({
+        pickup,
+        dropoff,
+        stops,
+        tripType,
+        roundTripMode,
+        multiDayStore,
+      }),
+    [pickup, dropoff, stops, tripType, roundTripMode, multiDayStore]
+  )
   const isLoopReturnToStart =
     !isSameStartAndEnd &&
     isValidCoord(pickup?.coordinate) &&
-    isValidCoord(dropoff?.coordinate) &&
-    (tripType === "shuttle" || (tripType === "roundtrip" && roundTripMode !== "transfer"))
-  const hasRoute =
-    isValidCoord(pickup?.coordinate) &&
-    isValidCoord(dropoff?.coordinate) &&
-    (!isSameStartAndEnd || activeStops.length > 0)
+    routePlan.hasReturnLoop
+  const hasRoute = routePlan.waypoints.length >= 2
   const isRouteCardVisible = Boolean(!isStaticPreview && shouldRenderRouteCard && hasRoute && liveRouteDuration && liveRouteDistance)
 
   const [localPhysicalLocation, setLocalPhysicalLocation] = React.useState<{
@@ -1624,6 +1869,14 @@ export function LiveMap({
         }
         @keyframes dashAnimation {
             from { stroke-dashoffset: 40; }
+            to { stroke-dashoffset: 0; }
+        }
+        .transhola-route-flow {
+            stroke-dasharray: 10, 18;
+            animation: transholaRouteFlowAnim 1.15s linear infinite;
+        }
+        @keyframes transholaRouteFlowAnim {
+            from { stroke-dashoffset: 28; }
             to { stroke-dashoffset: 0; }
         }
         .snake-oneway {
@@ -2641,7 +2894,11 @@ export function LiveMap({
           pointerEvents: "none", whiteSpace: "nowrap",
           backdropFilter: "blur(4px)",
         }}>
-          {hasRoute ? "Drag Start, Stop, or Destination pins to adjust" : "Drag pin to set exact Start Location"}
+          {hasRoute
+            ? "Drag Start, Stop, or Destination pins to adjust"
+            : isValidCoord(pickup?.coordinate) || activeStops.length > 0
+              ? "Drag pin to adjust curb, or add a Stop / Destination"
+              : "Drag pin to set exact Start Location"}
         </div>
       )}
     </div>

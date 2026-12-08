@@ -1789,46 +1789,129 @@ export class GisClient {
         return ranked;
     }
 
+    private static ROUTE_MEM_CACHE = new Map<string, any>();
+
     static async getRoute(coordinates: {lat: number, lon: number}[], profile = 'driving') {
         if (!coordinates || coordinates.length < 2) return null;
-        const isBrowserRemote = typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1';
-        const isLocalDefault = this.baseUrl.includes('localhost:4000') || this.baseUrl.includes('127.0.0.1:4000');
-        if (!isBrowserRemote || !isLocalDefault) {
+        const validCoords = coordinates.filter(
+            c => c && Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lon))
+        );
+        if (validCoords.length < 2) return null;
+
+        const coordsStr = validCoords.map(c => `${Number(c.lon).toFixed(6)},${Number(c.lat).toFixed(6)}`).join(';');
+        const cacheKey = `${profile}|${coordsStr}`;
+        const cached = this.ROUTE_MEM_CACHE.get(cacheKey);
+        if (cached) return cached;
+
+        const parseOsrmPayload = (data: any, providerUsed: string) => {
+            const route = data?.routes?.[0];
+            if (!route || !(route.distance >= 0)) return null;
+            const payload = {
+                distance: route.distance,
+                duration: route.duration,
+                geometry: route.geometry,
+                providerUsed,
+                legs: Array.isArray(route.legs)
+                    ? route.legs.map((l: any) => ({ distance: l.distance ?? 0, duration: l.duration ?? 0 }))
+                    : [{ distance: route.distance, duration: route.duration }],
+            };
+            this.ROUTE_MEM_CACHE.set(cacheKey, payload);
+            return payload;
+        };
+
+        // Tier 1: Same-Origin Cluster GIS OSRM Proxy (/api/gis -> http://gis-engine:4000/api/v1/gis)
+        if (typeof window !== 'undefined') {
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 1800);
+                const res = await fetch(
+                    `/api/gis/osrm/route/v1/${profile}/${coordsStr}?overview=full&geometries=geojson`,
+                    { signal: ctrl.signal }
+                );
+                clearTimeout(timer);
+                if (res.ok) {
+                    const data = await res.json();
+                    const parsed = parseOsrmPayload(data, 'CLUSTER_GIS_OSRM');
+                    if (parsed) return parsed;
+                }
+            } catch {}
+        } else if (!this.baseUrl.includes('localhost:4000')) {
             try {
                 const controller = new AbortController();
-                const timer = setTimeout(() => controller.abort(), 2000);
+                const timer = setTimeout(() => controller.abort(), 1800);
                 const res = await fetch(`${this.baseUrl}/route`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ coordinates, profile }),
+                    body: JSON.stringify({ coordinates: validCoords, profile }),
                     signal: controller.signal
                 });
                 clearTimeout(timer);
-                if (!res.ok) throw new Error(`GIS HTTP ${res.status}`);
-                return await res.json();
+                if (res.ok) {
+                    const data = await res.json();
+                    this.ROUTE_MEM_CACHE.set(cacheKey, data);
+                    return data;
+                }
             } catch {}
         }
-        // Proactive Fallback directly to public OSRM routing engine
+
+        // Tier 2: Public Project-OSRM Routing Engine
         try {
             const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 2800);
-            const coordsStr = coordinates.map(c => `${c.lon},${c.lat}`).join(';');
-            const fallbackRes = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=polyline`, { signal: ctrl.signal });
+            const timer = setTimeout(() => ctrl.abort(), 2400);
+            const fallbackRes = await fetch(
+                `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`,
+                { signal: ctrl.signal }
+            );
             clearTimeout(timer);
             if (fallbackRes.ok) {
                 const data = await fallbackRes.json();
-                const route = data.routes?.[0];
-                if (route) {
-                    return {
-                        distance: route.distance,
-                        duration: route.duration,
-                        geometry: route.geometry,
-                        providerUsed: 'OSRM_FALLBACK',
-                        legs: route.legs ? route.legs.map((l: any) => ({ distance: l.distance, duration: l.duration })) : []
-                    };
-                }
+                const parsed = parseOsrmPayload(data, 'OSRM_PRIMARY');
+                if (parsed) return parsed;
             }
         } catch {}
-        return null;
+
+        // Tier 3: Independent FOSSGIS OpenStreetMap Car Routing Mirror
+        try {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 2500);
+            const mirrorRes = await fetch(
+                `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordsStr}?overview=full&geometries=geojson`,
+                { signal: ctrl.signal }
+            );
+            clearTimeout(timer);
+            if (mirrorRes.ok) {
+                const data = await mirrorRes.json();
+                const parsed = parseOsrmPayload(data, 'OSRM_FOSSGIS_MIRROR');
+                if (parsed) return parsed;
+            }
+        } catch {}
+
+        // Tier 4: Deterministic Geodesic Road Fallback (guarantees 0% missing ETA or route failure)
+        const legs: { distance: number; duration: number }[] = [];
+        let totalMeters = 0;
+        let totalSeconds = 0;
+        for (let i = 0; i < validCoords.length - 1; i++) {
+            const airKm = haversineKm(
+                Number(validCoords[i].lat),
+                Number(validCoords[i].lon),
+                Number(validCoords[i + 1].lat),
+                Number(validCoords[i + 1].lon)
+            );
+            const roadMeters = Math.round(airKm * 1000 * 1.28);
+            const durSec = Math.max(60, Math.round((roadMeters / 1000 / 55) * 3600));
+            legs.push({ distance: roadMeters, duration: durSec });
+            totalMeters += roadMeters;
+            totalSeconds += durSec;
+        }
+        return {
+            distance: totalMeters,
+            duration: totalSeconds,
+            geometry: {
+                type: 'LineString',
+                coordinates: validCoords.map(c => [Number(c.lon), Number(c.lat)]),
+            },
+            providerUsed: 'GEODESIC_FALLBACK',
+            legs,
+        };
     }
 }
