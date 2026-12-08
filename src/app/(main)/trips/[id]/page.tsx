@@ -53,11 +53,13 @@ import {
    Printer,
    ExternalLink,
    ArrowUpRight,
-   CheckCircle
+   CheckCircle,
+   PhoneCall
 } from "lucide-react"
 
 import { createClient } from "@/lib/supabase/client"
 import { resolveTripSchedule, formatSmartWaitDuration } from "@/lib/schedule-utils"
+import { TripLiveChatPanel } from "@/components/chat/TripLiveChatPanel"
 
 import {
    DropdownMenu,
@@ -236,255 +238,66 @@ export default function BookingDetailsProfile() {
       fetchBooking();
    }
 
-   const [messages, setMessages] = useState<any[]>([]);
    const [isChatOpen, setIsChatOpen] = useState(false);
-   const [isSocketConnected, setIsSocketConnected] = useState(false);
+   const [hasUnread, setHasUnread] = useState(false);
+   const [voipTriggerCount, setVoipTriggerCount] = useState(0);
 
-   const messagesEndRef = useRef<HTMLDivElement>(null);
-   const floatingMessagesEndRef = useRef<HTMLDivElement>(null);
-   const wsRef = useRef<WebSocket | null>(null);
-
-   useEffect(() => {
-      if (activeTab === 'client_comm' || isChatOpen) {
-         setTimeout(() => {
-            messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-            floatingMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-         }, 50)
-      }
-   }, [messages.length, activeTab, isChatOpen]);
-
-   const hasUnread = messages.some(m => m.role !== 'client' && !m.read_at);
-
-   // ── REAL-TIME CHAT ENGINE WEBSOCKET (:4080) INTEGRATION ──────────
-   useEffect(() => {
-      if (!decodedId) return;
-
-      const wsUrl = `ws://localhost:4080/ws/chat?roomId=${encodeURIComponent(decodedId)}&name=Client+Passenger&role=Passenger`;
-      let ws: WebSocket;
-
-      try {
-         ws = new WebSocket(wsUrl);
-         wsRef.current = ws;
-
-         ws.onopen = () => {
-            setIsSocketConnected(true);
-         };
-
-         ws.onmessage = (event) => {
-            try {
-               const data = JSON.parse(event.data);
-               if (data.type === 'chat_message' || data.type === 'message') {
-                  const m = data.data || data;
-                  setMessages(prev => {
-                     if (prev.some(p => p.id === m.id || (p.text === (m.text || m.message) && Math.abs(new Date(p.timestamp).getTime() - new Date(m.created_at || m.timestamp || Date.now()).getTime()) < 3000))) {
-                        return prev;
-                     }
-                     return [...prev, {
-                        id: m.id || `ws_${Date.now()}`,
-                        sender: m.sender || m.senderName || 'Dispatch / Chauffeur',
-                        role: (m.role?.toLowerCase()?.includes('client') || m.role?.toLowerCase()?.includes('passenger')) ? 'client' : 'operator',
-                        text: m.text || m.message || '',
-                        timestamp: m.created_at || m.timestamp || new Date().toISOString(),
-                        read: true,
-                        read_at: new Date().toISOString(),
-                        channel: 'secure'
-                     }];
-                  });
-               }
-            } catch {
-               // Ignore malformed message frames
-            }
-         };
-
-         ws.onclose = () => {
-            setIsSocketConnected(false);
-         };
-
-         ws.onerror = () => {
-            setIsSocketConnected(false);
-         };
-      } catch {
-         // Graceful fallback
-      }
-
-      return () => {
-         if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.close();
+   const handleContextResolved = ({
+      currentUser,
+      tripContext,
+      unreadCount,
+   }: {
+      currentUser: any;
+      tripContext: any;
+      unreadCount: number;
+   }) => {
+      setHasUnread(unreadCount > 0);
+      setBooking((prev: any) => {
+         if (!prev) return prev;
+         const nextName =
+            prev.customerName && prev.customerName !== "Guest User" && prev.customerName !== "Client Principal"
+               ? prev.customerName
+               : currentUser?.name || prev.customerName;
+         const nextCompany =
+            prev.company && prev.company !== "Individual Booking"
+               ? prev.company
+               : currentUser?.company || prev.company;
+         const nextEmail =
+            prev.contact?.email && prev.contact.email !== "Not provided"
+               ? prev.contact.email
+               : currentUser?.email || "Not provided";
+         const nextPhone =
+            prev.contact?.phone && prev.contact.phone !== "Not provided"
+               ? prev.contact.phone
+               : currentUser?.phone || "Not provided";
+         const nextOp = prev.operatorName || tripContext?.operatorName || null;
+         const nextCountry = tripContext?.country || prev.countryName || "United Arab Emirates";
+         const nextRegion = tripContext?.region || prev.regionName || "Abu Dhabi";
+         if (
+            prev.customerName === nextName &&
+            prev.company === nextCompany &&
+            prev.contact?.email === nextEmail &&
+            prev.contact?.phone === nextPhone &&
+            prev.operatorName === nextOp &&
+            prev.countryName === nextCountry &&
+            prev.regionName === nextRegion
+         ) {
+            return prev;
          }
-      };
-   }, [decodedId]);
-
-   useEffect(() => {
-      if (!decodedId) return;
-
-      const fetchMessages = async () => {
-         const { data, error } = await supabase
-            .from('booking_conversations')
-            .select('*')
-            .eq('booking_id', decodedId)
-            .order('created_at', { ascending: true });
-
-         if (Array.isArray(data) && data.length > 0) {
-            setMessages(data.map((msg: any) => ({
-               id: msg.id,
-               sender: msg.sender,
-               role: msg.role,
-               text: msg.text,
-               timestamp: msg.created_at,
-               read: msg.read,
-               read_at: msg.read_at,
-               channel: msg.channel
-            })));
-         } else {
-            // Fallback to chat_messages if present
-            const { data: chatMsgs } = await (supabase as any)
-               .from('chat_messages')
-               .select('*')
-               .eq('booking_id', decodedId)
-               .order('created_at', { ascending: true });
-
-            if (Array.isArray(chatMsgs) && chatMsgs.length > 0) {
-               setMessages(chatMsgs.map((msg: any) => ({
-                  id: msg.id,
-                  sender: msg.sender,
-                  role: msg.role?.toLowerCase()?.includes('client') || msg.role?.toLowerCase()?.includes('passenger') ? 'client' : 'operator',
-                  text: msg.message,
-                  timestamp: msg.created_at,
-                  read: true,
-                  read_at: msg.created_at,
-                  channel: 'secure'
-               })));
-            }
-         }
-      };
-
-      fetchMessages();
-
-      const subscription = supabase
-         .channel(`room_${decodedId}`)
-         .on('postgres_changes', {
-            event: '*',
-            schema: 'public',
-            table: 'booking_conversations',
-            filter: `booking_id=eq.${decodedId}`
-         }, (payload) => {
-            if (payload.eventType === 'INSERT') {
-               const msg = payload.new;
-               setMessages(prev => {
-                  if (prev.some(p => p.id === msg.id)) return prev;
-                  return [...prev, {
-                     id: msg.id,
-                     sender: msg.sender,
-                     role: msg.role,
-                     text: msg.text,
-                     timestamp: msg.created_at,
-                     read: msg.read,
-                     read_at: msg.read_at,
-                     channel: msg.channel
-                  }];
-               });
-            } else if (payload.eventType === 'UPDATE') {
-               const msg = payload.new;
-               setMessages(prev => prev.map(p => p.id === msg.id ? {
-                  id: msg.id,
-                  sender: msg.sender,
-                  role: msg.role,
-                  text: msg.text,
-                  timestamp: msg.created_at,
-                  read: msg.read,
-                  read_at: msg.read_at,
-                  channel: msg.channel
-               } : p));
-            }
-         })
-         .subscribe();
-
-      return () => {
-         supabase.removeChannel(subscription);
-      };
-   }, [decodedId, supabase]);
-
-   useEffect(() => {
-      if ((activeTab === "client_comm" || isChatOpen) && hasUnread) {
-         const unreadIds = messages.filter(m => m.role !== 'client' && !m.read_at).map(m => m.id);
-         if (unreadIds.length > 0) {
-            supabase.from('booking_conversations')
-               .update({ read: true, read_at: new Date().toISOString() })
-               .in('id', unreadIds)
-               .then(() => { });
-         }
-      }
-   }, [messages, activeTab, isChatOpen, hasUnread, supabase]);
-
-   const handleSendMessage = async () => {
-      if (!chatInput.trim()) return;
-      const text = chatInput;
-      const channelType = activeChannel;
-      const msgId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : 'b0000000-0000-4000-8000-' + Math.random().toString(16).slice(2, 14);
-      const nowStr = new Date().toISOString();
-      setChatInput("");
-
-      // 1. Optimistic Local Append
-      const optimisticMsg = {
-         id: msgId,
-         sender: "Client (Passenger)",
-         role: "client",
-         text: text,
-         timestamp: nowStr,
-         read: true,
-         read_at: nowStr,
-         channel: channelType
-      };
-      setMessages(prev => [...prev, optimisticMsg]);
-
-      // 2. Broadcast to Fast WebSocket Engine (:4080)
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-         wsRef.current.send(JSON.stringify({
-            type: 'chat_message',
-            roomId: decodedId,
-            senderName: 'Client (Passenger)',
-            role: 'Passenger',
-            text: text
-         }));
-      }
-
-      // 3. Send to Fast HTTP Endpoint (Zero delay fanout)
-      try {
-         fetch('http://localhost:4080/api/chat/send', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-               roomId: decodedId,
-               senderId: 'client_passenger',
-               senderName: 'Client (Passenger)',
-               role: 'Passenger',
-               text: text
-            }),
-            signal: AbortSignal.timeout(1000)
-         }).catch(() => {});
-      } catch {}
-
-      // 4. Persist to booking_conversations & chat_messages in Supabase
-      await supabase.from('booking_conversations').insert({
-         id: msgId,
-         booking_id: decodedId,
-         sender: "Client (Passenger)",
-         role: "client",
-         text: text,
-         channel: channelType,
-         read: true
+         return {
+            ...prev,
+            customerName: nextName,
+            company: nextCompany,
+            operatorName: nextOp,
+            countryName: nextCountry,
+            regionName: nextRegion,
+            contact: {
+               ...prev.contact,
+               email: nextEmail,
+               phone: nextPhone,
+            },
+         };
       });
-
-      await (supabase as any).from('chat_messages').insert({
-         id: msgId,
-         booking_id: decodedId,
-         sender: "Client (Passenger)",
-         role: "Client",
-         message: text,
-         is_self: true,
-         status: 'sent',
-         created_at: nowStr
-      }).select().maybeSingle();
    };
 
    const fetchBooking = async () => {
@@ -520,15 +333,45 @@ export default function BookingDetailsProfile() {
       }
 
       if (data) {
-         let fallbackName = "Guest User";
-         if (data.user_id) {
-            const { data: profile } = await supabase.from('profiles').select('first_name, last_name, full_name').eq('id', data.user_id).maybeSingle();
-            if (profile) {
-               fallbackName = profile.full_name || `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || "Guest User";
+         let fallbackName = "Client Principal";
+         let fallbackEmail = "Not provided";
+         let fallbackPhone = "Not provided";
+         let fallbackCompany = "Individual Account";
+         try {
+            const meRes = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' });
+            if (meRes.ok) {
+               const meJson = await meRes.json();
+               if (meJson?.authenticated && meJson?.profile) {
+                  fallbackName = meJson.profile.full_name || meJson.user?.email?.split('@')[0] || fallbackName;
+                  fallbackEmail = meJson.profile.email || meJson.user?.email || fallbackEmail;
+                  fallbackPhone = meJson.profile.phone || meJson.profile.phone_number || fallbackPhone;
+                  fallbackCompany =
+                     meJson.profile.preferences?.companyName ||
+                     (meJson.profile.preferences?.clientType === 'Corporate'
+                        ? `${fallbackName} Corporate Account`
+                        : fallbackCompany);
+               }
             }
-         }
+         } catch {}
 
          const details = (data.booking_details as any) || {};
+         const resolvedCountryCode = String(data.country_code || details.countryCode || 'AE').toUpperCase();
+         const locText = `${data.pickup_location || ''} ${data.dropoff_location || ''}`.toLowerCase();
+         const resolvedCountryName =
+            resolvedCountryCode === 'AE' || locText.includes('emirates') || locText.includes('abu dhabi') || locText.includes('dubai')
+               ? 'United Arab Emirates'
+               : resolvedCountryCode === 'MA'
+               ? 'Morocco'
+               : resolvedCountryCode === 'US'
+               ? 'United States'
+               : resolvedCountryCode === 'SA'
+               ? 'Saudi Arabia'
+               : 'Spain';
+         const resolvedRegionName =
+            resolvedCountryName === 'United Arab Emirates'
+               ? (locText.includes('abu dhabi') || locText.includes('auh') || locText.includes('reem') || locText.includes('yas') ? 'Abu Dhabi' : 'Dubai')
+               : resolvedCountryName;
+
          setBooking({
             id: data.id,
             ref: (() => {
@@ -542,11 +385,13 @@ export default function BookingDetailsProfile() {
                return r;
             })(),
             status: data.status,
-            customerName: details.contact?.firstName ? `${details.contact.firstName} ${details.contact.lastName}` : fallbackName,
+            customerName: details.contact?.firstName ? `${details.contact.firstName} ${details.contact.lastName || ''}`.trim() : fallbackName,
             price: data.price || 0,
-            currency: details.currency || (data.currency || 'EUR'),
-            currencySymbol: details.currencySymbol || details.option?.currencySymbol || (details.currency === 'EUR' ? '€' : '$'),
-            countryCode: details.countryCode || 'ES',
+            currency: details.currency || (data.currency || (resolvedCountryCode === 'AE' ? 'AED' : 'EUR')),
+            currencySymbol: details.currencySymbol || details.option?.currencySymbol || (details.currency === 'EUR' ? '€' : details.currency === 'AED' ? 'AED ' : '$'),
+            countryCode: resolvedCountryCode,
+            countryName: resolvedCountryName,
+            regionName: resolvedRegionName,
             option: details.option,
             route: {
                pickup: data.pickup_location || details.pickup?.address || details.multiDayStore?.[0]?.pickupValue || "Unknown",
@@ -584,13 +429,13 @@ export default function BookingDetailsProfile() {
             totalPax: details.passengers || details.option?.totalSeats || 1,
             vehicleType: details.option?.vehicles?.[0]?.type || details.option?.label || data.vehicle_type || "Van",
             activityType: details.tripType || "Multi-Day",
-            contact: details.contact || {
-               firstName: "Guest",
-               lastName: "User",
-               email: "Not provided",
-               phone: "Not provided"
+            contact: {
+               firstName: details.contact?.firstName || fallbackName.split(' ')[0] || "Client",
+               lastName: details.contact?.lastName || fallbackName.split(' ').slice(1).join(' ') || "",
+               email: details.contact?.email || fallbackEmail,
+               phone: details.contact?.phone || fallbackPhone
             },
-            company: details.company || details.billing?.company || "Individual Booking",
+            company: details.company || details.billing?.company || fallbackCompany,
             billingAddress: details.billing?.address || details.contact?.address || "Address not provided",
             notes: details.notes || details.specialInstructions || "No special instructions or notes provided.",
             multiDayStore: (details.multiDayStore && details.multiDayStore.length > 0) ? details.multiDayStore : (
@@ -864,13 +709,25 @@ export default function BookingDetailsProfile() {
                               <span>Itinerary</span>
                            </Button>
                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                 setActiveTab("client_comm");
+                                 setVoipTriggerCount((c) => c + 1);
+                              }}
+                              className="rounded-xl font-bold text-xs gap-1.5 h-9 border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 cursor-pointer transition-all"
+                           >
+                              <PhoneCall className="h-3.5 w-3.5" />
+                              <span>VoIP Call</span>
+                           </Button>
+                           <Button
                               variant="default"
                               size="sm"
                               onClick={() => setActiveTab("client_comm")}
-                              className="rounded-xl font-bold text-xs gap-1.5 h-9 shadow-xs bg-primary hover:bg-primary/90 cursor-pointer"
+                              className="rounded-xl font-bold text-xs gap-1.5 h-9 shadow-xs bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                            >
                               <MessageSquare className="h-3.5 w-3.5" />
-                              <span>Message Partner</span>
+                              <span>Live Trip Chat</span>
                            </Button>
                         </div>
                      </div>
@@ -960,8 +817,8 @@ export default function BookingDetailsProfile() {
                            value="client_comm"
                            className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2 relative"
                         >
-                           <Users className="h-3.5 w-3.5 text-indigo-500" />
-                           <span>Client & Comm</span>
+                           <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
+                           <span>Live Chat &amp; VoIP</span>
                            {hasUnread && (
                               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                            )}
@@ -1076,9 +933,9 @@ export default function BookingDetailsProfile() {
                                     <div>
                                        <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-0.5">Licensed Transport Operator</p>
                                        <h4 className="text-sm font-black text-foreground">
-                                          {booking?.option?.serviceCategory || 'Costa del Sol Transportes SL'}
+                                          {booking?.operatorName || booking?.option?.serviceCategory || 'TransHola Verified Fleet Network'}
                                        </h4>
-                                       <p className="text-xs text-muted-foreground mt-0.5">Málaga & Costa del Sol Region, Spain</p>
+                                       <p className="text-xs text-muted-foreground mt-0.5">{booking?.regionName ? `${booking.regionName}, ${booking.countryName}` : (booking?.countryName || 'Regional Dispatch Corridor')}</p>
                                     </div>
                                     <Button
                                        variant="ghost"
@@ -1562,7 +1419,7 @@ export default function BookingDetailsProfile() {
                                        <div className="text-right">
                                           <p className="text-[9px] font-black text-muted-foreground uppercase tracking-wider mb-0.5">Operator</p>
                                           <Badge variant="outline" className="text-xs px-1.5 py-0">
-                                             {booking?.option?.serviceCategory || 'Costa del Sol Transportes SL'}
+                                             {booking?.operatorName || booking?.option?.serviceCategory || 'Verified Fleet'}
                                           </Badge>
                                        </div>
                                     </div>
@@ -1742,173 +1599,21 @@ export default function BookingDetailsProfile() {
                            </Card>
                         </div>
 
-                        {/* Secure Chat Column */}
+                        {/* Unified SuperAdmin-Matched Live Trip Chat & VoIP Column */}
                         <div className="lg:col-span-2 space-y-6">
-                           <Card className="border-2 shadow-sm flex flex-col h-[650px] overflow-hidden relative">
-                              {/* Immutable Log Banner */}
-                              <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 flex items-center justify-between">
-                                 <div className="flex items-center gap-2 text-amber-800">
-                                    <ShieldCheck className="h-4 w-4" />
-                                    <span className="text-xs font-bold uppercase tracking-widest">Secure & Immutable Log</span>
-                                 </div>
-                                 <p className="text-[10px] sm:text-xs text-amber-700 font-medium">Messages in this channel cannot be edited or deleted to ensure compliance.</p>
-                              </div>
-
-                              <CardHeader className="bg-muted/30 border-b py-3 px-4">
-                                 <div className="flex items-center justify-between flex-wrap gap-2">
-                                    <CardTitle className="flex items-center gap-2 text-lg">
-                                       <MessageSquare className="h-5 w-5 text-primary" /> Client Communication
-                                       <Badge variant="outline" className={`gap-1.5 px-2 ml-2 ${isSocketConnected ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
-                                          <span className="relative flex h-2 w-2">
-                                             <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${isSocketConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}></span>
-                                             <span className={`relative inline-flex rounded-full h-2 w-2 ${isSocketConnected ? 'bg-emerald-500' : 'bg-amber-500'}`}></span>
-                                          </span>
-                                          {isSocketConnected ? 'Zero-Delay Engine (:4080)' : 'Live Polling'}
-                                       </Badge>
-                                       <Badge variant="secondary" className="text-[10px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 gap-1 border ml-2">
-                                          <ShieldCheck className="w-3 h-3 text-emerald-600" /> PII Scrubbed
-                                       </Badge>
-                                       <div className="flex -space-x-1 ml-2 items-center">
-                                          <div className="h-6 w-6 rounded-full bg-sky-100 border-2 border-background flex items-center justify-center text-sky-500" title="Telegram Connected">
-                                             <MessageCircle className="h-3 w-3" />
-                                          </div>
-                                       </div>
-                                    </CardTitle>
-
-                                    <div className="flex items-center gap-3">
-                                       {/* Investigation Mode Toggle (simulated Super Admin feature) */}
-
-                                       <Button size="sm" variant="outline" className="gap-2 font-bold h-8 text-xs"><Download className="h-3 w-3" /> Download Transcript</Button>
-                                    </div>
-                                 </div>
-                              </CardHeader>
-
-                              {/* Chat Messages Area */}
-                              <CardContent className="flex-1 overflow-y-auto p-4 space-y-6 bg-slate-50 dark:bg-muted/10 relative">
-                                 {/* Watermark for Investigation Mode */}
-                                 {isInvestigationMode && (
-                                    <div className="absolute inset-0 pointer-events-none flex auto text-center justify-center items-center opacity-[0.03] rotate-[-20deg]">
-                                       <span className="text-8xl font-black uppercase text-slate-900 tracking-widest whitespace-nowrap">Official Record</span>
-                                    </div>
-                                 )}
-
-                                 {messages.map((msg) => {
-                                    const msgDate = new Date(msg.timestamp);
-                                    const displayTime = msgDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                                    const exactTime = msgDate.toISOString(); // For investigation mode
-
-                                    // Render system messages differently
-                                    if (msg.role === 'system') {
-                                       return (
-                                          <div key={msg.id} className="flex justify-center my-4 opacity-70">
-                                             <Badge variant="secondary" className="text-[10px] font-medium bg-muted text-muted-foreground border-dashed">
-                                                {msg.text} • {displayTime}
-                                             </Badge>
-                                          </div>
-                                       );
-                                    }
-
-                                    return (
-                                       <div key={msg.id} className={`flex gap-3 relative ${msg.role === 'operator' ? 'flex-row-reverse' : 'flex-row'}`}>
-                                          <div className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 shadow-sm ${msg.role === 'operator' ? 'bg-primary text-primary-foreground' : 'bg-background border text-foreground'} `}>
-                                             {msg.role === 'operator' ? <UserCircle2 className="h-5 w-5" /> : <span className="font-bold text-xs">{msg.sender.split(' ').map((n: string) => n[0]).join('')}</span>}
-                                          </div>
-                                          <div className={`flex flex-col ${msg.role === 'operator' ? 'items-end' : 'items-start'} max-w-[85%]`}>
-                                             <div className="flex items-baseline gap-2 mb-1 px-1">
-                                                <span className="text-xs font-bold text-slate-700 dark:text-slate-300">{msg.sender}</span>
-                                                <span className="text-[10px] text-slate-400 font-mono flex items-center gap-1" title={msg.timestamp}>
-                                                   {isInvestigationMode ? exactTime : displayTime}
-                                                   {msg.channel === 'telegram' && <span title="Sent via Telegram"><MessageCircle className="h-2.5 w-2.5 text-sky-500 ml-1" /></span>}
-                                                   {msg.channel === 'sms' && <span title="Sent via SMS"><MessageSquare className="h-2.5 w-2.5 text-slate-400 ml-1" /></span>}
-                                                </span>
-                                             </div>
-                                             <div className={`p-3.5 shadow-sm text-sm break-words relative group ${msg.role === 'operator' ? 'bg-primary text-primary-foreground rounded-2xl rounded-tr-sm' : 'bg-background border rounded-2xl rounded-tl-sm text-slate-800 dark:text-slate-200'}`}>
-                                                {msg.text}
-
-                                                {/* Meta details revealed on hover or in investigation mode */}
-                                                {(isInvestigationMode) && (
-                                                   <div className={`absolute ${msg.role === 'operator' ? 'right-full mr-2' : 'left-full ml-2'} top-1/2 -translate-y-1/2 flex items-center gap-1 opacity-50`}>
-                                                      <span className="text-[8px] font-mono whitespace-nowrap uppercase tracking-widest bg-slate-200 text-slate-800 px-1 py-0.5 rounded">ID:{msg.id}</span>
-                                                   </div>
-                                                )}
-                                             </div>
-                                             {/* Status Indicators & Read Receipt Tooltip */}
-                                             {msg.role === 'operator' && (
-                                                <div className="flex items-center gap-1 mt-1 px-1 relative group/tooltip cursor-pointer">
-                                                   <span className={`text-xs font-bold font-mono tracking-tighter ${msg.read ? 'text-emerald-500' : 'text-slate-400'}`}>
-                                                      ✓✓
-                                                   </span>
-                                                   <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                                                      {msg.read ? 'Viewed' : 'Delivered'}
-                                                   </span>
-
-                                                   {/* Hover Receipt Audit Popup */}
-                                                   <div className="absolute bottom-6 right-0 opacity-0 group-hover/tooltip:opacity-100 transition-opacity bg-slate-900 text-white p-3 rounded-xl shadow-2xl border border-slate-700 text-[10px] space-y-1.5 w-60 z-50 pointer-events-none">
-                                                      <div className="font-black text-emerald-400 uppercase tracking-widest border-b border-slate-800 pb-1 flex justify-between">
-                                                         <span>Read Receipt Audit</span>
-                                                         <span className="text-emerald-300">{msg.read ? 'VIEWED' : 'DELIVERED'}</span>
-                                                      </div>
-                                                      <div className="flex justify-between">
-                                                         <span className="text-slate-400 font-bold">Viewed By:</span>
-                                                         <span className="font-bold text-white">Operator / Driver</span>
-                                                      </div>
-                                                      <div className="flex justify-between">
-                                                         <span className="text-slate-400 font-bold">Received At:</span>
-                                                         <span className="font-mono text-slate-300">{displayTime}</span>
-                                                      </div>
-                                                      <div className="flex justify-between">
-                                                         <span className="text-slate-400 font-bold">Viewed At:</span>
-                                                         <span className="font-mono text-emerald-300 font-bold">{exactTime}</span>
-                                                      </div>
-                                                   </div>
-                                                </div>
-                                             )}
-                                          </div>
-                                       </div>
-                                    );
-                                 })}
-                                 <div ref={messagesEndRef} />
-                              </CardContent>
-
-                              {/* Chat Input Area */}
-                              <div className={`p-4 bg-background border-t shadow-[0_-4px_10px_-5px_rgba(0,0,0,0.05)] z-10 transition-colors duration-300 ${activeChannel === 'telegram' ? 'bg-sky-50/50 dark:bg-sky-950/20' : activeChannel === 'sms' ? 'bg-slate-50 dark:bg-muted/20' : ''}`}>
-                                 <div className="relative flex flex-col gap-2">
-                                    {/* Optional context text based on channel */}
-                                    {activeChannel === 'telegram' && (
-                                       <p className="text-[10px] text-sky-600 dark:text-sky-400 font-bold uppercase tracking-widest pl-1">Replying via Telegram Messaging</p>
-                                    )}
-                                    <div className="relative flex items-end gap-2">
-                                       <div className={`flex items-center self-stretch flex-1 border rounded-xl bg-background shadow-sm transition-all relative overflow-hidden focus-within:ring-2 ${activeChannel === 'telegram' ? 'border-sky-200 ring-sky-500/20' : 'border-input ring-primary/20'}`}>
-
-                                          <textarea
-                                             placeholder={`Type a message via ${activeChannel === 'telegram' ? 'Telegram' : activeChannel === 'sms' ? 'SMS' : 'Secure App'}...`}
-                                             className="w-full bg-transparent resize-none p-3 max-h-32 min-h-[44px] text-sm focus:outline-none"
-                                             rows={1}
-                                             value={chatInput}
-                                             onChange={(e) => {
-                                                setChatInput(e.target.value);
-                                                e.target.style.height = 'auto';
-                                                e.target.style.height = e.target.scrollHeight + 'px';
-                                             }}
-                                             onKeyDown={(e) => {
-                                                if (e.key === 'Enter' && !e.shiftKey) {
-                                                   e.preventDefault();
-                                                   handleSendMessage();
-                                                }
-                                             }}
-                                          />
-                                       </div>
-                                       <Button
-                                          className={`h-11 w-11 rounded-xl shrink-0 transition-colors ${activeChannel === 'telegram' ? 'bg-sky-500 hover:bg-sky-600 text-white' : ''}`}
-                                          onClick={handleSendMessage}
-                                          disabled={!chatInput.trim()}
-                                       >
-                                          <Send className="h-5 w-5" />
-                                       </Button>
-                                    </div>
-                                 </div>
-                              </div>
-                           </Card>
+                           <TripLiveChatPanel
+                              bookingId={booking.id || decodedId}
+                              bookingRef={booking.ref}
+                              portal="client"
+                              pickupLocation={booking.route?.pickup}
+                              dropoffLocation={booking.route?.destination}
+                              operatorName={booking.operatorName}
+                              driverName={primaryDriver ? `${primaryDriver.first_name} ${primaryDriver.last_name}`.trim() : null}
+                              clientName={booking.customerName}
+                              countryCode={booking.countryCode}
+                              autoStartVoipSignal={voipTriggerCount}
+                              onContextResolved={handleContextResolved}
+                           />
                         </div>
                      </div>
                   </TabsContent>
@@ -2026,67 +1731,16 @@ export default function BookingDetailsProfile() {
 
                   {/* 10. REVIEWS TAB */}
                   <TabsContent value="reviews" className="mt-6">
-                     <div className="grid lg:grid-cols-2 gap-6">
-                        <Card className="border-2 shadow-sm">
-                           <CardHeader className="bg-muted/30 border-b pb-4">
-                              <CardTitle className="flex items-center gap-2"><Star className="h-5 w-5 text-primary" /> Driver Reviews</CardTitle>
-                              <CardDescription className="pt-2">Feedback provided by the client regarding the assigned drivers.</CardDescription>
-                           </CardHeader>
-                           <CardContent className="p-6 space-y-4">
-                              <div className="p-4 border rounded-xl bg-slate-50">
-                                 <div className="flex items-start justify-between mb-3">
-                                    <div className="flex items-center gap-3">
-                                       <div className="h-10 w-10 rounded-full bg-muted border overflow-hidden">
-                                          <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=John%20Smith`} alt="Avatar" className="object-cover h-full w-full" />
-                                       </div>
-                                       <div>
-                                          <p className="font-bold text-sm">John Smith</p>
-                                          <p className="text-xs text-muted-foreground">Primary Driver</p>
-                                       </div>
-                                    </div>
-                                    <div className="flex gap-1 text-amber-500">
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 fill-current" />
-                                    </div>
-                                 </div>
-                                 <p className="text-sm italic text-slate-700">"John was absolutely fantastic. Arrived early, very professional, and navigated through traffic safely. The executives were very impressed."</p>
-                              </div>
-                           </CardContent>
-                        </Card>
-
-                        <Card className="border-2 shadow-sm">
-                           <CardHeader className="bg-muted/30 border-b pb-4">
-                              <CardTitle className="flex items-center gap-2"><Bus className="h-5 w-5 text-primary" /> Vehicle Reviews</CardTitle>
-                              <CardDescription className="pt-2">Feedback provided by the client regarding the vehicle condition and comfort.</CardDescription>
-                           </CardHeader>
-                           <CardContent className="p-6 space-y-4">
-                              <div className="p-4 border rounded-xl bg-slate-50">
-                                 <div className="flex items-start justify-between mb-3">
-                                    <div className="flex items-center gap-3">
-                                       <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
-                                          <Bus className="h-5 w-5" />
-                                       </div>
-                                       <div>
-                                          <p className="font-bold text-sm">Prevost H3-45 (V-102)</p>
-                                          <p className="text-xs text-muted-foreground">56 Passenger Coach</p>
-                                       </div>
-                                    </div>
-                                    <div className="flex gap-1 text-amber-500">
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 fill-current" />
-                                       <Star className="h-4 w-4 text-muted border-none" />
-                                    </div>
-                                 </div>
-                                 <p className="text-sm italic text-slate-700">"The bus was very clean and comfortable. Wi-Fi worked great for most of the trip, but cut out a bit near the destination. Overall excellent experience."</p>
-                              </div>
-                           </CardContent>
-                        </Card>
-                     </div>
+                     <Card className="border-2 shadow-sm">
+                        <CardHeader className="bg-muted/30 border-b pb-4">
+                           <CardTitle className="flex items-center gap-2"><Star className="h-5 w-5 text-amber-500" /> Trip Service Feedback</CardTitle>
+                           <CardDescription className="pt-1">Verified post-trip rating for Trip #{booking.ref}.</CardDescription>
+                        </CardHeader>
+                        <CardContent className="p-8 text-center space-y-2">
+                           <p className="text-sm font-bold text-foreground">No review submitted for Trip #{booking.ref} yet.</p>
+                           <p className="text-xs text-muted-foreground">Once submitted, your chauffeur and fleet rating will appear here.</p>
+                        </CardContent>
+                     </Card>
                   </TabsContent>
                </Tabs>
 
@@ -2098,72 +1752,39 @@ export default function BookingDetailsProfile() {
          )}
 
 
-         {/* Floating Chat Widget */}
-         <div className="fixed bottom-6 right-6 z-[9999] flex flex-col items-end gap-4">
-            {isChatOpen && (
-               <div className="bg-background rounded-2xl shadow-2xl border border-border w-[350px] h-[500px] flex flex-col overflow-hidden animate-in slide-in-from-bottom-5">
-                  <div className="bg-primary dark:bg-muted p-4 flex items-center justify-between text-primary-foreground dark:text-foreground border-b dark:border-border border-transparent">
-                     <div className="flex items-center gap-3">
-                        <div className="h-10 w-10 rounded-full bg-primary-foreground/20 dark:bg-foreground/10 flex items-center justify-center">
-                           <MessageSquare className="h-5 w-5" />
-                        </div>
-                        <div>
-                           <h3 className="font-bold">Client Support Chat</h3>
-                           <p className="text-xs text-primary-foreground/80 dark:text-muted-foreground">Active Booking</p>
-                        </div>
-                     </div>
-                     <Button variant="ghost" size="icon" className="hover:bg-primary-foreground/10 dark:hover:bg-accent dark:text-muted-foreground dark:hover:text-foreground" onClick={() => setIsChatOpen(false)}>
-                        <X className="h-5 w-5" />
-                     </Button>
+         {/* Floating Trip Chat & VoIP Widget */}
+         {booking && activeTab !== "client_comm" && (
+            <div className="fixed bottom-6 right-6 z-[9990] flex flex-col items-end gap-3">
+               {isChatOpen && (
+                  <div className="w-[380px] sm:w-[420px] shadow-2xl rounded-3xl animate-in slide-in-from-bottom-5">
+                     <TripLiveChatPanel
+                        bookingId={booking.id || decodedId}
+                        bookingRef={booking.ref}
+                        portal="client"
+                        pickupLocation={booking.route?.pickup}
+                        dropoffLocation={booking.route?.destination}
+                        operatorName={booking.operatorName}
+                        driverName={primaryDriver ? `${primaryDriver.first_name} ${primaryDriver.last_name}`.trim() : null}
+                        clientName={booking.customerName}
+                        countryCode={booking.countryCode}
+                        compact={true}
+                        onContextResolved={handleContextResolved}
+                     />
                   </div>
-                  <div className="flex-1 p-4 overflow-y-auto space-y-4 bg-slate-50 dark:bg-muted/10">
-                     {messages.length === 0 && (
-                        <div className="text-center text-muted-foreground text-sm mt-8">No messages yet.</div>
-                     )}
-                     {messages.map((m, i) => {
-                        const isMe = m.role !== 'client';
-                        return (
-                           <div key={i} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                              <span className="text-[10px] font-bold text-muted-foreground mb-1">{m.sender}</span>
-                              <div className={`p-3 text-sm rounded-2xl max-w-[85%] break-words ${isMe ? 'bg-primary text-primary-foreground rounded-tr-sm' : 'bg-background border text-foreground rounded-tl-sm'}`}>
-                                 {m.text}
-                              </div>
-                              <span className="text-[10px] text-muted-foreground mt-1">
-                                 {new Date(m.timestamp || new Date()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </span>
-                           </div>
-                        )
-                     })}
-                     <div ref={floatingMessagesEndRef} />
-                  </div>
-                  <div className="p-4 bg-background border-t">
-                     <form onSubmit={(e) => { e.preventDefault(); handleSendMessage(); }} className="flex gap-2">
-                        <input
-                           type="text"
-                           value={chatInput}
-                           onChange={(e) => setChatInput(e.target.value)}
-                           placeholder="Reply to client..."
-                           className="flex-1 h-10 px-3 rounded-lg border bg-transparent text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-                        />
-                        <Button type="submit" disabled={!chatInput.trim()} className="h-10 w-10 shrink-0 rounded-lg">
-                           <Send className="h-4 w-4" />
-                        </Button>
-                     </form>
-                  </div>
-               </div>
-            )}
-
-            {/* Floating Toggle Button */}
-            <button
-               onClick={() => setIsChatOpen(!isChatOpen)}
-               className={`h-14 w-14 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg hover:scale-105 transition-transform ${isChatOpen ? 'scale-90' : ''}`}
-            >
-               {isChatOpen ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
-               {!isChatOpen && hasUnread && (
-                  <span className="absolute top-0 right-0 h-3.5 w-3.5 rounded-full bg-red-500 border-2 border-primary" />
                )}
-            </button>
-         </div>
+
+               <button
+                  onClick={() => setIsChatOpen(!isChatOpen)}
+                  title={`Live Chat & VoIP for Trip #${booking.ref}`}
+                  className={`h-14 w-14 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow-lg hover:scale-105 transition-all cursor-pointer relative ${isChatOpen ? 'scale-95' : ''}`}
+               >
+                  {isChatOpen ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
+                  {!isChatOpen && hasUnread && (
+                     <span className="absolute top-0 right-0 h-3.5 w-3.5 rounded-full bg-rose-500 border-2 border-white" />
+                  )}
+               </button>
+            </div>
+         )}
       </div>
    )
 }
