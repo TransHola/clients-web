@@ -749,7 +749,7 @@ export default function BookingDetailsProfile() {
                            {
                               step: 2,
                               title: "Reservation Confirmed",
-                              desc: booking.operatorName || "Verified Fleet",
+                              desc: "TransHola Verified Fleet",
                               done: true,
                               current: bookingStatus === 'confirmed' || bookingStatus === 'assigned',
                            },
@@ -931,9 +931,9 @@ export default function BookingDetailsProfile() {
                                  {/* Operator Profile */}
                                  <div className="p-3.5 rounded-2xl bg-muted/30 border border-border/60 flex items-center justify-between gap-3">
                                     <div>
-                                       <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-0.5">Licensed Transport Operator</p>
+                                       <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-0.5">Platform-Mediated Fleet</p>
                                        <h4 className="text-sm font-black text-foreground">
-                                          {booking?.operatorName || booking?.option?.serviceCategory || 'TransHola Verified Fleet Network'}
+                                          TransHola Verified Fleet Partner
                                        </h4>
                                        <p className="text-xs text-muted-foreground mt-0.5">{booking?.regionName ? `${booking.regionName}, ${booking.countryName}` : (booking?.countryName || 'Regional Dispatch Corridor')}</p>
                                     </div>
@@ -990,7 +990,7 @@ export default function BookingDetailsProfile() {
                                     <div>
                                        <div className="flex items-center gap-2">
                                           <p className="font-bold text-sm text-foreground">
-                                             {primaryDriver ? `${primaryDriver.first_name} ${primaryDriver.last_name}` : "Professional Chauffeur"}
+                                             {primaryDriver ? `${primaryDriver.first_name} (Assigned Chauffeur)` : "Professional Chauffeur"}
                                           </p>
                                           <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
                                              {primaryDriver ? "Assigned" : "Pending Departure"}
@@ -1417,9 +1417,9 @@ export default function BookingDetailsProfile() {
                                           </div>
                                        </div>
                                        <div className="text-right">
-                                          <p className="text-[9px] font-black text-muted-foreground uppercase tracking-wider mb-0.5">Operator</p>
+                                          <p className="text-[9px] font-black text-muted-foreground uppercase tracking-wider mb-0.5">Dispatch</p>
                                           <Badge variant="outline" className="text-xs px-1.5 py-0">
-                                             {booking?.operatorName || booking?.option?.serviceCategory || 'Verified Fleet'}
+                                             Verified Fleet
                                           </Badge>
                                        </div>
                                     </div>
@@ -1444,17 +1444,17 @@ export default function BookingDetailsProfile() {
                                           </div>
                                           <div>
                                              <p className="font-bold text-sm">
-                                                {primaryDriver ? `${primaryDriver.first_name} ${primaryDriver.last_name}` : 'Driver to be dispatched'}
+                                                {primaryDriver ? `${primaryDriver.first_name} (Chauffeur)` : 'Driver to be dispatched'}
                                              </p>
                                              <p className="text-xs text-muted-foreground">
                                                 {primaryDriver ? (
                                                    <span className="inline-flex items-center gap-1.5">
                                                       <span>{primaryDriver.license_class || 'CDL'}</span>
                                                       <span>•</span>
-                                                      <SecureContact type="phone" value={primaryDriver.phone} variant="inline" />
+                                                      <span className="text-emerald-600 font-semibold">Connected via Trip Chat</span>
                                                    </span>
                                                 ) : (
-                                                   'Partner operator will assign driver prior to departure'
+                                                   'Assigned chauffeur connects via Trip Chat prior to departure'
                                                 )}
                                              </p>
                                           </div>
@@ -1508,11 +1508,11 @@ export default function BookingDetailsProfile() {
                                                 <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${driver.first_name || 'Driver'}`} alt="Avatar" className="object-cover h-full w-full opacity-80" />
                                              </div>
                                              <div>
-                                                <p className="font-bold text-sm text-slate-700">{driver.first_name} {driver.last_name}</p>
+                                                <p className="font-bold text-sm text-slate-700">{driver.first_name} (Relief Co-Driver)</p>
                                                 <div className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5">
                                                    <span>{driver.license_class || 'CDL'}</span>
                                                    <span>•</span>
-                                                   <SecureContact type="phone" value={driver.phone} variant="inline" />
+                                                   <span className="text-emerald-600 font-semibold">Connected via Trip Chat</span>
                                                 </div>
                                              </div>
                                           </div>
@@ -1530,92 +1530,20 @@ export default function BookingDetailsProfile() {
                      </div>
                   </TabsContent>
 
-                  {/* 6. CLIENT & COMMUNICATION TAB (Merged) */}
+                  {/* 6. UNIFIED TRIP CHAT & 1-ON-1 SUPPORT WORKSPACE (ZERO PII EXPOSED) */}
                   <TabsContent value="client_comm" className="mt-6">
-                     <div className="grid lg:grid-cols-3 gap-6">
-                        {/* Passenger Manifest Column */}
-                        <div className="space-y-6">
-                           <Card className="border-2 shadow-sm">
-                              <CardHeader className="bg-muted/30 border-b pb-4">
-                                 <CardTitle className="flex items-center gap-2"><Users className="h-5 w-5 text-primary" /> Contracting Entity</CardTitle>
-                              </CardHeader>
-                              <CardContent className="p-4 space-y-4">
-                                 <div>
-                                    <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-1">Company Name</p>
-                                    <p className="font-bold text-lg">{booking.company}</p>
-                                 </div>
-                                 <div className="p-3 bg-muted/30 rounded-lg border space-y-2">
-                                    <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">Primary Contact</p>
-                                    <p className="font-bold">{booking.customerName}</p>
-                                    <div className="flex flex-col gap-1.5 mt-1">
-                                       <SecureContact type="email" value={booking.contact?.email} variant="inline" />
-                                       <SecureContact type="phone" value={booking.contact?.phone} variant="inline" />
-                                    </div>
-                                 </div>
-                                 {booking.isThirdParty && booking.thirdPartyInfo && (
-                                    <div className="p-3 bg-amber-50 rounded-lg border border-amber-200 space-y-2 relative overflow-hidden">
-                                       <div className="absolute top-0 right-0 px-2 py-1 bg-amber-200 text-[8px] font-black uppercase tracking-widest text-amber-800 rounded-bl-lg">Agency</div>
-                                       <p className="text-[10px] font-black uppercase text-amber-700 tracking-widest">Third-Party Booker</p>
-                                       <p className="font-bold text-amber-950">{booking.thirdPartyInfo.firstName} {booking.thirdPartyInfo.lastName} {booking.thirdPartyInfo.company ? `(${booking.thirdPartyInfo.company})` : ''}</p>
-                                       <div className="flex flex-col gap-1.5 mt-1">
-                                          <SecureContact type="email" value={booking.thirdPartyInfo.email} variant="inline" />
-                                          <SecureContact type="phone" value={booking.thirdPartyInfo.phone} variant="inline" />
-                                       </div>
-                                    </div>
-                                 )}
-                                 <div className="p-3 bg-muted/30 rounded-lg border space-y-2">
-                                    <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">Billing Address</p>
-                                    <p className="font-bold text-xs leading-relaxed">
-                                       {booking.billingAddress}
-                                    </p>
-                                 </div>
-                              </CardContent>
-                           </Card>
-
-                           <Card className="border-2 shadow-sm">
-                              <CardHeader className="bg-muted/30 border-b pb-4">
-                                 <CardTitle className="flex items-center gap-2"><MapPin className="h-5 w-5 text-primary" /> On-Board Lead</CardTitle>
-                              </CardHeader>
-                              <CardContent className="p-4 space-y-4">
-                                 <div className="flex items-center justify-between">
-                                    <div>
-                                       <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-1">Lead Passenger</p>
-                                       <p className="font-bold">{booking.customerName}</p>
-                                       <div className="mt-1">
-                                          <SecureContact type="phone" value={booking.contact?.phone} variant="inline" />
-                                       </div>
-                                    </div>
-                                    <Button size="icon" variant="outline" className="h-8 w-8 rounded-full border-primary/20 text-primary hover:bg-primary/10">
-                                       <MapPin className="h-4 w-4" />
-                                    </Button>
-                                 </div>
-                                 <div>
-                                    <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-1">Notes</p>
-                                    <p className="text-xs text-amber-700 bg-amber-50 p-2 rounded-lg border border-amber-200 font-medium whitespace-pre-wrap">
-                                       {booking.notes}
-                                    </p>
-                                 </div>
-                              </CardContent>
-                           </Card>
-                        </div>
-
-                        {/* Unified SuperAdmin-Matched Live Trip Chat & VoIP Column */}
-                        <div className="lg:col-span-2 space-y-6">
-                           <TripLiveChatPanel
-                              bookingId={booking.id || decodedId}
-                              bookingRef={booking.ref}
-                              portal="client"
-                              pickupLocation={booking.route?.pickup}
-                              dropoffLocation={booking.route?.destination}
-                              operatorName={booking.operatorName}
-                              driverName={primaryDriver ? `${primaryDriver.first_name} ${primaryDriver.last_name}`.trim() : null}
-                              clientName={booking.customerName}
-                              countryCode={booking.countryCode}
-                              autoStartVoipSignal={voipTriggerCount}
-                              onContextResolved={handleContextResolved}
-                           />
-                        </div>
-                     </div>
+                     <TripLiveChatPanel
+                        bookingId={booking.id || decodedId}
+                        bookingRef={booking.ref}
+                        portal="client"
+                        pickupLocation={booking.route?.pickup}
+                        dropoffLocation={booking.route?.destination}
+                        driverName={primaryDriver ? primaryDriver.first_name : null}
+                        clientName={booking.customerName}
+                        countryCode={booking.countryCode}
+                        autoStartVoipSignal={voipTriggerCount}
+                        onContextResolved={handleContextResolved}
+                     />
                   </TabsContent>
 
                   {/* 7. AGREEMENTS TAB */}
@@ -1763,8 +1691,7 @@ export default function BookingDetailsProfile() {
                         portal="client"
                         pickupLocation={booking.route?.pickup}
                         dropoffLocation={booking.route?.destination}
-                        operatorName={booking.operatorName}
-                        driverName={primaryDriver ? `${primaryDriver.first_name} ${primaryDriver.last_name}`.trim() : null}
+                        driverName={primaryDriver ? primaryDriver.first_name : null}
                         clientName={booking.customerName}
                         countryCode={booking.countryCode}
                         compact={true}

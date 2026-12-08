@@ -12,15 +12,18 @@ import {
   PhoneOff,
   ArrowUpRight,
   ArrowDownLeft,
-  Building2,
   UserCheck,
-  Paperclip,
   Download,
   MapPin,
+  Headset,
+  CarFront,
+  Lock,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { VoIPCallOverlay, CallState } from '@/components/chat/VoIPCallOverlay'
+
+export type TripChannelMode = 'dispatch' | 'support'
 
 export interface VoipCallData {
   status: 'completed' | 'missed' | 'declined' | 'unanswered' | 'busy'
@@ -69,6 +72,17 @@ export function formatCallDuration(seconds: number): string {
   const hrs = Math.floor(mins / 60)
   const remMins = mins % 60
   return `${hrs} hr, ${remMins} min`
+}
+
+function renderSnippetText(msg: string, fallback: string) {
+  if (!msg) return fallback
+  const voip = parseVoipCall(msg)
+  if (voip) {
+    return voip.status === 'completed'
+      ? `Voice call (${formatCallDuration(voip.duration)})`
+      : 'Missed voice call'
+  }
+  return msg
 }
 
 function WhatsAppCallCard({
@@ -181,6 +195,14 @@ export interface TripChatMessageItem {
   created_at: string
 }
 
+interface ChannelSummary {
+  roomId: string
+  lastMessage: string
+  lastMessageTime: string | null
+  unreadCount: number
+  totalMessages: number
+}
+
 export interface TripLiveChatPanelProps {
   bookingId: string
   bookingRef?: string
@@ -192,6 +214,7 @@ export interface TripLiveChatPanelProps {
   clientName?: string | null
   countryCode?: string | null
   compact?: boolean
+  defaultChannel?: TripChannelMode
   autoStartVoipSignal?: number
   onContextResolved?: (data: {
     currentUser: any
@@ -206,15 +229,38 @@ export function TripLiveChatPanel({
   portal,
   pickupLocation,
   dropoffLocation,
-  operatorName,
   driverName,
   clientName,
   compact = false,
+  defaultChannel = 'dispatch',
   autoStartVoipSignal = 0,
   onContextResolved,
 }: TripLiveChatPanelProps) {
-  const [roomId, setRoomId] = useState<string>(bookingRef || bookingId)
+  const baseRef = bookingRef || bookingId
+  const [activeChannel, setActiveChannel] = useState<TripChannelMode>(defaultChannel)
+  const [roomId, setRoomId] = useState<string>(
+    defaultChannel === 'support' ? `${baseRef}-SUPPORT` : baseRef
+  )
   const [messages, setMessages] = useState<TripChatMessageItem[]>([])
+  const [channelSummaries, setChannelSummaries] = useState<{
+    dispatch: ChannelSummary
+    support: ChannelSummary
+  }>({
+    dispatch: {
+      roomId: baseRef,
+      lastMessage: '',
+      lastMessageTime: null,
+      unreadCount: 0,
+      totalMessages: 0,
+    },
+    support: {
+      roomId: `${baseRef}-SUPPORT`,
+      lastMessage: '',
+      lastMessageTime: null,
+      unreadCount: 0,
+      totalMessages: 0,
+    },
+  })
   const [inputMessage, setInputMessage] = useState('')
   const [isSending, setIsSending] = useState(false)
   const [isSocketConnected, setIsSocketConnected] = useState(false)
@@ -223,15 +269,12 @@ export function TripLiveChatPanel({
   const [currentUser, setCurrentUser] = useState<{
     id: string
     name: string
-    email?: string
-    phone?: string
-    company?: string
     role: string
     portal: 'client' | 'operator'
   }>({
     id: `${portal}_user`,
-    name: portal === 'client' ? (clientName || 'Corporate Client') : (operatorName || 'Fleet Dispatch'),
-    role: portal === 'client' ? 'Corporate Client' : 'Fleet Operator',
+    name: portal === 'client' ? (clientName || 'Client') : 'Trip Dispatch',
+    role: portal === 'client' ? 'Primary Passenger' : 'Verified Fleet Dispatch',
     portal,
   })
   const [tripMeta, setTripMeta] = useState<{
@@ -241,21 +284,15 @@ export function TripLiveChatPanel({
     region: string
     pickup: string
     dropoff: string
-    operatorName: string | null
-    driverName: string | null
-    driverRole: string
-    clientName?: string | null
+    driverFirstName: string | null
   }>({
-    bookingRef: bookingRef || bookingId,
+    bookingRef: baseRef,
     country: 'United Arab Emirates',
     countryFlag: '🇦🇪',
     region: 'Abu Dhabi',
     pickup: pickupLocation || 'Scheduled Origin',
     dropoff: dropoffLocation || 'Scheduled Destination',
-    operatorName: operatorName || null,
-    driverName: driverName || null,
-    driverRole: driverName ? 'Assigned Chauffeur' : operatorName ? 'Assigned Fleet Operator' : '24/7 Operations & Dispatch Desk',
-    clientName: clientName || null,
+    driverFirstName: driverName ? driverName.split(/\s+/)[0] : null,
   })
 
   // WebRTC VoIP State
@@ -285,64 +322,92 @@ export function TripLiveChatPanel({
 
   useEffect(() => {
     scrollToBottom()
-  }, [messages.length, otherUserTyping, scrollToBottom])
+  }, [messages.length, otherUserTyping, activeChannel, scrollToBottom])
 
-  const loadTripChat = useCallback(async () => {
-    if (!bookingId) return
-    try {
-      const res = await fetch(`/api/trip-chat?bookingId=${encodeURIComponent(bookingId)}`, {
-        credentials: 'include',
-        cache: 'no-store',
-      })
-      if (!res.ok) return
-      const json = await res.json()
-      if (json?.roomId) setRoomId(json.roomId)
-      if (json?.currentUser) setCurrentUser(json.currentUser)
-      if (json?.tripContext) {
-        setTripMeta((prev) => ({
-          ...prev,
-          ...json.tripContext,
-        }))
-      }
-      if (Array.isArray(json?.messages)) {
-        setMessages((prev) => {
-          const serverMsgs: TripChatMessageItem[] = json.messages
-          if (prev.length === 0) return serverMsgs
-          const byId = new Map<string, TripChatMessageItem>()
-          for (const m of serverMsgs) byId.set(m.id, m)
-          // Preserve any brand-new optimistic messages (<5s old) not yet returned
-          for (const p of prev) {
-            if (!byId.has(p.id) && Date.now() - new Date(p.created_at).getTime() < 5000) {
-              byId.set(p.id, p)
-            }
+  const loadTripChat = useCallback(
+    async (channelToLoad: TripChannelMode = activeChannel) => {
+      if (!bookingId) return
+      try {
+        const res = await fetch(
+          `/api/trip-chat?bookingId=${encodeURIComponent(bookingId)}&channel=${channelToLoad}`,
+          {
+            credentials: 'include',
+            cache: 'no-store',
           }
-          return Array.from(byId.values()).sort(
-            (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          )
-        })
-      }
-      if (onContextResolved && json?.currentUser && json?.tripContext) {
-        onContextResolved({
-          currentUser: json.currentUser,
-          tripContext: json.tripContext,
-          unreadCount: 0,
-        })
-      }
-    } catch {}
-  }, [bookingId, onContextResolved])
+        )
+        if (!res.ok) return
+        const json = await res.json()
+        if (json?.roomId) setRoomId(json.roomId)
+        if (json?.currentUser) setCurrentUser(json.currentUser)
+        if (json?.tripContext) {
+          setTripMeta((prev) => ({
+            ...prev,
+            ...json.tripContext,
+          }))
+        }
+        if (json?.channels) {
+          setChannelSummaries(json.channels)
+        }
+        if (Array.isArray(json?.messages)) {
+          setMessages((prev) => {
+            const serverMsgs: TripChatMessageItem[] = json.messages
+            const byId = new Map<string, TripChatMessageItem>()
+            for (const m of serverMsgs) byId.set(m.id, m)
+            for (const p of prev) {
+              if (
+                p.roomId === json.roomId &&
+                !byId.has(p.id) &&
+                Date.now() - new Date(p.created_at).getTime() < 5000
+              ) {
+                byId.set(p.id, p)
+              }
+            }
+            return Array.from(byId.values()).sort(
+              (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            )
+          })
+        }
+        if (onContextResolved && json?.currentUser && json?.tripContext) {
+          const totalUnread =
+            (json?.channels?.dispatch?.unreadCount || 0) +
+            (json?.channels?.support?.unreadCount || 0)
+          onContextResolved({
+            currentUser: json.currentUser,
+            tripContext: json.tripContext,
+            unreadCount: totalUnread,
+          })
+        }
+      } catch {}
+    },
+    [bookingId, activeChannel, onContextResolved]
+  )
 
-  // Initial load + lightweight resilient sync
+  const handleSelectChannel = (nextChannel: TripChannelMode) => {
+    if (nextChannel === activeChannel) return
+    setOtherUserTyping(null)
+    setMessages([])
+    setActiveChannel(nextChannel)
+    const nextRoom =
+      nextChannel === 'support'
+        ? channelSummaries.support.roomId || `${tripMeta.bookingRef}-SUPPORT`
+        : channelSummaries.dispatch.roomId || tripMeta.bookingRef
+    setRoomId(nextRoom)
+    setChannelSummaries((prev) => ({
+      ...prev,
+      [nextChannel]: { ...prev[nextChannel], unreadCount: 0 },
+    }))
+  }
+
   useEffect(() => {
-    loadTripChat()
+    loadTripChat(activeChannel)
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        loadTripChat()
+        loadTripChat(activeChannel)
       }
     }, 4500)
     return () => clearInterval(timer)
-  }, [loadTripChat])
+  }, [activeChannel, loadTripChat])
 
-  // Cleanup WebRTC streams
   const cleanupCall = useCallback(() => {
     if (localAudioStreamRef.current) {
       localAudioStreamRef.current.getTracks().forEach((track) => track.stop())
@@ -416,7 +481,7 @@ export function TripLiveChatPanel({
       const optimistic: TripChatMessageItem = {
         id: msgId,
         roomId,
-        sender: currentUser.name,
+        sender: 'You',
         senderId: currentUser.id,
         senderPortal: portal,
         role: currentUser.role,
@@ -426,6 +491,14 @@ export function TripLiveChatPanel({
         created_at: nowIso,
       }
       setMessages((prev) => (prev.some((m) => m.id === msgId) ? prev : [...prev, optimistic]))
+      setChannelSummaries((prev) => ({
+        ...prev,
+        [activeChannel]: {
+          ...prev[activeChannel],
+          lastMessage: text,
+          lastMessageTime: nowIso,
+        },
+      }))
 
       try {
         const res = await fetch('/api/trip-chat', {
@@ -435,6 +508,7 @@ export function TripLiveChatPanel({
           body: JSON.stringify({
             id: msgId,
             bookingId,
+            channel: activeChannel,
             message: text,
           }),
         })
@@ -449,7 +523,7 @@ export function TripLiveChatPanel({
         }
       } catch {}
     },
-    [bookingId, currentUser.id, currentUser.name, currentUser.role, portal, roomId]
+    [bookingId, activeChannel, currentUser.id, currentUser.role, portal, roomId]
   )
 
   const recordVoipCall = useCallback(
@@ -531,6 +605,11 @@ export function TripLiveChatPanel({
               const incomingText = incoming.text || incoming.message || ''
               const incomingTime = incoming.timestamp || incoming.created_at || new Date().toISOString()
 
+              const peerLabel =
+                activeChannel === 'support' || incomingPortal === 'superadmin'
+                  ? { sender: 'TransHola Trip Support', role: '1-on-1 Concierge Support' }
+                  : { sender: 'Trip Dispatch Desk', role: 'Verified Fleet Dispatch' }
+
               setMessages((prev) => {
                 if (prev.some((p) => p.id === incoming.id)) {
                   return prev.map((p) =>
@@ -562,10 +641,10 @@ export function TripLiveChatPanel({
                   {
                     id: incoming.id || `msg_${Date.now()}`,
                     roomId,
-                    sender: incoming.senderName || incoming.sender || 'Operations Desk',
-                    senderId: incoming.senderId || null,
+                    sender: isSelf ? 'You' : peerLabel.sender,
+                    senderId: isSelf ? currentUser.id : null,
                     senderPortal: incomingPortal || 'superadmin',
-                    role: incoming.role || 'Super Administrator',
+                    role: isSelf ? currentUser.role : peerLabel.role,
                     message: incomingText,
                     isMe: isSelf,
                     status: incoming.status || 'delivered',
@@ -574,7 +653,16 @@ export function TripLiveChatPanel({
                 ]
               })
 
-              // Send immediate read ack for incoming peer message
+              setChannelSummaries((prev) => ({
+                ...prev,
+                [activeChannel]: {
+                  ...prev[activeChannel],
+                  lastMessage: incomingText,
+                  lastMessageTime: incomingTime,
+                  unreadCount: 0,
+                },
+              }))
+
               if (!isSelf && ws.readyState === WebSocket.OPEN && incoming.id) {
                 ws.send(
                   JSON.stringify({
@@ -605,7 +693,9 @@ export function TripLiveChatPanel({
 
             if (data.type === 'chat:typing') {
               if (data.portal !== portal && data.userId !== currentUser.id && data.isTyping) {
-                setOtherUserTyping(data.name || 'Operations Desk')
+                setOtherUserTyping(
+                  activeChannel === 'support' ? 'TransHola Support' : 'Trip Dispatch'
+                )
                 if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current)
                 typingTimeoutRef.current = setTimeout(() => {
                   setOtherUserTyping(null)
@@ -615,7 +705,6 @@ export function TripLiveChatPanel({
               }
             }
 
-            // WebRTC VoIP Signaling
             if (data.type === 'call:initiate') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
                 callStartTimeRef.current = Date.now()
@@ -623,8 +712,14 @@ export function TripLiveChatPanel({
                 callDirectionRef.current = 'incoming'
                 setCallState('incoming_ringing')
                 setCallRemoteParty({
-                  name: data.callerName || data.fromUserName || 'TransHola Operations',
-                  role: data.role || data.fromRole || 'Live Dispatch Desk',
+                  name:
+                    activeChannel === 'support'
+                      ? 'TransHola 1-on-1 Support'
+                      : 'Trip Dispatch & Chauffeur',
+                  role:
+                    activeChannel === 'support'
+                      ? 'Private Concierge Desk'
+                      : 'Verified Fleet Dispatch',
                   subtitle: `Trip #${tripMeta.bookingRef}`,
                 })
               }
@@ -736,7 +831,18 @@ export function TripLiveChatPanel({
       }
       cleanupCall()
     }
-  }, [roomId, currentUser.id, currentUser.name, currentUser.role, portal, tripMeta.bookingRef, createPeerConnection, cleanupCall, recordVoipCall])
+  }, [
+    roomId,
+    activeChannel,
+    currentUser.id,
+    currentUser.name,
+    currentUser.role,
+    portal,
+    tripMeta.bookingRef,
+    createPeerConnection,
+    cleanupCall,
+    recordVoipCall,
+  ])
 
   const acquireAudioStream = async () => {
     let stream = localAudioStreamRef.current
@@ -772,20 +878,21 @@ export function TripLiveChatPanel({
     return stream
   }
 
-  const headerTitle =
-    portal === 'client'
-      ? `${tripMeta.operatorName || 'Operations & Dispatch'} • Trip #${tripMeta.bookingRef}`
-      : `${tripMeta.clientName || clientName || 'Client Principal'} • Trip #${tripMeta.bookingRef}`
+  const isSupportMode = portal === 'client' && activeChannel === 'support'
 
-  const headerContactName =
-    portal === 'client'
-      ? tripMeta.driverName || tripMeta.operatorName || 'TransHola Operations Desk'
-      : tripMeta.clientName || clientName || 'Primary Passenger'
+  const headerTitle = isSupportMode
+    ? `TransHola Trip Support • Trip #${tripMeta.bookingRef}`
+    : `Trip Dispatch & Chauffeur • Trip #${tripMeta.bookingRef}`
 
-  const headerContactRole =
-    portal === 'client'
-      ? tripMeta.driverRole || '24/7 Operations & Dispatch Desk'
-      : 'Corporate Client'
+  const headerContactName = isSupportMode
+    ? 'TransHola Concierge Desk'
+    : tripMeta.driverFirstName
+      ? `${tripMeta.driverFirstName} & Trip Dispatch`
+      : 'Assigned Chauffeur & Dispatch'
+
+  const headerContactRole = isSupportMode
+    ? '1-on-1 Private Support'
+    : 'Platform-Mediated Dispatch'
 
   const routeSummary = (() => {
     const p = (tripMeta.pickup || '').split(',')[0].trim()
@@ -825,7 +932,20 @@ export function TripLiveChatPanel({
       cleanupCall()
       setCallState('idle')
     }
-  }, [roomId, callState, headerContactName, headerContactRole, tripMeta.bookingRef, routeSummary, currentUser.name, currentUser.role, currentUser.id, portal, recordVoipCall, cleanupCall])
+  }, [
+    roomId,
+    callState,
+    headerContactName,
+    headerContactRole,
+    tripMeta.bookingRef,
+    routeSummary,
+    currentUser.name,
+    currentUser.role,
+    currentUser.id,
+    portal,
+    recordVoipCall,
+    cleanupCall,
+  ])
 
   useEffect(() => {
     if (autoStartVoipSignal > 0 && autoStartVoipSignal !== lastAutoVoipRef.current) {
@@ -943,14 +1063,15 @@ export function TripLiveChatPanel({
   }
 
   const handleSharePickupPin = async () => {
-    const locNote = `📍 Trip #${tripMeta.bookingRef} Pickup Confirmation: ${tripMeta.pickup}`
+    const locNote = `📍 Trip #${tripMeta.bookingRef} Pickup Point: ${tripMeta.pickup}`
     await persistAndSendMessage(locNote)
   }
 
   const handleDownloadTranscript = () => {
     const lines = [
-      `TRANSHOLA ENCRYPTED TRIP COMMUNICATION TRANSCRIPT`,
+      `TRANSHOLA PLATFORM-MEDIATED TRIP TRANSCRIPT`,
       `Trip Reference: #${tripMeta.bookingRef}`,
+      `Channel: ${isSupportMode ? '1-on-1 TransHola Trip Support' : 'Trip Dispatch & Chauffeur'}`,
       `Route: ${tripMeta.pickup} -> ${tripMeta.dropoff}`,
       `Exported At: ${new Date().toISOString()}`,
       `------------------------------------------------------------`,
@@ -962,298 +1083,488 @@ export function TripLiveChatPanel({
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `TransHola-Trip-${tripMeta.bookingRef}-Chat.txt`
+    a.download = `TransHola-Trip-${tripMeta.bookingRef}-${activeChannel}.txt`
     a.click()
     URL.revokeObjectURL(url)
   }
 
-  const avatarCode = headerContactName
-    .split(' ')
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 3)
-    .toUpperCase() || 'TRN'
-
   return (
     <div
-      className={`bg-card border border-border/70 rounded-3xl shadow-sm flex flex-col overflow-hidden ${
-        compact ? 'h-[520px]' : 'h-[650px]'
+      className={`bg-card border border-border/70 rounded-3xl shadow-sm flex overflow-hidden ${
+        compact ? 'flex-col h-[540px]' : 'flex-col lg:flex-row lg:h-[670px]'
       }`}
     >
-      {/* ── SUPERADMIN-MATCHED CHANNEL TOP HEADER ─────────────────── */}
-      <div className="p-3.5 sm:p-4 border-b border-border/60 bg-card flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-700 dark:text-emerald-400 font-bold flex items-center justify-center text-xs shrink-0 relative">
-            {avatarCode}
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-card absolute -bottom-0.5 -right-0.5" />
+      {/* ── LEFT PANE: CLEAR 2-CHANNEL SELECTOR ON THE SAME PAGE (CLIENT FULL VIEW) ── */}
+      {portal === 'client' && !compact && (
+        <aside className="w-full lg:w-80 xl:w-88 border-b lg:border-b-0 lg:border-r border-border/60 bg-muted/20 flex flex-col shrink-0">
+          <div className="p-4 border-b border-border/60 bg-card">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-black uppercase tracking-wider text-foreground">
+                Trip Channels
+              </span>
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border/60">
+                #{tripMeta.bookingRef}
+              </span>
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Choose who you want to message or call for this booking:
+            </p>
           </div>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm font-bold text-foreground truncate">{headerTitle}</h2>
-
-              {!compact && (
-                <>
-                  {/* Country Flag & Region Pill */}
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-2xs">
-                    <span className="text-sm leading-none">{tripMeta.countryFlag || '🌐'}</span>
-                    <span>{tripMeta.country}</span>
-                    {tripMeta.region && (
-                      <>
-                        <span className="opacity-40">•</span>
-                        <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
-                          {tripMeta.region}
-                        </span>
-                      </>
-                    )}
-                  </span>
-
-                  {/* Audience / Operations Pill */}
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border shadow-2xs bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800">
-                    <Building2 className="w-3 h-3" />
-                    <span>{portal === 'client' ? 'FLEET & OPS DESK' : 'TRIP CHANNEL'}</span>
-                  </span>
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate mt-1">
-              <span className="font-semibold text-foreground/90 flex items-center gap-1 shrink-0">
-                <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                {headerContactName}
-              </span>
-              <span className="text-muted-foreground/40">•</span>
-              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-muted text-muted-foreground border border-border/60 shrink-0">
-                {headerContactRole}
-              </span>
-              {!compact && routeSummary && (
-                <>
-                  <span className="text-muted-foreground/40">•</span>
-                  <span className="truncate">{routeSummary}</span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Status & VoIP Call Cluster */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
-              isSocketConnected
-                ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
-                : 'bg-amber-500/10 text-amber-600 border-amber-500/30'
-            }`}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+          <div className="p-3 space-y-2.5 flex-1">
+            {/* CHANNEL 1: TRIP DISPATCH & CHAUFFEUR */}
+            <button
+              type="button"
+              onClick={() => handleSelectChannel('dispatch')}
+              className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                activeChannel === 'dispatch'
+                  ? 'bg-emerald-500/10 border-emerald-500/40 shadow-xs ring-1 ring-emerald-500/20'
+                  : 'bg-card hover:bg-muted/50 border-border/60'
               }`}
-            />
-            <span>
-              {isSocketConnected
-                ? compact
-                  ? 'Online'
-                  : 'Socket Engine Online (:4080)'
-                : 'Live Sync'}
-            </span>
+            >
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 relative ${
+                  activeChannel === 'dispatch'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20'
+                }`}
+              >
+                <CarFront className="w-4.5 h-4.5" />
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-card absolute -bottom-0.5 -right-0.5" />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-xs font-bold text-foreground truncate">
+                    Chauffeur &amp; Dispatch
+                  </span>
+                  {channelSummaries.dispatch.unreadCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-black leading-none">
+                      {channelSummaries.dispatch.unreadCount}
+                    </span>
+                  )}
+                </div>
+                <span className="inline-block mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                  Trip Dispatch
+                </span>
+                <p className="text-[11px] text-muted-foreground mt-1.5 line-clamp-2 leading-snug">
+                  {renderSnippetText(
+                    channelSummaries.dispatch.lastMessage,
+                    'Coordinate pickup, stops, luggage & arrival'
+                  )}
+                </p>
+              </div>
+            </button>
+
+            {/* CHANNEL 2: 1-ON-1 TRANSHOLA TRIP SUPPORT */}
+            <button
+              type="button"
+              onClick={() => handleSelectChannel('support')}
+              className={`w-full p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-3 ${
+                activeChannel === 'support'
+                  ? 'bg-blue-500/10 border-blue-500/40 shadow-xs ring-1 ring-blue-500/20'
+                  : 'bg-card hover:bg-muted/50 border-border/60'
+              }`}
+            >
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 relative ${
+                  activeChannel === 'support'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border border-blue-500/20'
+                }`}
+              >
+                <Headset className="w-4.5 h-4.5" />
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-card absolute -bottom-0.5 -right-0.5" />
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-xs font-bold text-foreground truncate">
+                    TransHola Support
+                  </span>
+                  {channelSummaries.support.unreadCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black leading-none">
+                      {channelSummaries.support.unreadCount}
+                    </span>
+                  )}
+                </div>
+                <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-blue-500/15 text-blue-700 dark:text-blue-300">
+                  <Lock className="w-2.5 h-2.5" />
+                  1-on-1 Private Support
+                </span>
+                <p className="text-[11px] text-muted-foreground mt-1.5 line-clamp-2 leading-snug">
+                  {renderSnippetText(
+                    channelSummaries.support.lastMessage,
+                    'Direct 1-to-1 help with TransHola (hidden from operator)'
+                  )}
+                </p>
+              </div>
+            </button>
           </div>
 
-          {/* VoIP HD Voice Call Button */}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleStartCall}
-            disabled={callState !== 'idle'}
-            title={`Start Secure VoIP HD Voice Call for Trip #${tripMeta.bookingRef}`}
-            className="rounded-xl h-9 px-3 border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 transition-all text-emerald-700 dark:text-emerald-400 font-bold text-xs gap-1.5 cursor-pointer disabled:opacity-40"
-          >
-            <PhoneCall className="w-3.5 h-3.5" />
-            <span>VoIP Call</span>
-          </Button>
+          {/* Privacy Protection Note (Replaces Contracting Entity / PII Exposure) */}
+          <div className="p-3.5 m-3 mt-0 rounded-2xl bg-card border border-border/70 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-[11px] font-bold text-foreground">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              <span>Protected Platform Connection</span>
+            </div>
+            <p className="text-[10.5px] text-muted-foreground leading-relaxed">
+              Your personal phone, email, and billing details stay completely hidden. Connect anytime via encrypted chat or HD VoIP call.
+            </p>
+          </div>
+        </aside>
+      )}
 
-          {!compact && (
+      {/* ── RIGHT PANE: ACTIVE CONVERSATION & WEBRTC VOIP STAGE ── */}
+      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        {/* Compact 2-Channel Segmented Switcher (Floating Widget Mode) */}
+        {portal === 'client' && compact && (
+          <div className="p-2 bg-muted/40 border-b border-border/60 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleSelectChannel('dispatch')}
+              className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                activeChannel === 'dispatch'
+                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <CarFront className="w-3.5 h-3.5" />
+              <span>Trip Dispatch</span>
+              {channelSummaries.dispatch.unreadCount > 0 && (
+                <span className="px-1.5 rounded-full bg-white/25 text-[10px]">
+                  {channelSummaries.dispatch.unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSelectChannel('support')}
+              className={`py-1.5 px-2.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                activeChannel === 'support'
+                  ? 'bg-blue-600 text-white shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <Headset className="w-3.5 h-3.5" />
+              <span>1-on-1 Support</span>
+              {channelSummaries.support.unreadCount > 0 && (
+                <span className="px-1.5 rounded-full bg-white/25 text-[10px]">
+                  {channelSummaries.support.unreadCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Channel Top Header */}
+        <div className="p-3.5 sm:p-4 border-b border-border/60 bg-card flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <div
+              className={`w-10 h-10 rounded-xl font-bold flex items-center justify-center text-xs shrink-0 relative border ${
+                isSupportMode
+                  ? 'bg-blue-500/10 border-blue-500/25 text-blue-700 dark:text-blue-400'
+                  : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {isSupportMode ? <Headset className="w-4.5 h-4.5" /> : <CarFront className="w-4.5 h-4.5" />}
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-card absolute -bottom-0.5 -right-0.5" />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-bold text-foreground truncate">{headerTitle}</h2>
+
+                {!compact && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border shadow-2xs ${
+                      isSupportMode
+                        ? 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                    }`}
+                  >
+                    {isSupportMode ? <Lock className="w-2.5 h-2.5" /> : <ShieldCheck className="w-3 h-3" />}
+                    <span>{isSupportMode ? '1-ON-1 PRIVATE SUPPORT' : 'TRIP DISPATCH'}</span>
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground truncate mt-1">
+                <span className="font-semibold text-foreground/90 flex items-center gap-1 shrink-0">
+                  <UserCheck className={`w-3.5 h-3.5 ${isSupportMode ? 'text-blue-600' : 'text-emerald-600'}`} />
+                  {headerContactName}
+                </span>
+                {!compact && routeSummary && (
+                  <>
+                    <span className="text-muted-foreground/40">•</span>
+                    <span className="truncate">{routeSummary}</span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right Status & VoIP Call Cluster */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold border ${
+                isSocketConnected
+                  ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30'
+                  : 'bg-amber-500/10 text-amber-600 border-amber-500/30'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isSocketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
+                }`}
+              />
+              <span>{isSocketConnected ? 'Live Connected' : 'Syncing'}</span>
+            </div>
+
             <Button
               type="button"
               variant="outline"
-              size="icon"
-              onClick={handleDownloadTranscript}
-              title="Download Trip Transcript"
-              className="rounded-xl w-9 h-9 text-muted-foreground hover:text-foreground cursor-pointer"
+              size="sm"
+              onClick={handleStartCall}
+              disabled={callState !== 'idle'}
+              title={`Start Secure VoIP Voice Call (${headerContactName})`}
+              className={`rounded-xl h-9 px-3 transition-all font-bold text-xs gap-1.5 cursor-pointer disabled:opacity-40 ${
+                isSupportMode
+                  ? 'border-blue-500/40 bg-blue-500/10 hover:bg-blue-600 hover:text-white hover:border-blue-600 text-blue-700 dark:text-blue-400'
+                  : 'border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-emerald-700 dark:text-emerald-400'
+              }`}
             >
-              <Download className="w-4 h-4" />
+              <PhoneCall className="w-3.5 h-3.5" />
+              <span>VoIP Call</span>
             </Button>
-          )}
-        </div>
-      </div>
 
-      {/* ── MESSAGE FEED (IDENTICAL TO SUPERADMIN LIVE CHAT) ──────── */}
-      <div className="flex-1 p-4 md:p-6 overflow-y-auto space-y-4 bg-muted/10">
-        <div className="flex justify-center my-1">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-muted/80 border border-border/50 text-[11px] text-muted-foreground">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-            <span>
-              Encrypted Direct Session • Real-Time PII Masking Active • Trip #{tripMeta.bookingRef}
-            </span>
-          </div>
-        </div>
-
-        {messages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-60 text-center p-6 text-muted-foreground">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mb-3 text-emerald-600">
-              <MessageSquare className="w-6 h-6" />
-            </div>
-            <p className="text-sm font-semibold text-foreground">
-              Dedicated Channel for Trip #{tripMeta.bookingRef}
-            </p>
-            <p className="text-xs text-muted-foreground mt-1 max-w-xs leading-relaxed">
-              Send a message or start a VoIP voice call to reach Operations Dispatch and your assigned chauffeur in real time.
-            </p>
-          </div>
-        ) : (
-          messages.map((m, idx) => {
-            const voipData = parseVoipCall(m.message)
-            if (voipData) {
-              return (
-                <WhatsAppCallCard
-                  key={m.id || idx}
-                  data={voipData}
-                  timestamp={m.created_at}
-                  onCallBack={handleStartCall}
-                  disabled={callState !== 'idle'}
-                />
-              )
-            }
-
-            const isMe = m.isMe
-            const hasRedaction =
-              m.message.includes('[REDACTED_PHONE]') ||
-              m.message.includes('[REDACTED_CARD]') ||
-              m.message.includes('[REDACTED_EMAIL]')
-
-            return (
-              <div
-                key={m.id || idx}
-                className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
+            {!compact && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={handleDownloadTranscript}
+                title="Download Channel Transcript"
+                className="rounded-xl w-9 h-9 text-muted-foreground hover:text-foreground cursor-pointer"
               >
+                <Download className="w-4 h-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Message Feed */}
+        <div className="flex-1 p-4 md:p-6 overflow-y-auto space-y-4 bg-muted/10">
+          <div className="flex justify-center my-1">
+            <div
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-[11px] font-medium ${
+                isSupportMode
+                  ? 'bg-blue-50/80 border-blue-200/80 text-blue-800 dark:bg-blue-950/30 dark:border-blue-800 dark:text-blue-300'
+                  : 'bg-muted/80 border-border/50 text-muted-foreground'
+              }`}
+            >
+              {isSupportMode ? (
+                <>
+                  <Lock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <span>
+                    Private 1-on-1 Support with TransHola Concierge • Not visible to fleet operator
+                  </span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                  <span>
+                    TransHola Platform Connection • Personal contact details hidden for your privacy
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {messages.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-60 text-center p-6 text-muted-foreground">
+              <div
+                className={`w-12 h-12 rounded-2xl border flex items-center justify-center mb-3 ${
+                  isSupportMode
+                    ? 'bg-blue-500/10 border-blue-500/20 text-blue-600'
+                    : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-600'
+                }`}
+              >
+                {isSupportMode ? <Headset className="w-6 h-6" /> : <MessageSquare className="w-6 h-6" />}
+              </div>
+              <p className="text-sm font-semibold text-foreground">
+                {isSupportMode
+                  ? `1-on-1 TransHola Support for Trip #${tripMeta.bookingRef}`
+                  : `Chauffeur & Dispatch Channel for Trip #${tripMeta.bookingRef}`}
+              </p>
+              <p className="text-xs text-muted-foreground mt-1 max-w-sm leading-relaxed">
+                {isSupportMode
+                  ? 'Need billing, itinerary changes, or private concierge assistance? Message or VoIP call TransHola Support directly here.'
+                  : 'Coordinate pickup timing, terminal gates, luggage, or stops directly with your assigned trip dispatch without sharing your phone number.'}
+              </p>
+            </div>
+          ) : (
+            messages.map((m, idx) => {
+              const voipData = parseVoipCall(m.message)
+              if (voipData) {
+                return (
+                  <WhatsAppCallCard
+                    key={m.id || idx}
+                    data={voipData}
+                    timestamp={m.created_at}
+                    onCallBack={handleStartCall}
+                    disabled={callState !== 'idle'}
+                  />
+                )
+              }
+
+              const isMe = m.isMe
+              const hasRedaction =
+                m.message.includes('[REDACTED_PHONE]') ||
+                m.message.includes('[REDACTED_CARD]') ||
+                m.message.includes('[REDACTED_EMAIL]')
+
+              return (
                 <div
-                  className={`flex items-center gap-1.5 mb-1 px-1 text-[11px] text-muted-foreground ${
-                    isMe ? 'flex-row-reverse' : 'flex-row'
-                  }`}
+                  key={m.id || idx}
+                  className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                 >
-                  <span className="font-semibold text-foreground/90">{m.sender}</span>
-                  <span
-                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
-                      isMe
-                        ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
-                        : 'bg-primary/10 text-primary border-primary/20'
+                  <div
+                    className={`flex items-center gap-1.5 mb-1 px-1 text-[11px] text-muted-foreground ${
+                      isMe ? 'flex-row-reverse' : 'flex-row'
                     }`}
                   >
-                    {m.role}
-                  </span>
-                  <span>•</span>
-                  <span className="font-mono text-[10px]">
-                    {new Date(m.created_at).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </div>
-
-                <div
-                  className={`p-3.5 rounded-2xl max-w-[85%] md:max-w-[72%] text-xs leading-relaxed shadow-sm break-words ${
-                    isMe
-                      ? 'bg-gradient-to-r from-emerald-600 to-teal-700 text-white rounded-tr-xs'
-                      : 'bg-card border border-border text-foreground rounded-tl-xs'
-                  }`}
-                >
-                  <p>{m.message}</p>
-
-                  {hasRedaction && (
-                    <div
-                      className={`flex items-center gap-1 text-[10px] mt-1.5 pt-1.5 border-t ${
+                    <span className="font-semibold text-foreground/90">{m.sender}</span>
+                    <span
+                      className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
                         isMe
-                          ? 'border-white/20 text-white/80'
-                          : 'border-border text-amber-600 dark:text-amber-400'
+                          ? isSupportMode
+                            ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20'
+                            : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20'
+                          : 'bg-primary/10 text-primary border-primary/20'
                       }`}
                     >
-                      <ShieldCheck className="w-3 h-3" />
-                      <span>Sensitive information sanitized for compliance</span>
+                      {m.role}
+                    </span>
+                    <span>•</span>
+                    <span className="font-mono text-[10px]">
+                      {new Date(m.created_at).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+
+                  <div
+                    className={`p-3.5 rounded-2xl max-w-[85%] md:max-w-[72%] text-xs leading-relaxed shadow-sm break-words ${
+                      isMe
+                        ? isSupportMode
+                          ? 'bg-gradient-to-r from-blue-600 to-indigo-700 text-white rounded-tr-xs'
+                          : 'bg-gradient-to-r from-emerald-600 to-teal-700 text-white rounded-tr-xs'
+                        : 'bg-card border border-border text-foreground rounded-tl-xs'
+                    }`}
+                  >
+                    <p>{m.message}</p>
+
+                    {hasRedaction && (
+                      <div
+                        className={`flex items-center gap-1 text-[10px] mt-1.5 pt-1.5 border-t ${
+                          isMe
+                            ? 'border-white/20 text-white/80'
+                            : 'border-border text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>Direct contact info automatically hidden by platform protection</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {isMe && (
+                    <div className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground px-1">
+                      {m.status === 'viewed' || Boolean(m.viewed_at) ? (
+                        <span
+                          className={`flex items-center gap-0.5 font-bold ${
+                            isSupportMode
+                              ? 'text-blue-600 dark:text-blue-400'
+                              : 'text-emerald-600 dark:text-emerald-400'
+                          }`}
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" /> Read
+                        </span>
+                      ) : m.status === 'delivered' || m.status === 'received' ? (
+                        <span className="flex items-center gap-0.5 text-slate-400 dark:text-slate-500 font-medium">
+                          <CheckCheck className="w-3.5 h-3.5" /> Delivered
+                        </span>
+                      ) : (
+                        <span className="flex items-center gap-0.5 text-slate-400 dark:text-slate-500 font-medium">
+                          <Check className="w-3.5 h-3.5" /> Sent
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
+              )
+            })
+          )}
 
-                {isMe && (
-                  <div className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground px-1">
-                    {m.status === 'viewed' || Boolean(m.viewed_at) ? (
-                      <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-bold">
-                        <CheckCheck className="w-3.5 h-3.5" /> Read
-                      </span>
-                    ) : m.status === 'delivered' || m.status === 'received' ? (
-                      <span className="flex items-center gap-0.5 text-slate-400 dark:text-slate-500 font-medium">
-                        <CheckCheck className="w-3.5 h-3.5" /> Delivered
-                      </span>
-                    ) : (
-                      <span className="flex items-center gap-0.5 text-slate-400 dark:text-slate-500 font-medium">
-                        <Check className="w-3.5 h-3.5" /> Sent
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })
-        )}
+          {otherUserTyping && (
+            <div className="flex items-center gap-2 p-2.5 rounded-2xl bg-card border border-border/70 w-fit text-xs text-muted-foreground shadow-sm animate-pulse">
+              <span className="font-medium text-foreground">{otherUserTyping}</span> is typing
+              <span className="flex gap-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:0.2s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:0.4s]" />
+              </span>
+            </div>
+          )}
 
-        {otherUserTyping && (
-          <div className="flex items-center gap-2 p-2.5 rounded-2xl bg-card border border-border/70 w-fit text-xs text-muted-foreground shadow-sm animate-pulse">
-            <span className="font-medium text-foreground">{otherUserTyping}</span> is typing
-            <span className="flex gap-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce" />
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:0.2s]" />
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-bounce [animation-delay:0.4s]" />
-            </span>
-          </div>
-        )}
+          <div ref={messagesEndRef} />
+        </div>
 
-        <div ref={messagesEndRef} />
+        {/* Composer Bar */}
+        <div className="p-3 md:p-4 bg-card border-t border-border/60">
+          <form onSubmit={handleSendSubmit} className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={handleSharePickupPin}
+              title="Send Pickup Location Note"
+              className="rounded-xl w-9 h-9 shrink-0 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <MapPin className="w-4 h-4" />
+            </Button>
+
+            <Input
+              type="text"
+              value={inputMessage}
+              onChange={handleInputChange}
+              placeholder={
+                isSupportMode
+                  ? `Message TransHola 1-on-1 Support • Trip #${tripMeta.bookingRef}...`
+                  : `Message Chauffeur & Trip Dispatch • Trip #${tripMeta.bookingRef}...`
+              }
+              className="flex-1 text-xs rounded-xl bg-background border-border/70 h-10 px-3.5"
+            />
+
+            <Button
+              type="submit"
+              disabled={!inputMessage.trim() || isSending}
+              className={`text-white rounded-xl h-10 px-4 font-semibold text-xs shrink-0 shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer ${
+                isSupportMode
+                  ? 'bg-blue-600 hover:bg-blue-700'
+                  : 'bg-emerald-600 hover:bg-emerald-700'
+              }`}
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>Send</span>
+            </Button>
+          </form>
+        </div>
       </div>
 
-      {/* ── COMPOSER BAR (IDENTICAL TO SUPERADMIN LIVE CHAT) ─────── */}
-      <div className="p-3 md:p-4 bg-card border-t border-border/60">
-        <form onSubmit={handleSendSubmit} className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={handleSharePickupPin}
-            title="Share Pickup Pin & Trip Reference"
-            className="rounded-xl w-9 h-9 shrink-0 text-muted-foreground hover:text-emerald-600 cursor-pointer"
-          >
-            <MapPin className="w-4 h-4" />
-          </Button>
-
-          <Input
-            type="text"
-            value={inputMessage}
-            onChange={handleInputChange}
-            placeholder={`Message ${headerContactName} • Trip #${tripMeta.bookingRef}...`}
-            className="flex-1 text-xs rounded-xl bg-background border-border/70 h-10 px-3.5 focus-visible:ring-1 focus-visible:ring-emerald-500"
-          />
-
-          <Button
-            type="submit"
-            disabled={!inputMessage.trim() || isSending}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-10 px-4 font-semibold text-xs shrink-0 shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>Send</span>
-          </Button>
-        </form>
-      </div>
-
-      {/* ── WEBRTC VOIP HD VOICE OVERLAY ──────────────────────────── */}
+      {/* WebRTC VoIP HD Voice Overlay */}
       <VoIPCallOverlay
         callState={callState}
         remotePartyName={callRemoteParty.name}
