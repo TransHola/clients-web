@@ -237,14 +237,14 @@ export function ClientHeader() {
           <Link href="/" className="flex items-center shrink-0">
             <div className="w-[42px] h-[42px] flex items-center justify-center shrink-0 -mr-1 -translate-y-0.5">
               <img
-                src="/images/brand/transhola-t-tight-white.png?v=fixed3"
+                src="/images/brand/transhola-t-tight-white.svg?v=master-dna-v1"
                 alt=""
                 width={42}
                 height={42}
                 className="w-full h-full object-contain hidden dark:block"
               />
               <img
-                src="/images/brand/transhola-t-tight-black.png?v=fixed3"
+                src="/images/brand/transhola-t-tight-black.svg?v=master-dna-v1"
                 alt=""
                 width={42}
                 height={42}

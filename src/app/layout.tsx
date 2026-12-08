@@ -11,13 +11,13 @@ export const metadata: Metadata = {
   description: "Enterprise Transport Booking Platform",
   icons: {
     icon: [
-      { url: '/favicon.svg?v=2026', type: 'image/svg+xml' },
-      { url: '/favicon-32x32.png?v=2026', sizes: '32x32', type: 'image/png' },
-      { url: '/favicon-48x48.png?v=2026', sizes: '48x48', type: 'image/png' },
-      { url: '/favicon.ico?v=2026' },
+      { url: '/favicon.svg?v=master-dna-v1', type: 'image/svg+xml' },
+      { url: '/favicon-32x32.png?v=master-dna-v1', sizes: '32x32', type: 'image/png' },
+      { url: '/favicon-48x48.png?v=master-dna-v1', sizes: '48x48', type: 'image/png' },
+      { url: '/favicon.ico?v=master-dna-v1' },
     ],
     apple: [
-      { url: '/apple-touch-icon.png?v=2026' },
+      { url: '/apple-touch-icon.png?v=master-dna-v1' },
     ],
   },
 };
@@ -30,9 +30,9 @@ export default function RootLayout({
   return (
     <html lang="en">
       <head>
-        <link rel="icon" href="/favicon.svg?v=2026" type="image/svg+xml" />
-        <link rel="icon" href="/favicon-32x32.png?v=2026" sizes="32x32" type="image/png" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2026" />
+        <link rel="icon" href="/favicon.svg?v=master-dna-v1" type="image/svg+xml" />
+        <link rel="icon" href="/favicon-32x32.png?v=master-dna-v1" sizes="32x32" type="image/png" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=master-dna-v1" />
         <script dangerouslySetInnerHTML={{
           __html: `
             (function() {

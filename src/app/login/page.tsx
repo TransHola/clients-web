@@ -16,14 +16,14 @@ export default function Page() {
                     <div className="flex items-center">
                         <div className="w-[48px] h-[48px] flex items-center justify-center shrink-0 -mr-1.5 -translate-y-0.5">
                             <img 
-                                src="/images/brand/transhola-t-tight-white.png?v=fixed3" 
+                                src="/images/brand/transhola-t-tight-white.svg?v=master-dna-v1" 
                                 alt="" 
                                 width={48}
                                 height={48}
                                 className="w-full h-full object-contain hidden dark:block" 
                             />
                             <img 
-                                src="/images/brand/transhola-t-tight-black.png?v=fixed3" 
+                                src="/images/brand/transhola-t-tight-black.svg?v=master-dna-v1" 
                                 alt="" 
                                 width={48}
                                 height={48}
