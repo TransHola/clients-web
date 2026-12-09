@@ -9,7 +9,7 @@ import {
   Car, MapPin, Clock, Phone, Star, CalendarDays, XCircle, CheckCircle2,
   Loader2, RotateCcw, FileDown, LayoutGrid, List, AlertTriangle,
   ChevronLeft, ChevronRight, MoreHorizontal, FileText, Edit, Trash2,
-  Search, ExternalLink, ShieldCheck, User
+  Search, ExternalLink, ShieldCheck, User, Users, ArrowRight, ArrowLeftRight, Repeat
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -21,11 +21,16 @@ import { createClient } from "@/lib/supabase/client"
 import { useRouter } from "next/navigation"
 import { resolveTripSchedule, resolveBookingLifecycleState } from "@/lib/schedule-utils"
 
+type BusHolaTripTypeCode = "one-way" | "round-trip" | "shuttle"
+
 type Booking = {
   id: string
   ref: string
   brandCode: string
   vehicle: string
+  tripTypeCode: BusHolaTripTypeCode
+  tripTypeLabel: "One Way" | "Round Trip" | "Shuttle"
+  passengers: number
   driver?: { name: string; phone: string; rating: number; plate: string }
   operator?: { name: string; phone: string }
   from: string
@@ -56,6 +61,82 @@ function formatPrice(amount: number | string | undefined, currency?: string): st
   const curr = (currency || 'EUR').toUpperCase()
   const sym = curr === 'EUR' ? '€' : curr === 'USD' ? '$' : curr === 'GBP' ? '£' : `${curr} `
   return `${sym}${num.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
+}
+
+function resolveBusHolaTripType(rawTrip?: string | null, details?: any): {
+  code: BusHolaTripTypeCode
+  label: "One Way" | "Round Trip" | "Shuttle"
+} {
+  const norm = String(
+    rawTrip || details?.tripType || details?.trip_type || details?.option?.tripType || "one-way"
+  )
+    .toLowerCase()
+    .replace(/[_\s]+/g, "-")
+
+  if (norm.includes("shuttle")) {
+    return { code: "shuttle", label: "Shuttle" }
+  }
+  if (
+    norm.includes("round") ||
+    norm.includes("multi") ||
+    (Array.isArray(details?.multiDayStore) && details.multiDayStore.length > 1)
+  ) {
+    return { code: "round-trip", label: "Round Trip" }
+  }
+  return { code: "one-way", label: "One Way" }
+}
+
+function resolveBookingPassengers(row: any, details?: any, tripTypeCode?: BusHolaTripTypeCode): number {
+  const directPax = Number(
+    row?.passengers ?? details?.passengers ?? details?.passengerCount ?? details?.pax ?? 0
+  )
+  const optionSeats = Number(details?.option?.totalSeats ?? details?.option?.seats ?? 0)
+  const shuttleVehs = Number(details?.shuttleVehicles ?? 0)
+
+  if (tripTypeCode === "shuttle" && shuttleVehs > 0 && directPax === shuttleVehs && optionSeats > directPax) {
+    return optionSeats
+  }
+  if (directPax > 0) return directPax
+  if (optionSeats > 0) return optionSeats
+  return 1
+}
+
+function TripTypeAndPassengersPills({ b }: { b: Booking }) {
+  const isBusHola = b.brandCode !== "tourshola"
+  const tripPillStyle =
+    b.tripTypeCode === "shuttle"
+      ? "bg-purple-50 text-purple-700 border-purple-200"
+      : b.tripTypeCode === "round-trip"
+        ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+        : "bg-slate-100 text-slate-700 border-slate-200"
+
+  const TripIcon =
+    b.tripTypeCode === "shuttle"
+      ? Repeat
+      : b.tripTypeCode === "round-trip"
+        ? ArrowLeftRight
+        : ArrowRight
+
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap">
+      {isBusHola && (
+        <span
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold border shrink-0 ${tripPillStyle}`}
+        >
+          <TripIcon className="w-3 h-3 shrink-0" />
+          <span>{b.tripTypeLabel}</span>
+        </span>
+      )}
+      {b.passengers > 0 && (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-bold bg-slate-50 text-slate-700 border border-slate-200 shrink-0">
+          <Users className="w-3 h-3 text-slate-500 shrink-0" />
+          <span>
+            {b.passengers} {b.passengers === 1 ? "Passenger" : "Passengers"}
+          </span>
+        </span>
+      )}
+    </div>
+  )
 }
 
 export default function TripsPage() {
@@ -179,11 +260,17 @@ export default function TripsPage() {
           const toAddress = details.dropoff?.address || details.dropoffLoc?.address || details.dropoffLoc?.name ||
             b.dropoff_location || b.dropoff_address || "Dropoff Location"
 
+          const resolvedTripType = resolveBusHolaTripType(b.trip_type, details)
+          const passengersCount = resolveBookingPassengers(b, details, resolvedTripType.code)
+
           return {
             id: b.id,
             ref: b.booking_ref || b.booking_reference || `BK-${b.id.substring(0, 8).toUpperCase()}`,
             brandCode: String(b.brand_code || details.brandCode || 'bushola').toLowerCase(),
             vehicle: b.requested_vehicle_class || details.option?.name || b.vehicle_type || "Executive Vehicle",
+            tripTypeCode: resolvedTripType.code,
+            tripTypeLabel: resolvedTripType.label,
+            passengers: passengersCount,
             from: fromAddress,
             to: toAddress,
             date: displayDate,
@@ -275,7 +362,8 @@ export default function TripsPage() {
       b.ref.toLowerCase().includes(q) ||
       b.from.toLowerCase().includes(q) ||
       b.to.toLowerCase().includes(q) ||
-      b.vehicle.toLowerCase().includes(q)
+      b.vehicle.toLowerCase().includes(q) ||
+      b.tripTypeLabel.toLowerCase().includes(q)
     )
   }, [bookings, searchQuery, brandFilter])
 
@@ -360,8 +448,8 @@ export default function TripsPage() {
         <div className="flex items-center gap-1.5">
           {[
             { code: "all", label: "All Ecosystem" },
-            { code: "bushola", label: "BusHola Charters" },
-            { code: "tourshola", label: "ToursHola Experiences" },
+            { code: "bushola", label: "Bus Rentals" },
+            { code: "tourshola", label: "Tours" },
           ].map((item) => (
             <button
               key={item.code}
@@ -529,6 +617,9 @@ function BookingList({
                   </p>
                 )}
                 <span className="text-[11px] text-muted-foreground font-mono font-bold tracking-wider">{b.ref}</span>
+                <div className="mt-1.5">
+                  <TripTypeAndPassengersPills b={b} />
+                </div>
               </div>
               <p className="font-black text-lg text-slate-900">{b.price}</p>
             </div>
@@ -616,13 +707,13 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
       className="rounded-xl border bg-white p-4 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 lg:gap-5 xl:gap-6 hover:shadow-md hover:border-blue-200 transition-all cursor-pointer"
     >
       {/* Left side: Basic Info */}
-      <div className="flex items-center gap-3.5 w-full lg:w-[265px] xl:w-[320px] shrink-0">
+      <div className="flex items-center gap-3.5 w-full lg:w-[295px] xl:w-[345px] shrink-0">
         <div className="w-12 h-12 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-center shrink-0">
           <Car className="w-6 h-6 text-blue-600" />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2 mb-1 flex-wrap">
-            <span className="font-black text-base truncate max-w-[150px]">{b.vehicle}</span>
+            <span className="font-black text-base truncate max-w-[185px]">{b.vehicle}</span>
             <span className={`shrink-0 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider rounded-md border ${
               b.brandCode === 'tourshola'
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
@@ -641,6 +732,9 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
                 {b.scheduleState.label}
               </span>
             )}
+          </div>
+          <div className="mb-1.5">
+            <TripTypeAndPassengersPills b={b} />
           </div>
           {b.rawDetails?.isThirdParty && b.rawDetails?.thirdPartyInfo && (
             <p className="text-[10px] font-medium text-slate-500 truncate mb-1">
