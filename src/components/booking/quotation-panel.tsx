@@ -569,6 +569,46 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
   const [capacityNotice, setCapacityNotice] = React.useState<string | null>(null);
   const [isEstimatedUnservedArea, setIsEstimatedUnservedArea] = React.useState<boolean>(false);
   const [unservedNoticeText, setUnservedNoticeText] = React.useState<string | null>(null);
+  const [liveConfigRevision, setLiveConfigRevision] = React.useState<number>(0);
+
+  // Zero-polling realtime listener for SuperAdmin vehicle type & domain preset updates
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    let disposed = false;
+    let ws: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (disposed) return;
+      const isLocal = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+      const wsBase = process.env.NEXT_PUBLIC_CHAT_WS_URL || (isLocal ? "ws://localhost:4080" : "wss://admin.transhola.com");
+      try {
+        ws = new WebSocket(`${wsBase}/ws/chat?roomId=__ecosystem_config__&portal=system`);
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(String(ev.data || "{}"));
+            if (msg?.type === "config:country_updated") {
+              const activeCc = String(bookingDetails?.countryCode || "AE").toUpperCase();
+              if (!msg.countryCode || msg.countryCode === "ALL" || String(msg.countryCode).toUpperCase() === activeCc) {
+                setLiveConfigRevision((r) => r + 1);
+              }
+            }
+          } catch {}
+        };
+        ws.onclose = () => {
+          ws = null;
+          if (!disposed) retryTimer = setTimeout(connect, 5000);
+        };
+      } catch {}
+    };
+
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      try { ws?.close(); } catch {}
+    };
+  }, [bookingDetails?.countryCode]);
 
   React.useEffect(() => {
     async function fetchCalculations() {
@@ -594,6 +634,8 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
           pickupWaitMin: bookingDetails?.pickupWaitMin,
           dropoffWaitMin: bookingDetails?.dropoffWaitMin,
           countryCode: bookingDetails?.countryCode || 'AE',
+          domain: bookingDetails?.domain || bookingDetails?.brandCode || 'bushola',
+          brandCode: bookingDetails?.brandCode || bookingDetails?.domain || 'bushola',
           passengers,
           shuttleVehicles: tripType === 'shuttle' ? Math.max(1, Number(bookingDetails?.shuttleVehicles || passengers || 1)) : undefined,
           shuttleTotalLoops: bookingDetails?.shuttleTotalLoops,
@@ -950,8 +992,8 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
     // Stable primitives from bookingDetails to avoid re-fetch on every parent render
   }, [passengers, routeDistanceKm, tripType,
     bookingDetails?.pickup?.address, bookingDetails?.dropoff?.address,
-    bookingDetails?.countryCode, bookingDetails?.duration,
-    bookingDetails?.shuttleVehicles, bookingDetails?.effectiveTotalHours]);
+    bookingDetails?.countryCode, bookingDetails?.domain, bookingDetails?.brandCode, bookingDetails?.duration,
+    bookingDetails?.shuttleVehicles, bookingDetails?.effectiveTotalHours, liveConfigRevision]);
 
   const [selected, setSelected] = React.useState<VehicleOption | null>(null)
   const [step, setStep] = React.useState<"select" | "payment" | "confirmed">("select")
