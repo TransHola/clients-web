@@ -311,10 +311,24 @@ export function TripLiveChatPanel({
   const callStartTimeRef = useRef<number | null>(null)
   const callConnectedTimeRef = useRef<number | null>(null)
   const callDirectionRef = useRef<'outgoing' | 'incoming'>('outgoing')
+  const activeCallRoomIdRef = useRef<string>('')
+  const pendingIceCandidatesRef = useRef<RTCIceCandidateInit[]>([])
+  const pendingOutboundWsFramesRef = useRef<string[]>([])
+  const ringTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const callStateRef = useRef<CallState>('idle')
+  const isSocketConnectedRef = useRef<boolean>(false)
   const wsRef = useRef<WebSocket | null>(null)
   const messagesEndRef = useRef<HTMLDivElement | null>(null)
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastAutoVoipRef = useRef<number>(0)
+
+  useEffect(() => {
+    callStateRef.current = callState
+  }, [callState])
+
+  useEffect(() => {
+    isSocketConnectedRef.current = isSocketConnected
+  }, [isSocketConnected])
 
   const scrollToBottom = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -398,17 +412,48 @@ export function TripLiveChatPanel({
     }))
   }
 
+  // Initial load + offline-only fallback sync (ZERO background DB polling while WebSocket is connected!)
   useEffect(() => {
     loadTripChat(activeChannel)
     const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      if (
+        !isSocketConnectedRef.current &&
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible'
+      ) {
         loadTripChat(activeChannel)
       }
-    }, 4500)
+    }, 30000)
     return () => clearInterval(timer)
   }, [activeChannel, loadTripChat])
 
+  const flushPendingIceCandidates = useCallback(async (pc: RTCPeerConnection) => {
+    if (!pc.remoteDescription || pendingIceCandidatesRef.current.length === 0) return
+    const queued = [...pendingIceCandidatesRef.current]
+    pendingIceCandidatesRef.current = []
+    for (const cand of queued) {
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(cand))
+      } catch {}
+    }
+  }, [])
+
+  const sendOrQueueWs = useCallback((payloadObj: Record<string, any>) => {
+    const raw = JSON.stringify(payloadObj)
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(raw)
+    } else {
+      pendingOutboundWsFramesRef.current.push(raw)
+    }
+  }, [])
+
   const cleanupCall = useCallback(() => {
+    if (ringTimeoutRef.current) {
+      clearTimeout(ringTimeoutRef.current)
+      ringTimeoutRef.current = null
+    }
+    pendingIceCandidatesRef.current = []
+    activeCallRoomIdRef.current = ''
     if (localAudioStreamRef.current) {
       localAudioStreamRef.current.getTracks().forEach((track) => track.stop())
       localAudioStreamRef.current = null
@@ -435,27 +480,29 @@ export function TripLiveChatPanel({
         iceServers: [
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun.cloudflare.com:3478' },
         ],
+        iceCandidatePoolSize: 4,
       })
 
       pc.ontrack = (event) => {
         if (event.streams && event.streams[0]) {
           setRemoteStream(event.streams[0])
+        } else if (event.track) {
+          setRemoteStream(new MediaStream([event.track]))
         }
       }
 
       pc.onicecandidate = (event) => {
-        if (event.candidate && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.send(
-            JSON.stringify({
-              type: 'webrtc:signal',
-              signalType: 'candidate',
-              candidate: event.candidate,
-              roomId: activeRoom,
-              fromUserId: myUserId,
-              fromPortal: portal,
-            })
-          )
+        if (event.candidate) {
+          sendOrQueueWs({
+            type: 'webrtc:signal',
+            signalType: 'candidate',
+            candidate: event.candidate,
+            roomId: activeRoom,
+            fromUserId: myUserId,
+            fromPortal: portal,
+          })
         }
       }
 
@@ -463,12 +510,16 @@ export function TripLiveChatPanel({
         localAudioStreamRef.current.getAudioTracks().forEach((track) => {
           pc.addTrack(track, localAudioStreamRef.current!)
         })
+      } else {
+        try {
+          pc.addTransceiver('audio', { direction: 'recvonly' })
+        } catch {}
       }
 
       pcRef.current = pc
       return pc
     },
-    [portal]
+    [portal, sendOrQueueWs]
   )
 
   const persistAndSendMessage = useCallback(
@@ -565,9 +616,22 @@ export function TripLiveChatPanel({
     if (!roomId) return
     let isDisposed = false
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+    let pingInterval: ReturnType<typeof setInterval> | null = null
+    let reconnectDelay = 1500
+
+    const siblingRoom =
+      portal === 'client'
+        ? activeChannel === 'support'
+          ? channelSummaries.dispatch.roomId || tripMeta.bookingRef
+          : channelSummaries.support.roomId || `${tripMeta.bookingRef}-SUPPORT`
+        : ''
 
     const connectSocket = () => {
       if (isDisposed || typeof window === 'undefined') return
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = null
+      }
       const isLocal =
         window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
       const wsBase =
@@ -576,9 +640,14 @@ export function TripLiveChatPanel({
           ? 'ws://localhost:4080'
           : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`)
 
+      const alsoWatchParam =
+        siblingRoom && siblingRoom !== roomId
+          ? `&alsoWatch=${encodeURIComponent(siblingRoom)}`
+          : ''
+
       const wsUrl = `${wsBase}/ws/chat?roomId=${encodeURIComponent(
         roomId
-      )}&userId=${encodeURIComponent(currentUser.id)}&name=${encodeURIComponent(
+      )}${alsoWatchParam}&userId=${encodeURIComponent(currentUser.id)}&name=${encodeURIComponent(
         currentUser.name
       )}&role=${encodeURIComponent(currentUser.role)}&portal=${portal}`
 
@@ -587,23 +656,74 @@ export function TripLiveChatPanel({
         wsRef.current = ws
 
         ws.onopen = () => {
-          if (!isDisposed) setIsSocketConnected(true)
+          if (isDisposed) return
+          reconnectDelay = 1500
+          setIsSocketConnected(true)
+          if (pendingOutboundWsFramesRef.current.length > 0) {
+            const frames = [...pendingOutboundWsFramesRef.current]
+            pendingOutboundWsFramesRef.current = []
+            frames.forEach((f) => {
+              try { ws.send(f) } catch {}
+            })
+          }
+          if (pingInterval) clearInterval(pingInterval)
+          pingInterval = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'chat:ping' }))
+            }
+          }, 25000)
         }
 
         ws.onmessage = (event) => {
           try {
             const data = JSON.parse(event.data)
+            if (data.type === 'chat:pong') return
+
+            if (data.type === 'chat:init' && data.activeCall && callStateRef.current === 'idle') {
+              const ac = data.activeCall
+              if (ac.fromUserId !== currentUser.id && ac.fromPortal !== portal) {
+                const callRoom = ac.roomId || roomId
+                const isCallSupport = String(callRoom).endsWith('-SUPPORT')
+                activeCallRoomIdRef.current = callRoom
+                pendingIceCandidatesRef.current = []
+                callStartTimeRef.current = Date.now()
+                callConnectedTimeRef.current = null
+                callDirectionRef.current = 'incoming'
+                setCallState('incoming_ringing')
+                setCallRemoteParty({
+                  name: isCallSupport ? 'TransHola 1-on-1 Support' : 'Trip Dispatch & Chauffeur',
+                  role: isCallSupport ? 'Private Concierge Desk' : 'Verified Fleet Dispatch',
+                  subtitle: `Trip #${tripMeta.bookingRef}`,
+                })
+              }
+            }
 
             if (data.type === 'chat_message' || data.type === 'chat:message' || data.type === 'message') {
               const incoming = data.data || data.message || data
-              if (incoming.roomId && incoming.roomId !== roomId) return
-
+              const msgRoom = incoming.roomId || data.roomId || roomId
               const incomingPortal = String(incoming.senderPortal || '').toLowerCase()
               const isSelf =
                 incomingPortal === portal ||
                 (incoming.senderId && incoming.senderId === currentUser.id)
               const incomingText = incoming.text || incoming.message || ''
               const incomingTime = incoming.timestamp || incoming.created_at || new Date().toISOString()
+
+              // Update sibling channel summary & unread badge in 0ms without HTTP polling!
+              if (msgRoom !== roomId) {
+                if (siblingRoom && msgRoom === siblingRoom) {
+                  const sibKey: TripChannelMode = activeChannel === 'support' ? 'dispatch' : 'support'
+                  setChannelSummaries((prev) => ({
+                    ...prev,
+                    [sibKey]: {
+                      ...prev[sibKey],
+                      lastMessage: incomingText,
+                      lastMessageTime: incomingTime,
+                      unreadCount: isSelf ? prev[sibKey].unreadCount : (prev[sibKey].unreadCount || 0) + 1,
+                    },
+                  }))
+                }
+                return
+              }
 
               const peerLabel =
                 activeChannel === 'support' || incomingPortal === 'superadmin'
@@ -677,6 +797,7 @@ export function TripLiveChatPanel({
             }
 
             if (data.type === 'chat:ack') {
+              if (data.roomId && data.roomId !== roomId) return
               const ackIds: string[] = Array.isArray(data.messageIds)
                 ? data.messageIds
                 : data.messageId
@@ -692,6 +813,7 @@ export function TripLiveChatPanel({
             }
 
             if (data.type === 'chat:typing') {
+              if (data.roomId && data.roomId !== roomId) return
               if (data.portal !== portal && data.userId !== currentUser.id && data.isTyping) {
                 setOtherUserTyping(
                   activeChannel === 'support' ? 'TransHola Support' : 'Trip Dispatch'
@@ -706,45 +828,53 @@ export function TripLiveChatPanel({
             }
 
             if (data.type === 'call:initiate') {
-              if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
+              if (data.fromUserId !== currentUser.id && data.fromPortal !== portal && callStateRef.current === 'idle') {
+                const callRoom = data.roomId || roomId
+                const isCallSupport = String(callRoom).endsWith('-SUPPORT')
+                activeCallRoomIdRef.current = callRoom
+                pendingIceCandidatesRef.current = []
                 callStartTimeRef.current = Date.now()
                 callConnectedTimeRef.current = null
                 callDirectionRef.current = 'incoming'
                 setCallState('incoming_ringing')
                 setCallRemoteParty({
-                  name:
-                    activeChannel === 'support'
-                      ? 'TransHola 1-on-1 Support'
-                      : 'Trip Dispatch & Chauffeur',
-                  role:
-                    activeChannel === 'support'
-                      ? 'Private Concierge Desk'
-                      : 'Verified Fleet Dispatch',
+                  name: isCallSupport
+                    ? 'TransHola 1-on-1 Support'
+                    : 'Trip Dispatch & Chauffeur',
+                  role: isCallSupport
+                    ? 'Private Concierge Desk'
+                    : 'Verified Fleet Dispatch',
                   subtitle: `Trip #${tripMeta.bookingRef}`,
                 })
+                if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
+                ringTimeoutRef.current = setTimeout(() => {
+                  if (callStateRef.current === 'incoming_ringing') {
+                    cleanupCall()
+                    setCallState('idle')
+                  }
+                }, 48000)
               }
             }
 
             if (data.type === 'call:accept') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
+                const callRoom = data.roomId || activeCallRoomIdRef.current || roomId
+                activeCallRoomIdRef.current = callRoom
+                if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
                 callConnectedTimeRef.current = Date.now()
                 setCallState('connected')
-                const pc = createPeerConnection(roomId, currentUser.id)
+                const pc = createPeerConnection(callRoom, currentUser.id)
                 pc.createOffer({ offerToReceiveAudio: true })
                   .then(async (offer) => {
                     await pc.setLocalDescription(offer)
-                    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                      wsRef.current.send(
-                        JSON.stringify({
-                          type: 'webrtc:signal',
-                          signalType: 'offer',
-                          sdp: offer,
-                          roomId,
-                          fromUserId: currentUser.id,
-                          fromPortal: portal,
-                        })
-                      )
-                    }
+                    sendOrQueueWs({
+                      type: 'webrtc:signal',
+                      signalType: 'offer',
+                      sdp: offer,
+                      roomId: callRoom,
+                      fromUserId: currentUser.id,
+                      fromPortal: portal,
+                    })
                   })
                   .catch(() => {})
               }
@@ -752,6 +882,7 @@ export function TripLiveChatPanel({
 
             if (data.type === 'call:reject') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
+                if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
                 recordVoipCall('declined')
                 cleanupCall()
                 setCallState('ended')
@@ -761,6 +892,7 @@ export function TripLiveChatPanel({
 
             if (data.type === 'call:end') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
+                if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
                 recordVoipCall()
                 cleanupCall()
                 setCallState('ended')
@@ -770,33 +902,38 @@ export function TripLiveChatPanel({
 
             if (data.type === 'webrtc:signal') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
+                const callRoom = data.roomId || activeCallRoomIdRef.current || roomId
                 if (data.signalType === 'offer') {
-                  const pc = pcRef.current || createPeerConnection(roomId, currentUser.id)
+                  const pc = pcRef.current || createPeerConnection(callRoom, currentUser.id)
                   pc.setRemoteDescription(new RTCSessionDescription(data.sdp))
-                    .then(() => pc.createAnswer())
+                    .then(async () => {
+                      await flushPendingIceCandidates(pc)
+                      return pc.createAnswer()
+                    })
                     .then(async (answer) => {
                       await pc.setLocalDescription(answer)
-                      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                        wsRef.current.send(
-                          JSON.stringify({
-                            type: 'webrtc:signal',
-                            signalType: 'answer',
-                            sdp: answer,
-                            roomId,
-                            fromUserId: currentUser.id,
-                            fromPortal: portal,
-                          })
-                        )
-                      }
+                      sendOrQueueWs({
+                        type: 'webrtc:signal',
+                        signalType: 'answer',
+                        sdp: answer,
+                        roomId: callRoom,
+                        fromUserId: currentUser.id,
+                        fromPortal: portal,
+                      })
                     })
                     .catch(() => {})
                 } else if (data.signalType === 'answer') {
                   if (pcRef.current) {
-                    pcRef.current.setRemoteDescription(new RTCSessionDescription(data.sdp)).catch(() => {})
+                    const pc = pcRef.current
+                    pc.setRemoteDescription(new RTCSessionDescription(data.sdp))
+                      .then(() => flushPendingIceCandidates(pc))
+                      .catch(() => {})
                   }
-                } else if (data.signalType === 'candidate') {
-                  if (pcRef.current && data.candidate) {
+                } else if (data.signalType === 'candidate' && data.candidate) {
+                  if (pcRef.current && pcRef.current.remoteDescription) {
                     pcRef.current.addIceCandidate(new RTCIceCandidate(data.candidate)).catch(() => {})
+                  } else {
+                    pendingIceCandidatesRef.current.push(data.candidate)
                   }
                 }
               }
@@ -805,9 +942,14 @@ export function TripLiveChatPanel({
         }
 
         ws.onclose = () => {
+          if (pingInterval) {
+            clearInterval(pingInterval)
+            pingInterval = null
+          }
           if (!isDisposed) {
             setIsSocketConnected(false)
-            reconnectTimer = setTimeout(connectSocket, 2500)
+            reconnectTimer = setTimeout(connectSocket, reconnectDelay)
+            reconnectDelay = Math.min(15000, Math.round(reconnectDelay * 1.8))
           }
         }
 
@@ -821,9 +963,21 @@ export function TripLiveChatPanel({
 
     connectSocket()
 
+    const handleWake = () => {
+      if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+        reconnectDelay = 1000
+        connectSocket()
+      }
+    }
+    window.addEventListener('online', handleWake)
+    window.addEventListener('focus', handleWake)
+
     return () => {
       isDisposed = true
+      window.removeEventListener('online', handleWake)
+      window.removeEventListener('focus', handleWake)
       if (reconnectTimer) clearTimeout(reconnectTimer)
+      if (pingInterval) clearInterval(pingInterval)
       if (wsRef.current) {
         try {
           wsRef.current.close()
@@ -834,6 +988,8 @@ export function TripLiveChatPanel({
   }, [
     roomId,
     activeChannel,
+    channelSummaries.dispatch.roomId,
+    channelSummaries.support.roomId,
     currentUser.id,
     currentUser.name,
     currentUser.role,
@@ -842,6 +998,8 @@ export function TripLiveChatPanel({
     createPeerConnection,
     cleanupCall,
     recordVoipCall,
+    flushPendingIceCandidates,
+    sendOrQueueWs,
   ])
 
   const acquireAudioStream = async () => {
@@ -901,7 +1059,9 @@ export function TripLiveChatPanel({
   })()
 
   const handleStartCall = useCallback(async () => {
-    if (!roomId || callState !== 'idle') return
+    if (!roomId || callStateRef.current !== 'idle') return
+    activeCallRoomIdRef.current = roomId
+    pendingIceCandidatesRef.current = []
     callStartTimeRef.current = Date.now()
     callConnectedTimeRef.current = null
     callDirectionRef.current = 'outgoing'
@@ -915,18 +1075,29 @@ export function TripLiveChatPanel({
         subtitle: `Trip #${tripMeta.bookingRef}${routeSummary ? ` • ${routeSummary}` : ''}`,
       })
 
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: 'call:initiate',
+      sendOrQueueWs({
+        type: 'call:initiate',
+        roomId,
+        callerName: `${currentUser.name} (Trip #${tripMeta.bookingRef})`,
+        role: currentUser.role,
+        fromUserId: currentUser.id,
+        fromPortal: portal,
+      })
+
+      if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
+      ringTimeoutRef.current = setTimeout(() => {
+        if (callStateRef.current === 'outgoing_ringing') {
+          recordVoipCall('missed')
+          sendOrQueueWs({
+            type: 'call:end',
             roomId,
-            callerName: `${currentUser.name} (Trip #${tripMeta.bookingRef})`,
-            role: currentUser.role,
             fromUserId: currentUser.id,
             fromPortal: portal,
           })
-        )
-      }
+          cleanupCall()
+          setCallState('idle')
+        }
+      }, 45000)
     } catch {
       recordVoipCall('missed')
       cleanupCall()
@@ -934,7 +1105,6 @@ export function TripLiveChatPanel({
     }
   }, [
     roomId,
-    callState,
     headerContactName,
     headerContactRole,
     tripMeta.bookingRef,
@@ -945,6 +1115,7 @@ export function TripLiveChatPanel({
     portal,
     recordVoipCall,
     cleanupCall,
+    sendOrQueueWs,
   ])
 
   useEffect(() => {
@@ -955,22 +1126,21 @@ export function TripLiveChatPanel({
   }, [autoStartVoipSignal, handleStartCall])
 
   const handleAcceptCall = async () => {
+    const targetRoom = activeCallRoomIdRef.current || roomId
+    activeCallRoomIdRef.current = targetRoom
+    if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
     callConnectedTimeRef.current = Date.now()
     callDirectionRef.current = 'incoming'
     try {
       await acquireAudioStream()
-      createPeerConnection(roomId, currentUser.id)
+      createPeerConnection(targetRoom, currentUser.id)
       setCallState('connected')
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: 'call:accept',
-            roomId,
-            fromUserId: currentUser.id,
-            fromPortal: portal,
-          })
-        )
-      }
+      sendOrQueueWs({
+        type: 'call:accept',
+        roomId: targetRoom,
+        fromUserId: currentUser.id,
+        fromPortal: portal,
+      })
     } catch {
       recordVoipCall('missed')
       cleanupCall()
@@ -979,33 +1149,27 @@ export function TripLiveChatPanel({
   }
 
   const handleRejectCall = () => {
+    const targetRoom = activeCallRoomIdRef.current || roomId
     recordVoipCall('declined')
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'call:reject',
-          roomId,
-          fromUserId: currentUser.id,
-          fromPortal: portal,
-        })
-      )
-    }
+    sendOrQueueWs({
+      type: 'call:reject',
+      roomId: targetRoom,
+      fromUserId: currentUser.id,
+      fromPortal: portal,
+    })
     cleanupCall()
     setCallState('idle')
   }
 
   const handleEndCall = () => {
+    const targetRoom = activeCallRoomIdRef.current || roomId
     recordVoipCall()
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'call:end',
-          roomId,
-          fromUserId: currentUser.id,
-          fromPortal: portal,
-        })
-      )
-    }
+    sendOrQueueWs({
+      type: 'call:end',
+      roomId: targetRoom,
+      fromUserId: currentUser.id,
+      fromPortal: portal,
+    })
     cleanupCall()
     setCallState('ended')
     setTimeout(() => setCallState('idle'), 1200)

@@ -77,6 +77,7 @@ export function VoIPCallOverlay({
     if (remoteAudioRef.current && remoteStream) {
       remoteAudioRef.current.srcObject = remoteStream
       remoteAudioRef.current.muted = !isSpeakerOn
+      remoteAudioRef.current.volume = isSpeakerOn ? 1.0 : 0.0
       remoteAudioRef.current.play().catch(() => {})
     }
   }, [remoteStream, isSpeakerOn])
