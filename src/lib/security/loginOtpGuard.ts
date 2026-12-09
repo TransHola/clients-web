@@ -117,7 +117,8 @@ async function sendOtpViaSuperAdminRelay(params: {
   const endpoints = [
     process.env.SUPERADMIN_INTERNAL_URL
       ? `${process.env.SUPERADMIN_INTERNAL_URL}/api/auth-login-otp-email`
-      : 'http://superadmin-service:3000/api/auth-login-otp-email',
+      : 'http://superadmin-service:80/api/auth-login-otp-email',
+    'http://superadmin-service:3000/api/auth-login-otp-email',
     'https://admin.transhola.com/api/auth-login-otp-email',
   ]
 

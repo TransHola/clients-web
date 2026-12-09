@@ -145,7 +145,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // 3. Cryptographic Password Verification via Postgres pgcrypto RPC
+    // 3. Cryptographic Password Verification via Postgres pgcrypto RPC (with supabase-auth fallback)
     let verifiedUser: any = null
 
     const { data: rpcUser } = await (adminClient as any).rpc('verify_user_credentials', {
@@ -155,6 +155,19 @@ export async function POST(request: NextRequest) {
 
     if (rpcUser && rpcUser.id) {
       verifiedUser = rpcUser
+    } else {
+      const { data: authData, error: authErr } = await adminClient.auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
+      })
+      if (authData?.user?.id && !authErr) {
+        verifiedUser = {
+          id: authData.user.id,
+          email: authData.user.email,
+          user_metadata: authData.user.user_metadata,
+          app_metadata: authData.user.app_metadata,
+        }
+      }
     }
 
     if (!verifiedUser || !verifiedUser.id) {
