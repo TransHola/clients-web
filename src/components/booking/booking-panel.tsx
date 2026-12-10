@@ -4005,14 +4005,14 @@ export function BookingPanel({
                                 else if (diffDays > 1) daySuffix = ` (+${diffDays} days)`;
                               }
                               return (
-                                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
-                                  <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700 }}>
+                                <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+                                  <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
                                     Arrive {formatTimeStr(activeTimeStr)}
                                   </span>
-                                  <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 700, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '1px 7px', borderRadius: '999px' }}>
+                                  <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 700, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '2px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.25 }}>
                                     ⏱ {formatHumanWaitLabel(pickupWaitMin)} {tripType === 'shuttle' ? 'Start Turnaround' : `Boarding (${smartGroupWaitThresholds.pax} Pax)`}
                                   </span>
-                                  <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700 }}>
+                                  <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
                                     Depart {formatTimeStr(result.time)}{daySuffix}
                                   </span>
                                 </div>
@@ -4095,17 +4095,17 @@ export function BookingPanel({
 
                             {/* Stop leg info + Explicit Waiting Duration Indicator & Quick Reminder */}
                             <div style={{ padding: '0 14px 8px 36px', animation: 'slideDown 0.2s ease' }}>
-                              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+                              <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
                                 {stop.loc && legInfo?.eta && (
-                                  <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700 }}>
+                                  <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
                                     Arrive {formatEtaStr(legInfo.eta)}
                                   </span>
                                 )}
-                                <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 800, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '1px 7px', borderRadius: '999px' }}>
+                                <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 800, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '2px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.25 }}>
                                   ⏱ Stop Wait: {formatHumanWaitLabel(stop.stopDurationMin)}{stop.isManualWait || tripType === 'one-way' || tripType === 'shuttle' ? '' : ' · Auto-split'}
                                 </span>
                                 {stop.loc && legInfo?.departEta && (
-                                  <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700 }}>
+                                  <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
                                     Depart {formatEtaStr(legInfo.departEta)}
                                   </span>
                                 )}
