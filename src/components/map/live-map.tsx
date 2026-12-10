@@ -51,43 +51,43 @@ function haversineSpanKm(a: [number, number], b: [number, number]): number {
 const MAP_LAYERS = {
   gray: {
     name: "Clean Gray",
-    description: "Sleek, distraction-free grayscale basemap",
-    getUrl: () => "https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
-    getClassName: () => "map-tiles-clean-gray",
+    description: "Sleek, distraction-free silver basemap",
+    getUrl: () => "/api/gis/tiles/light/{z}/{x}/{y}.png",
+    getClassName: () => "",
     maxZoom: 22,
-    getAttribution: () => "Map data © Google"
+    getAttribution: () => "&copy; TransHola GIS &bull; OpenStreetMap"
   },
   street: {
-    name: "Google 3D Street",
+    name: "TransHola Street",
     description: "Vibrant streets & landmarks",
-    getUrl: () => "https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}",
+    getUrl: () => "/api/gis/tiles/street/{z}/{x}/{y}.png",
     getClassName: () => "",
     maxZoom: 22,
-    getAttribution: () => "Map data © Google"
+    getAttribution: () => "&copy; TransHola GIS &bull; OpenStreetMap"
   },
   satellite: {
-    name: "Google Satellite",
-    description: "High-res satellite view",
-    getUrl: () => "https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}",
+    name: "Aerial Satellite",
+    description: "High-res satellite & labels",
+    getUrl: () => "/api/gis/tiles/satellite/{z}/{x}/{y}.png",
     getClassName: () => "",
     maxZoom: 22,
-    getAttribution: () => "Map data © Google"
+    getAttribution: () => "&copy; TransHola GIS &bull; Aerial Imagery"
   },
   osm: {
-    name: "OpenStreetMap",
-    description: "Open community road map",
-    getUrl: () => "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+    name: "Executive Light",
+    description: "Clean silver road map",
+    getUrl: () => "/api/gis/tiles/light/{z}/{x}/{y}.png",
     getClassName: () => "",
-    maxZoom: 19,
-    getAttribution: () => "&copy; OpenStreetMap contributors"
+    maxZoom: 22,
+    getAttribution: () => "&copy; TransHola GIS &bull; OpenStreetMap"
   },
   dark: {
     name: "Dark Mode",
     description: "High-contrast dark canvas",
-    getUrl: () => "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+    getUrl: () => "/api/gis/tiles/dark/{z}/{x}/{y}.png",
     getClassName: () => "",
-    maxZoom: 20,
-    getAttribution: () => "&copy; OpenStreetMap contributors &copy; CARTO"
+    maxZoom: 22,
+    getAttribution: () => "&copy; TransHola GIS &bull; OpenStreetMap"
   }
 }
 

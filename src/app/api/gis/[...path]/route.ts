@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
-const GIS_INTERNAL_URL = process.env.GIS_INTERNAL_URL || 'http://gis-engine:4000/api/v1/gis';
+const GIS_INTERNAL_URL =
+  process.env.GIS_INTERNAL_URL ||
+  (process.env.NODE_ENV === 'production'
+    ? 'http://gis-engine:4000/api/v1/gis'
+    : 'http://localhost:4000/api/v1/gis');
 
 const COUNTRY_DEFAULT_HUBS: Record<string, { country: string; city: string; lat: number; lon: number; distanceUnit: 'km' | 'mi' }> = {
   AE: { country: 'United Arab Emirates', city: 'Dubai', lat: 25.2048, lon: 55.2708, distanceUnit: 'km' },
@@ -50,60 +54,24 @@ async function resolveEdgeFallbackContext(req: NextRequest) {
       source: 'edge-headers',
     };
   }
-
-  const forwarded = (req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || '')
-    .split(',')[0]
-    .trim();
-  const isPrivateIp =
-    !forwarded ||
-    forwarded === '::1' ||
-    forwarded.startsWith('127.') ||
-    forwarded.startsWith('10.') ||
-    forwarded.startsWith('192.168.') ||
-    /^172\.(1[6-9]|2\d|3[0-1])\./.test(forwarded);
-
-  const lookupUrl = isPrivateIp ? 'https://ipwho.is/' : `https://ipwho.is/${encodeURIComponent(forwarded)}`;
-  const ctrl = new AbortController();
-  const tid = setTimeout(() => ctrl.abort(), 1200);
-  try {
-    const res = await fetch(lookupUrl, { signal: ctrl.signal, cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.success !== false && data.country_code) {
-        const cc = String(data.country_code).toUpperCase();
-        const hub = COUNTRY_DEFAULT_HUBS[cc];
-        return {
-          countryCode: cc,
-          country: data.country || hub?.country || cc,
-          city: data.city || hub?.city || 'Dubai',
-          lat: typeof data.latitude === 'number' && !isNaN(data.latitude) ? data.latitude : (hub?.lat ?? 25.2048),
-          lon: typeof data.longitude === 'number' && !isNaN(data.longitude) ? data.longitude : (hub?.lon ?? 55.2708),
-          distanceUnit: hub?.distanceUnit || (cc === 'US' || cc === 'GB' ? 'mi' : 'km'),
-          source: 'server-ip-geo',
-        };
-      }
-    }
-  } catch {
-    // Graceful fallback handled by client timezone/IP resolver
-  } finally {
-    clearTimeout(tid);
-  }
-
   return null;
 }
 
-function forwardGeoHeaders(req: NextRequest): Record<string, string> {
+function forwardGeoHeaders(req: NextRequest, isBinaryTile = false): Record<string, string> {
   const headers: Record<string, string> = {
-    'Accept': 'application/json',
+    Accept: isBinaryTile ? 'image/png,image/jpeg,image/*,*/*' : 'application/json',
   };
   const passThrough = [
     'content-type',
+    'if-none-match',
     'cf-ipcountry',
     'cf-ipcity',
     'cf-iplatitude',
     'cf-iplongitude',
     'cf-connecting-ip',
     'x-forwarded-for',
+    'x-forwarded-host',
+    'x-forwarded-proto',
     'x-real-ip',
     'x-vercel-ip-country',
     'x-country-code',
@@ -153,19 +121,40 @@ export async function GET(
 ) {
   const { path } = await context.params;
   const subPath = (path || []).join('/');
+  const isTile = subPath.startsWith('tiles/');
   const search = req.nextUrl.search || '';
   const wantsGeoJson = req.nextUrl.searchParams.get('geometries') === 'geojson';
   const targetUrl = `${GIS_INTERNAL_URL}/${subPath}${search}`;
 
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 2400);
+  const timer = setTimeout(() => ctrl.abort(), 2800);
   try {
     const upstream = await fetch(targetUrl, {
       method: 'GET',
-      headers: forwardGeoHeaders(req),
+      headers: forwardGeoHeaders(req, isTile),
       signal: ctrl.signal,
-      cache: 'no-store',
+      cache: isTile ? 'force-cache' : 'no-store',
     });
+
+    if (upstream.status === 304) {
+      const resHeaders = new Headers();
+      const etag = upstream.headers.get('etag');
+      if (etag) resHeaders.set('ETag', etag);
+      resHeaders.set('Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
+      return new NextResponse(null, { status: 304, headers: resHeaders });
+    }
+
+    const upstreamCT = upstream.headers.get('content-type') || '';
+    if (isTile || upstreamCT.startsWith('image/')) {
+      const buf = await upstream.arrayBuffer();
+      const resHeaders = new Headers();
+      resHeaders.set('Content-Type', upstreamCT || 'image/png');
+      resHeaders.set('Cache-Control', upstream.headers.get('cache-control') || 'public, max-age=604800, stale-while-revalidate=2592000');
+      const etag = upstream.headers.get('etag');
+      if (etag) resHeaders.set('ETag', etag);
+      return new NextResponse(buf, { status: upstream.status, headers: resHeaders });
+    }
+
     if (upstream.ok) {
       const data = await upstream.json();
       if (wantsGeoJson && Array.isArray(data?.routes)) {
@@ -229,4 +218,3 @@ export async function POST(
     clearTimeout(timer);
   }
 }
-

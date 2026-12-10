@@ -459,7 +459,12 @@ function projectToSegmentMeters(
 }
 
 export class GisClient {
-    private static baseUrl = process.env.NEXT_PUBLIC_GIS_API_URL ? `${process.env.NEXT_PUBLIC_GIS_API_URL}/api/v1/gis` : 'http://localhost:4000/api/v1/gis';
+    private static get baseUrl(): string {
+        if (typeof window !== 'undefined') {
+            return '/api/gis';
+        }
+        return process.env.GIS_INTERNAL_URL || (process.env.NEXT_PUBLIC_GIS_API_URL ? `${process.env.NEXT_PUBLIC_GIS_API_URL}/api/v1/gis` : 'http://gis-engine:4000/api/v1/gis');
+    }
 
     /**
      * Fetches & caches a lightweight (~2.5 KB) CurbMesh vector road tile from TransHola Go GIS Engine
