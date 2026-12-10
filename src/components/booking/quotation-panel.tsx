@@ -1053,8 +1053,15 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
     try {
       const { user: authUser, token } = await resolveActiveClientAuth();
 
+      let browserLocationTz = "Asia/Dubai";
+      try {
+        const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (resolved) browserLocationTz = resolved;
+      } catch {}
+
       const headers: Record<string, string> = {
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "x-user-timezone": bookingDetails?.timeZone || browserLocationTz,
       };
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
@@ -1102,6 +1109,8 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
           adaVehicleCount: bookingDetails?.adaVehicleCount,
           currency: currency,
           countryCode: bookingDetails?.countryCode || bookingDetails?.pickup?.countryCode,
+          timeZone: bookingDetails?.timeZone || browserLocationTz,
+          userTimeZone: browserLocationTz,
           distance: routeDistanceKm || bookingDetails?.distance,
           duration: bookingDetails?.durationHours || bookingDetails?.duration,
           effectiveTotalHours: bookingDetails?.effectiveTotalHours,
@@ -1787,8 +1796,14 @@ async function executeFinalBookingWithLegalConsent(params: {
     "Content-Type": "application/json",
   }
   if (token) headers["Authorization"] = `Bearer ${token}`
+  let checkoutUserTz = "Asia/Dubai"
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (resolved) checkoutUserTz = resolved
+  } catch {}
   if (authUser.id) headers["x-user-id"] = authUser.id
   if (authUser.email) headers["x-user-email"] = authUser.email
+  headers["x-user-timezone"] = params.bookingDetails?.timeZone || checkoutUserTz
 
   const bd = params.bookingDetails || {}
   const countryCode = String(
@@ -1836,6 +1851,8 @@ async function executeFinalBookingWithLegalConsent(params: {
       multiDayStore: bd.multiDayStore,
       currency: params.currency,
       countryCode,
+      timeZone: bd.timeZone || checkoutUserTz,
+      userTimeZone: checkoutUserTz,
       distance: bd.routeDistanceKm || bd.distance,
       duration: bd.durationHours || bd.duration,
       quotation_db_id: bd.quotation_db_id,

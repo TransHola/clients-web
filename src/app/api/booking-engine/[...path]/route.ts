@@ -36,14 +36,148 @@ function withCors(res: NextResponse, origin?: string | null) {
   res.headers.set('Access-Control-Allow-Origin', allowed)
   res.headers.set('Access-Control-Allow-Credentials', 'true')
   res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
-  res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-id, x-user-email')
+  res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-user-id, x-user-email, x-user-timezone')
   res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate')
   return res
 }
 
-function parseFlexibleDateTimeISO(dateStr?: string | null, timeStr?: string | null): string {
+const COUNTRY_DEFAULT_TZ: Record<string, string> = {
+  AE: 'Asia/Dubai',
+  SA: 'Asia/Riyadh',
+  QA: 'Asia/Qatar',
+  KW: 'Asia/Kuwait',
+  BH: 'Asia/Bahrain',
+  OM: 'Asia/Muscat',
+  MA: 'Africa/Casablanca',
+  EG: 'Africa/Cairo',
+  ES: 'Europe/Madrid',
+  PT: 'Europe/Lisbon',
+  FR: 'Europe/Paris',
+  DE: 'Europe/Berlin',
+  IT: 'Europe/Rome',
+  NL: 'Europe/Amsterdam',
+  BE: 'Europe/Brussels',
+  CH: 'Europe/Zurich',
+  GB: 'Europe/London',
+  IE: 'Europe/Dublin',
+  TR: 'Europe/Istanbul',
+  US: 'America/New_York',
+  CA: 'America/Toronto',
+  MX: 'America/Mexico_City',
+  BR: 'America/Sao_Paulo',
+  IN: 'Asia/Kolkata',
+  SG: 'Asia/Singapore',
+  JP: 'Asia/Tokyo',
+  AU: 'Australia/Sydney',
+}
+
+const proxyDtfCache = new Map<string, Intl.DateTimeFormat>()
+
+function getProxyDtf(tz?: string | null): Intl.DateTimeFormat | null {
+  const clean = String(tz || '').trim()
+  if (!clean) return null
+  const hit = proxyDtfCache.get(clean)
+  if (hit) return hit
+  try {
+    const dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone: clean,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+    proxyDtfCache.set(clean, dtf)
+    return dtf
+  } catch {
+    return null
+  }
+}
+
+function resolveProxyTimeZone(payload: any, reqHeaders?: Headers): string {
+  const explicitPickup =
+    payload?.pickupTimeZone ||
+    payload?.pickup?.timeZone ||
+    payload?.multiDayStore?.[0]?.pickupLoc?.timeZone
+  if (getProxyDtf(explicitPickup)) return String(explicitPickup).trim()
+
+  const pCoord =
+    payload?.pickup?.coordinate ||
+    payload?.multiDayStore?.[0]?.pickupLoc?.coordinate ||
+    payload?.pickup
+  const lat = Number(pCoord?.lat ?? payload?.pickup_lat)
+  const lon = Number(pCoord?.lon ?? pCoord?.lng ?? payload?.pickup_lng)
+  const cc = String(
+    payload?.pickup?.countryCode ||
+      payload?.countryCode ||
+      reqHeaders?.get('cf-ipcountry') ||
+      ''
+  ).toUpperCase()
+
+  if (Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0)) {
+    if (cc === 'ES' && lat < 30.0 && lon < -12.5) return 'Atlantic/Canary'
+    if (cc === 'US') {
+      if (lat < 23.0 && lon < -150.0) return 'Pacific/Honolulu'
+      if (lat > 51.0 && lon < -130.0) return 'America/Anchorage'
+      if (lat >= 31.3 && lat <= 37.0 && lon >= -114.8 && lon <= -109.04) return 'America/Phoenix'
+      if (lon < -114.5) return 'America/Los_Angeles'
+      if (lon < -102.05) return 'America/Denver'
+      if (lon < -85.5) return 'America/Chicago'
+      return 'America/New_York'
+    }
+    if (cc && COUNTRY_DEFAULT_TZ[cc]) return COUNTRY_DEFAULT_TZ[cc]
+  }
+  if (cc && COUNTRY_DEFAULT_TZ[cc]) return COUNTRY_DEFAULT_TZ[cc]
+
+  const candidates = [
+    payload?.timeZone,
+    payload?.userTimeZone,
+    reqHeaders?.get('x-user-timezone'),
+    reqHeaders?.get('cf-timezone'),
+  ]
+  for (const c of candidates) {
+    if (getProxyDtf(c)) return String(c).trim()
+  }
+  return 'Asia/Dubai'
+}
+
+function getZoneOffsetMs(epochMs: number, dtf: Intl.DateTimeFormat): number {
+  const parts = dtf.formatToParts(new Date(epochMs))
+  let y = 1970,
+    m = 1,
+    d = 1,
+    h = 0,
+    min = 0,
+    s = 0
+  for (const p of parts) {
+    if (p.type === 'year') y = parseInt(p.value, 10)
+    else if (p.type === 'month') m = parseInt(p.value, 10)
+    else if (p.type === 'day') d = parseInt(p.value, 10)
+    else if (p.type === 'hour') h = parseInt(p.value, 10) % 24
+    else if (p.type === 'minute') min = parseInt(p.value, 10)
+    else if (p.type === 'second') s = parseInt(p.value, 10)
+  }
+  return Date.UTC(y, m - 1, d, h, min, s) - epochMs
+}
+
+function parseFlexibleDateTimeISO(
+  dateStr?: string | null,
+  timeStr?: string | null,
+  ianaTimeZone: string = 'Asia/Dubai'
+): string {
   if (!dateStr || !String(dateStr).trim()) return new Date().toISOString()
   const cleanDate = String(dateStr).trim()
+
+  if (
+    (!timeStr || !String(timeStr).trim()) &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i.test(cleanDate)
+  ) {
+    const direct = new Date(cleanDate)
+    if (!isNaN(direct.getTime())) return direct.toISOString()
+  }
+
   let hours = 9
   let minutes = 0
 
@@ -64,27 +198,31 @@ function parseFlexibleDateTimeISO(dateStr?: string | null, timeStr?: string | nu
     }
   }
 
+  let year: number | null = null
+  let monthIdx: number | null = null
+  let day: number | null = null
+
   const isoMatch = cleanDate.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)
   if (isoMatch) {
-    const dt = new Date(
-      Date.UTC(
-        parseInt(isoMatch[1], 10),
-        parseInt(isoMatch[2], 10) - 1,
-        parseInt(isoMatch[3], 10),
-        hours,
-        minutes,
-        0
-      )
-    )
-    if (!isNaN(dt.getTime())) return dt.toISOString()
+    year = parseInt(isoMatch[1], 10)
+    monthIdx = parseInt(isoMatch[2], 10) - 1
+    day = parseInt(isoMatch[3], 10)
+  } else {
+    const base = new Date(cleanDate)
+    if (!isNaN(base.getTime())) {
+      year = base.getFullYear()
+      monthIdx = base.getMonth()
+      day = base.getDate()
+    }
   }
 
-  const base = new Date(cleanDate)
-  if (!isNaN(base.getTime())) {
-    const dt = new Date(
-      Date.UTC(base.getFullYear(), base.getMonth(), base.getDate(), hours, minutes, 0)
-    )
-    if (!isNaN(dt.getTime())) return dt.toISOString()
+  if (year !== null && monthIdx !== null && day !== null) {
+    const naiveUtcMs = Date.UTC(year, monthIdx, day, hours, minutes, 0)
+    const dtf = getProxyDtf(ianaTimeZone)
+    if (!dtf) return new Date(naiveUtcMs).toISOString()
+    const pass1 = naiveUtcMs - getZoneOffsetMs(naiveUtcMs, dtf)
+    const exact = naiveUtcMs - getZoneOffsetMs(pass1, dtf)
+    return new Date(exact).toISOString()
   }
 
   return new Date().toISOString()
@@ -113,15 +251,22 @@ async function directDatabaseWriteFallback(
       ? payload.dropoff.address || payload.dropoff.name || 'Unknown'
       : String(payload?.dropoff || 'Unknown')
 
-  const scheduledIso = parseFlexibleDateTimeISO(payload?.startDate, payload?.startTime)
+  const resolvedTz = resolveProxyTimeZone(payload)
+  const scheduledIso = parseFlexibleDateTimeISO(payload?.startDate, payload?.startTime, resolvedTz)
   const vehicleCount =
     Array.isArray(payload?.option?.vehicles) && payload.option.vehicles.length > 0
       ? payload.option.vehicles.reduce((s: number, v: any) => s + Math.max(1, Number(v.count || 1)), 0)
       : 1
   const totalPrice = Number(payload?.option?.price || 0)
+  const commRate = typeof payload?.commissionRate === 'number' ? payload.commissionRate : 10
+  const platFee = typeof payload?.platformFee === 'number' ? payload.platformFee : 0
+  const operatorPayout =
+    Math.round(Math.max(0, totalPrice * (1 - commRate / 100) - platFee) * 100) / 100
 
   const finalizedData: any = {
     ...payload,
+    timeZone: resolvedTz,
+    operatorPayout,
     userId: isValidUUID ? rawUserId : undefined,
     userEmail: payload?.userEmail || verifiedEmail,
     ref,
@@ -257,6 +402,12 @@ async function handleProxy(
   const resolvedEmail = request.headers.get('x-user-email') || verifiedUser?.email
   if (resolvedUid) upstreamHeaders['x-user-id'] = resolvedUid
   if (resolvedEmail) upstreamHeaders['x-user-email'] = resolvedEmail
+  const userTzHeader = request.headers.get('x-user-timezone')
+  const cfTzHeader = request.headers.get('cf-timezone')
+  const cfCountryHeader = request.headers.get('cf-ipcountry')
+  if (userTzHeader) upstreamHeaders['x-user-timezone'] = userTzHeader
+  if (cfTzHeader) upstreamHeaders['cf-timezone'] = cfTzHeader
+  if (cfCountryHeader) upstreamHeaders['cf-ipcountry'] = cfCountryHeader
 
   // Fast-path: route /calculate, /rates, and /invalidate directly to Go 1.24 SuperAdmin Rate Engine (<0.2ms)
   if (subpath === 'calculate' || subpath === 'rates' || subpath === 'invalidate') {
