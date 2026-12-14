@@ -1,7 +1,7 @@
 "use client"
 import { LiveMapWrapper } from "@/components/map/live-map-wrapper"
 import { resolveBookingLifecycleState } from "@/lib/schedule-utils"
-import { useParams, useRouter } from "next/navigation"
+import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { useState, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -53,14 +53,17 @@ import {
    Printer,
    ExternalLink,
    ArrowUpRight,
+   ArrowRight,
    CheckCircle,
-   PhoneCall
+   PhoneCall,
+   Pencil
 } from "lucide-react"
 
 import { createClient } from "@/lib/supabase/client"
 import { useClientRealtime } from "@/lib/realtime-client"
 import { resolveTripSchedule, formatSmartWaitDuration } from "@/lib/schedule-utils"
 import { TripLiveChatPanel } from "@/components/chat/TripLiveChatPanel"
+import { EditUpcomingTripDialog } from "@/components/trips/edit-upcoming-trip-dialog"
 
 import {
    DropdownMenu,
@@ -126,6 +129,7 @@ const CountdownTimer = ({ targetDate, status }: { targetDate: string, status?: s
 export default function BookingDetailsProfile() {
    const params = useParams()
    const router = useRouter()
+   const searchParams = useSearchParams()
 
    const decodedId = (params.id as string)
    const supabase = createClient()
@@ -242,6 +246,9 @@ export default function BookingDetailsProfile() {
    const [isChatOpen, setIsChatOpen] = useState(false);
    const [hasUnread, setHasUnread] = useState(false);
    const [voipTriggerCount, setVoipTriggerCount] = useState(0);
+   const [isEditTripOpen, setIsEditTripOpen] = useState(false);
+   const [modificationHistory, setModificationHistory] = useState<any[]>([]);
+   const autoEditHandledRef = useRef(false);
 
    const handleContextResolved = ({
       currentUser,
@@ -407,7 +414,8 @@ export default function BookingDetailsProfile() {
                },
                distance: details.distance ? (typeof details.distance === 'number' ? `${details.distance} km` : details.distance) : "153.3 km",
                duration: typeof details.duration === 'number' ? (Math.floor(details.duration / 3600) > 0 ? `${Math.floor(details.duration / 3600)}h ${Math.floor((details.duration % 3600) / 60)}m` : `${Math.floor((details.duration % 3600) / 60)} min`) : (details.duration || "2h 8m"),
-               polyline: details.routePolyline || details.multiDayStore?.[0]?.routePolyline || null
+               polyline: details.routePolyline || details.multiDayStore?.[0]?.routePolyline || null,
+               stops: Array.isArray(details.stops) ? details.stops : []
             },
             schedule: (() => {
                const sched = resolveTripSchedule(details, data, 0);
@@ -459,81 +467,72 @@ export default function BookingDetailsProfile() {
             operatorName: data.operator?.company_name || details.operatorName || null,
             customStatusLabel: details.customStatusLabel || null,
             manualStatusTimeline: Array.isArray(details.manualStatusTimeline) ? details.manualStatusTimeline : [],
+            rawDetails: details,
          });
+         if (Array.isArray(details.modificationHistory)) {
+            setModificationHistory(details.modificationHistory);
+         }
          const resolvedLifecycle = resolveBookingLifecycleState(data, details, Date.now());
          setBookingStatus(resolvedLifecycle.effectiveDbStatus || 'confirmed');
          if (details?.legalAcceptance?.status === 'signed') {
             setContractStatus('signed');
          }
 
-         const { data: logsData, error: logsError } = await supabase
-            .from('audit_logs')
-            .select('*')
-            .or(`metadata->>booking_id.eq.${decodedId},metadata->>id.eq.${decodedId}`)
-            .order('created_at', { ascending: false });
-
-         if (Array.isArray(logsData) && logsData.length > 0) {
-            const operationalLogs = logsData.filter(log => {
-               const action = (log.action || "").toLowerCase();
-               const detail = (log.detail || "").toLowerCase();
-
-               if (action === 'client communication') return false; // Hide chat messages from the operations audit log
-
-               // Exclude pure technical/API logs for the Fleet Operator view
-               const isTechnical =
-                  action.includes('database') ||
-                  action.includes('webhook') ||
-                  action.includes('cache') ||
-                  action.includes('sync') ||
-                  action.includes('mutation') ||
-                  detail.includes('rls passed') ||
-                  detail.includes('job queued');
-
-               return !isTechnical;
+         // Fetch authoritative audit trail & modification history via server API (bypasses client RLS restrictions)
+         let serverLogsLoaded = false;
+         try {
+            const histRes = await fetch(`/api/trips/${encodeURIComponent(data.id)}/modify`, {
+               credentials: 'include',
+               cache: 'no-store',
             });
-
-            setBookingLogs(operationalLogs.map(log => {
-               const meta = (log.metadata as any) || {};
-               return {
-                  id: log.id,
-                  timestamp: log.created_at,
-                  user: { name: log.actor || "System", initials: (log.actor || "SY").substring(0, 2).toUpperCase(), role: "System" },
-                  action: log.action,
-                  details: {
-                     oldValue: meta.oldValue,
-                     newValue: meta.newValue || log.detail || "",
-                     summary: meta.summary
-                  },
-                  context: {
-                     deviceType: meta.deviceType || "desktop",
-                     browser: meta.browser || "System API",
-                     ip: meta.ip || "127.0.0.1",
-                     location: meta.location || log.country || "Global"
+            if (histRes.ok) {
+               const histJson = await histRes.json().catch(() => null);
+               if (histJson?.success) {
+                  if (Array.isArray(histJson.modificationHistory)) {
+                     setModificationHistory(histJson.modificationHistory);
                   }
-               };
-            }));
-         } else {
-            const synthesized = [
-               {
-                  id: `synth_log_1`,
-                  timestamp: data.created_at || new Date().toISOString(),
-                  user: { name: "Booking System", initials: "API", role: "System" },
-                  action: "Booking Created",
-                  details: { newValue: `Trip scheduled for ${data.pickup_location || 'Customer'}` },
-                  context: { location: "Datacenter", ip: "Internal" }
+                  if (Array.isArray(histJson.auditLogs) && histJson.auditLogs.length > 0) {
+                     serverLogsLoaded = true;
+                     setBookingLogs(
+                        histJson.auditLogs
+                           .filter((l: any) => String(l.action || '').toLowerCase() !== 'client communication')
+                           .map((log: any) => ({
+                              id: log.id,
+                              timestamp: log.created_at,
+                              actor: log.actor || 'System',
+                              action: log.action,
+                              detail: log.detail || '',
+                              metadata: log.metadata || {},
+                           }))
+                     );
+                  }
                }
-            ];
-            if (data.status === 'confirmed' || data.status === 'in_progress' || data.status === 'pending') {
-               synthesized.unshift({
-                  id: `synth_log_2`,
-                  timestamp: new Date(new Date(data.created_at || new Date()).getTime() + 10000).toISOString(),
-                  user: { name: "Dispatch Engine", initials: "DE", role: "System" },
-                  action: "Status Changed",
-                  details: { newValue: `Status updated to ${data.status.toUpperCase()}` },
-                  context: { location: "Cloud Pipeline", ip: "Internal" }
-               });
             }
-            setBookingLogs(synthesized);
+         } catch {}
+
+         if (!serverLogsLoaded) {
+            const { data: logsData } = await supabase
+               .from('audit_logs')
+               .select('*')
+               .or(`metadata->>booking_id.eq.${decodedId},metadata->>id.eq.${decodedId}`)
+               .order('created_at', { ascending: false });
+
+            if (Array.isArray(logsData) && logsData.length > 0) {
+               setBookingLogs(
+                  logsData
+                     .filter((log) => String(log.action || '').toLowerCase() !== 'client communication')
+                     .map((log) => ({
+                        id: log.id,
+                        timestamp: log.created_at,
+                        actor: log.actor || 'System',
+                        action: log.action,
+                        detail: log.detail || '',
+                        metadata: (log.metadata as any) || {},
+                     }))
+               );
+            } else {
+               setBookingLogs([]);
+            }
          }
       }
 
@@ -564,6 +563,18 @@ export default function BookingDetailsProfile() {
    useEffect(() => {
       fetchBooking();
    }, [decodedId]);
+
+   useEffect(() => {
+      if (
+         booking &&
+         !autoEditHandledRef.current &&
+         searchParams?.get("edit") === "1" &&
+         !["completed", "cancelled", "no_show", "in_progress"].includes(bookingStatus)
+      ) {
+         autoEditHandledRef.current = true;
+         setIsEditTripOpen(true);
+      }
+   }, [booking, bookingStatus, searchParams]);
 
    useClientRealtime(
       ["bookings", "booking_legs", "booking_stops", "dispatch_pings", "vehicles", "drivers"],
@@ -701,7 +712,18 @@ export default function BookingDetailsProfile() {
                            </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                           {!["completed", "cancelled", "no_show", "in_progress"].includes(bookingStatus) && (
+                              <Button
+                                 variant="outline"
+                                 size="sm"
+                                 onClick={() => setIsEditTripOpen(true)}
+                                 className="rounded-xl font-black text-xs gap-1.5 h-9 border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-400 hover:bg-blue-600 hover:text-white hover:border-blue-600 cursor-pointer transition-all"
+                              >
+                                 <Pencil className="h-3.5 w-3.5" />
+                                 <span>Edit Trip</span>
+                              </Button>
+                           )}
                            <Button
                               variant="outline"
                               size="sm"
@@ -866,6 +888,11 @@ export default function BookingDetailsProfile() {
                         >
                            <History className="h-3.5 w-3.5 text-slate-500" />
                            <span>Log History</span>
+                           {modificationHistory.length > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black leading-none">
+                                 {modificationHistory.length}
+                              </span>
+                           )}
                         </TabsTrigger>
                      </TabsList>
                   </div>
@@ -1542,8 +1569,12 @@ export default function BookingDetailsProfile() {
                      </div>
                   </TabsContent>
 
-                  {/* 6. UNIFIED TRIP CHAT & 1-ON-1 SUPPORT WORKSPACE (ZERO PII EXPOSED) */}
-                  <TabsContent value="client_comm" className="mt-6">
+                  {/* 6. UNIFIED TRIP CHAT & 1-ON-1 SUPPORT WORKSPACE (KEEP-MOUNTED SO ACTIVE VOIP CALLS NEVER DROP ON TAB SWITCH) */}
+                  <TabsContent
+                     value="client_comm"
+                     keepMounted
+                     className={activeTab !== "client_comm" ? "hidden" : "mt-6"}
+                  >
                      <TripLiveChatPanel
                         bookingId={booking.id || decodedId}
                         bookingRef={booking.ref}
@@ -1656,15 +1687,214 @@ export default function BookingDetailsProfile() {
                      </Card>
                   </TabsContent>
 
-                  {/* 9. HISTORY TAB */}
-                  <TabsContent value="history" className="mt-6">
-                     <Card className="border-border/50 shadow-sm">
-                        <CardHeader>
-                           <CardTitle>Booking Audit Trail</CardTitle>
-                           <CardDescription>Comprehensive history of status changes, financial transactions, and operational assignments.</CardDescription>
+                  {/* 9. HISTORY TAB — COMPLETE TRIP MODIFICATION, FEE ADJUSTMENT & AUDIT LOG TIMELINE */}
+                  <TabsContent value="history" className="mt-6 space-y-6">
+                     <Card className="rounded-3xl border border-border/80 shadow-xs overflow-hidden">
+                        <CardHeader className="bg-muted/20 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-4">
+                           <div>
+                              <CardTitle className="flex items-center gap-2 font-black text-base">
+                                 <History className="h-4 w-4 text-blue-600" />
+                                 Trip Modification &amp; Fee Audit History
+                              </CardTitle>
+                              <CardDescription className="mt-1 text-xs">
+                                 Immutable chronological record of every itinerary modification, fare adjustment, and operational status update for Trip #{booking.ref}.
+                              </CardDescription>
+                           </div>
+                           {!["completed", "cancelled", "no_show", "in_progress"].includes(bookingStatus) && (
+                              <Button
+                                 size="sm"
+                                 onClick={() => setIsEditTripOpen(true)}
+                                 className="rounded-xl font-bold text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shrink-0 cursor-pointer"
+                              >
+                                 <Pencil className="h-3.5 w-3.5" />
+                                 Edit Upcoming Trip
+                              </Button>
+                           )}
                         </CardHeader>
-                        <CardContent>
+                        <CardContent className="p-6 space-y-6">
+                           {/* Structured Client Trip Modifications & Fee Updates */}
+                           {modificationHistory.length > 0 && (
+                              <div className="space-y-4">
+                                 <div className="flex items-center justify-between">
+                                    <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">
+                                       Itinerary &amp; Fee Amendments ({modificationHistory.length})
+                                    </h4>
+                                 </div>
+                                 <div className="space-y-3.5">
+                                    {modificationHistory.map((entry: any, idx: number) => {
+                                       const delta = Number(entry.feeDelta || 0);
+                                       const entryCurrency = entry.currency || booking.currency || "AED";
+                                       const fmt = (val: number) =>
+                                          new Intl.NumberFormat("en-US", {
+                                             style: "currency",
+                                             currency: entryCurrency,
+                                          }).format(Number(val || 0));
+                                       return (
+                                          <div
+                                             key={entry.id || idx}
+                                             className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4 space-y-3"
+                                          >
+                                             <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2">
+                                                   <Badge className="bg-blue-600 text-white font-black text-[10px]">
+                                                      TRIP MODIFIED
+                                                   </Badge>
+                                                   <span className="text-xs font-black text-slate-900">
+                                                      {entry.actorName || booking.customerName || "Client"}
+                                                   </span>
+                                                   <span className="text-[11px] text-slate-500">
+                                                      &bull;{" "}
+                                                      {entry.timestamp
+                                                         ? new Date(entry.timestamp).toLocaleString("en-US", {
+                                                              month: "short",
+                                                              day: "2-digit",
+                                                              year: "numeric",
+                                                              hour: "2-digit",
+                                                              minute: "2-digit",
+                                                           })
+                                                         : "Recorded"}
+                                                   </span>
+                                                </div>
 
+                                                <div className="flex items-center gap-2">
+                                                   <span className="text-xs font-mono font-bold text-slate-600">
+                                                      {fmt(entry.previousTotal)} &rarr;{" "}
+                                                      <strong className="text-slate-950">{fmt(entry.newTotal)}</strong>
+                                                   </span>
+                                                   <Badge
+                                                      variant="outline"
+                                                      className={`font-mono text-[10.5px] font-black ${
+                                                         delta > 0.01
+                                                            ? "bg-amber-50 text-amber-800 border-amber-300"
+                                                            : delta < -0.01
+                                                            ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                                            : "bg-slate-100 text-slate-700 border-slate-300"
+                                                      }`}
+                                                   >
+                                                      {delta > 0.01
+                                                         ? `+${fmt(delta)} Fee`
+                                                         : delta < -0.01
+                                                         ? `-${fmt(Math.abs(delta))} Credit`
+                                                         : "No Fee Change"}
+                                                   </Badge>
+                                                </div>
+                                             </div>
+
+                                             {Array.isArray(entry.changes) && entry.changes.length > 0 && (
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                                   {entry.changes.map((ch: any, cIdx: number) => (
+                                                      <div
+                                                         key={`${ch.field}-${cIdx}`}
+                                                         className="bg-white rounded-xl border border-slate-200/80 px-3 py-2 text-xs"
+                                                      >
+                                                         <span className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 block">
+                                                            {ch.label}
+                                                         </span>
+                                                         <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                                            <span className="line-through text-slate-400 truncate max-w-[180px]">
+                                                               {ch.before}
+                                                            </span>
+                                                            <ArrowRight className="w-3 h-3 text-blue-600 shrink-0" />
+                                                            <span className="font-bold text-slate-900 truncate max-w-[210px]">
+                                                               {ch.after}
+                                                            </span>
+                                                         </div>
+                                                      </div>
+                                                   ))}
+                                                </div>
+                                             )}
+
+                                             {Number(entry.shortNoticeAmendmentFee || 0) > 0 && (
+                                                <p className="text-[11px] font-semibold text-amber-800 bg-amber-50/80 border border-amber-200/70 rounded-lg px-2.5 py-1 w-fit">
+                                                   Includes {fmt(entry.shortNoticeAmendmentFee)} short-notice (&lt;24h) dispatch amendment fee.
+                                                </p>
+                                             )}
+                                          </div>
+                                       );
+                                    })}
+                                 </div>
+                              </div>
+                           )}
+
+                           {/* Complete Chronological Audit & Operational Log */}
+                           <div className="space-y-3">
+                              <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">
+                                 Operational &amp; System Timeline
+                              </h4>
+                              <div className="relative pl-5 border-l-2 border-slate-200 space-y-4">
+                                 {bookingLogs.map((log: any, idx: number) => {
+                                    const fin = log.metadata?.financial_impact;
+                                    return (
+                                       <div key={log.id || idx} className="relative">
+                                          <span className="absolute -left-[25px] top-1.5 h-3 w-3 rounded-full bg-blue-600 ring-4 ring-white" />
+                                          <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 space-y-1.5">
+                                             <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <div className="flex items-center gap-2">
+                                                   <Badge variant="outline" className="text-[10px] font-black uppercase">
+                                                      {String(log.action || "EVENT").replace(/_/g, " ")}
+                                                   </Badge>
+                                                   <span className="text-xs font-bold text-slate-800">
+                                                      {log.actor || "TransHola Platform"}
+                                                   </span>
+                                                </div>
+                                                <span className="text-[11px] font-mono text-slate-500">
+                                                   {log.timestamp
+                                                      ? new Date(log.timestamp).toLocaleString("en-US", {
+                                                           month: "short",
+                                                           day: "2-digit",
+                                                           year: "numeric",
+                                                           hour: "2-digit",
+                                                           minute: "2-digit",
+                                                        })
+                                                      : ""}
+                                                </span>
+                                             </div>
+                                             {log.detail && (
+                                                <p className="text-xs text-slate-600 leading-relaxed">{log.detail}</p>
+                                             )}
+                                             {fin && typeof fin.newTotal === "number" && (
+                                                <div className="text-[11px] font-mono font-bold text-slate-700 bg-slate-50 border border-slate-200/80 rounded-lg px-2.5 py-1 w-fit">
+                                                   Fare: {fin.currency || booking.currency} {Number(fin.previousTotal || 0).toFixed(2)} &rarr;{" "}
+                                                   {fin.currency || booking.currency} {Number(fin.newTotal || 0).toFixed(2)}
+                                                </div>
+                                             )}
+                                          </div>
+                                       </div>
+                                    );
+                                 })}
+
+                                 {/* Initial Reservation Created Milestone */}
+                                 <div className="relative">
+                                    <span className="absolute -left-[25px] top-1.5 h-3 w-3 rounded-full bg-emerald-500 ring-4 ring-white" />
+                                    <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 space-y-1">
+                                       <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2">
+                                             <Badge className="bg-emerald-600 text-white text-[10px] font-black">
+                                                BOOKING CREATED
+                                             </Badge>
+                                             <span className="text-xs font-bold text-slate-900">
+                                                {booking.customerName}
+                                             </span>
+                                          </div>
+                                          <span className="text-[11px] font-mono text-slate-500">
+                                             {booking.createdAtIso
+                                                ? new Date(booking.createdAtIso).toLocaleString("en-US", {
+                                                     month: "short",
+                                                     day: "2-digit",
+                                                     year: "numeric",
+                                                     hour: "2-digit",
+                                                     minute: "2-digit",
+                                                  })
+                                                : "Confirmed"}
+                                          </span>
+                                       </div>
+                                       <p className="text-xs text-slate-600">
+                                          Reservation #{booking.ref} confirmed from {booking.route?.pickup} to {booking.route?.destination}.
+                                       </p>
+                                    </div>
+                                 </div>
+                              </div>
+                           </div>
                         </CardContent>
                      </Card>
                   </TabsContent>
@@ -1692,34 +1922,29 @@ export default function BookingDetailsProfile() {
          )}
 
 
-         {/* Floating Trip Chat & VoIP Widget */}
+         {/* Client Upcoming Trip Editor Modal */}
+         {booking && (
+            <EditUpcomingTripDialog
+               open={isEditTripOpen}
+               onOpenChange={setIsEditTripOpen}
+               booking={booking}
+               onSaved={() => {
+                  fetchBooking();
+               }}
+            />
+         )}
+
+         {/* Quick Jump to Force-Mounted Live Trip Chat & VoIP Tab (Never spawns duplicate WebRTC rooms) */}
          {booking && activeTab !== "client_comm" && (
             <div className="fixed bottom-6 right-6 z-[9990] flex flex-col items-end gap-3">
-               {isChatOpen && (
-                  <div className="w-[380px] sm:w-[420px] shadow-2xl rounded-3xl animate-in slide-in-from-bottom-5">
-                     <TripLiveChatPanel
-                        bookingId={booking.id || decodedId}
-                        bookingRef={booking.ref}
-                        portal="client"
-                        pickupLocation={booking.route?.pickup}
-                        dropoffLocation={booking.route?.destination}
-                        driverName={primaryDriver ? primaryDriver.first_name : null}
-                        clientName={booking.customerName}
-                        countryCode={booking.countryCode}
-                        compact={true}
-                        onContextResolved={handleContextResolved}
-                     />
-                  </div>
-               )}
-
                <button
-                  onClick={() => setIsChatOpen(!isChatOpen)}
-                  title={`Live Chat & VoIP for Trip #${booking.ref}`}
-                  className={`h-14 w-14 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow-lg hover:scale-105 transition-all cursor-pointer relative ${isChatOpen ? 'scale-95' : ''}`}
+                  onClick={() => setActiveTab("client_comm")}
+                  title={`Open Live Chat & VoIP for Trip #${booking.ref}`}
+                  className="h-14 w-14 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow-lg hover:scale-105 transition-all cursor-pointer relative"
                >
-                  {isChatOpen ? <X className="h-6 w-6" /> : <MessageCircle className="h-6 w-6" />}
-                  {!isChatOpen && hasUnread && (
-                     <span className="absolute top-0 right-0 h-3.5 w-3.5 rounded-full bg-rose-500 border-2 border-white" />
+                  <MessageCircle className="h-6 w-6" />
+                  {hasUnread && (
+                     <span className="absolute top-0 right-0 h-3.5 w-3.5 rounded-full bg-rose-500 border-2 border-white animate-pulse" />
                   )}
                </button>
             </div>

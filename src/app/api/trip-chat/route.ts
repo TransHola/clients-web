@@ -382,7 +382,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: ctx.error }, { status: ctx.status })
     }
 
-    const { admin, canonicalBaseRoomId, supportRoomId, currentUser, tripContext } = ctx
+    const { admin, booking, canonicalBaseRoomId, supportRoomId, currentUser, tripContext } = ctx
     const activeRoomId = channelKind === 'support' ? supportRoomId : canonicalBaseRoomId
     const { cleanText, hasPii } = scrubPiiText(rawText)
     const msgId =
@@ -390,6 +390,41 @@ export async function POST(request: NextRequest) {
         ? String(body.id)
         : crypto.randomUUID()
     const nowIso = new Date().toISOString()
+
+    const notifSnippet = (() => {
+      if (cleanText.includes('[VOIP_CALL]')) {
+        return cleanText.replace(/\[VOIP_CALL\][\s\S]*?\[\/VOIP_CALL\]/, '').trim() || 'Voice call activity'
+      }
+      const attM = cleanText.match(/\[ATTACHMENT\]([\s\S]*?)\[\/ATTACHMENT\]/)
+      if (attM && attM[1]) {
+        try {
+          const parsed = JSON.parse(attM[1])
+          const rest = cleanText.replace(attM[0], '').trim()
+          return rest ? `📎 ${parsed.name || 'Attachment'}: ${rest}` : `📎 Sent attachment: ${parsed.name || 'File'}`
+        } catch {}
+      }
+      return cleanText.slice(0, 140)
+    })()
+
+    if (channelKind === 'dispatch' && booking?.assigned_operator_id && !cleanText.includes('[VOIP_CALL]')) {
+      admin
+        .from('operator_notifications')
+        .insert({
+          operator_id: booking.assigned_operator_id,
+          operator_name: `Trip #${canonicalBaseRoomId}`,
+          type: 'trip_chat',
+          status: 'pending',
+          read: false,
+          payload: {
+            message: `${currentUser.name}: ${notifSnippet}`,
+            booking_id: booking.id,
+            booking_ref: canonicalBaseRoomId,
+            action_url: `/bookings/${booking.id}`,
+          },
+        })
+        .then(() => {})
+        .catch(() => {})
+    }
 
     const insertPayload: Record<string, any> = {
       id: msgId,
@@ -456,6 +491,7 @@ export async function POST(request: NextRequest) {
         metadata: {
           bookingUuid: tripContext.bookingId,
           bookingRef: canonicalBaseRoomId,
+          assignedOperatorId: booking?.assigned_operator_id || null,
           channelKind,
           privateSupport: channelKind === 'support',
           clientName: currentUser.name,

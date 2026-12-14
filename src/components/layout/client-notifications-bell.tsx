@@ -99,6 +99,35 @@ export function getNotifVisuals(category: string, severity: string) {
   }
 }
 
+function playClientNotificationChime() {
+  if (typeof window === 'undefined') return
+  try {
+    const Ctx = window.AudioContext || (window as any).webkitAudioContext
+    if (!Ctx) return
+    const ctx = new Ctx()
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {})
+    const now = ctx.currentTime
+    const notes = [
+      { freq: 587.33, t: 0, dur: 0.15 },
+      { freq: 880.0, t: 0.11, dur: 0.28 },
+    ]
+    notes.forEach((n) => {
+      const osc = ctx.createOscillator()
+      const g = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(n.freq, now + n.t)
+      g.gain.setValueAtTime(0.001, now + n.t)
+      g.gain.exponentialRampToValueAtTime(0.11, now + n.t + 0.02)
+      g.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.dur)
+      osc.connect(g)
+      g.connect(ctx.destination)
+      osc.start(now + n.t)
+      osc.stop(now + n.t + n.dur + 0.02)
+    })
+    setTimeout(() => ctx.close().catch(() => {}), 700)
+  } catch {}
+}
+
 export function ClientNotificationsBell() {
   const router = useRouter()
   const [open, setOpen] = React.useState(false)
@@ -107,9 +136,35 @@ export function ClientNotificationsBell() {
   const [items, setItems] = React.useState<ClientNotificationItem[]>([])
   const [unreadCount, setUnreadCount] = React.useState(0)
   const [filter, setFilter] = React.useState<'all' | 'unread' | 'trips' | 'quotes'>('all')
+  const [liveToastItem, setLiveToastItem] = React.useState<ClientNotificationItem | null>(null)
+  const knownNotifIdsRef = React.useRef<Set<string>>(new Set())
+  const initializedRef = React.useRef(false)
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   React.useEffect(() => {
     setMounted(true)
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    }
+  }, [])
+
+  const triggerLiveClientToast = React.useCallback((item: ClientNotificationItem) => {
+    playClientNotificationChime()
+    setLiveToastItem(item)
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = setTimeout(() => {
+      setLiveToastItem(null)
+    }, 7500)
+    if (
+      typeof window !== 'undefined' &&
+      typeof Notification !== 'undefined' &&
+      document.visibilityState === 'hidden' &&
+      Notification.permission === 'granted'
+    ) {
+      try {
+        new Notification(item.title, { body: item.message })
+      } catch {}
+    }
   }, [])
 
   const fetchNotifications = React.useCallback(async (showSpinner = false) => {
@@ -124,7 +179,15 @@ export function ClientNotificationsBell() {
       })
       if (res.ok) {
         const json = await res.json()
-        const arr = Array.isArray(json?.notifications) ? json.notifications : []
+        const arr: ClientNotificationItem[] = Array.isArray(json?.notifications) ? json.notifications : []
+        if (initializedRef.current) {
+          const brandNewUnread = arr.filter((x) => !x.is_read && !knownNotifIdsRef.current.has(x.id))
+          if (brandNewUnread.length > 0) {
+            triggerLiveClientToast(brandNewUnread[0])
+          }
+        }
+        arr.forEach((x) => knownNotifIdsRef.current.add(x.id))
+        initializedRef.current = true
         setItems(arr)
         setUnreadCount(
           typeof json?.unreadCount === 'number'
@@ -138,7 +201,7 @@ export function ClientNotificationsBell() {
       clearTimeout(timer)
       if (showSpinner) setLoading(false)
     }
-  }, [])
+  }, [triggerLiveClientToast])
 
   React.useEffect(() => {
     fetchNotifications(false)
@@ -154,7 +217,7 @@ export function ClientNotificationsBell() {
   }, [fetchNotifications])
 
   useClientRealtime(
-    ['client_notifications', 'bookings', 'notifications'],
+    ['client_notifications', 'bookings', 'notifications', 'chat_messages', 'support_ticket_messages'],
     () => {
       fetchNotifications(false)
     }
@@ -244,6 +307,47 @@ export function ClientNotificationsBell() {
           </span>
         )}
       </Button>
+
+      {mounted &&
+        liveToastItem &&
+        !open &&
+        createPortal(
+          <div className="fixed top-20 right-4 z-[10060] w-[350px] max-w-[calc(100vw-24px)] rounded-2xl bg-white dark:bg-slate-900 border-2 border-emerald-500/40 shadow-2xl p-3.5 animate-in fade-in slide-in-from-top-3 duration-200">
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                  {liveToastItem.title}
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 line-clamp-2 leading-snug">
+                  {liveToastItem.message}
+                </p>
+                {liveToastItem.action_url && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetUrl = liveToastItem.action_url!
+                      handleMarkRead(liveToastItem.id)
+                      setLiveToastItem(null)
+                      router.push(targetUrl)
+                    }}
+                    className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                  >
+                    <span>{liveToastItem.action_label || 'Open Trip'}</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLiveToastItem(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>,
+          document.body
+        )}
 
       {mounted &&
         open &&

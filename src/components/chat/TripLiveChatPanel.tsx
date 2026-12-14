@@ -27,6 +27,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { VoIPCallOverlay, CallState } from '@/components/chat/VoIPCallOverlay'
 import {
+  PRODUCTION_ICE_SERVERS,
+  startDualPathVoiceBridge,
+  type WsVoiceRelayController,
+} from '@/lib/voip-audio-bridge'
+import {
   CHAT_FILE_ACCEPT,
   encodeChatAttachmentMessage,
   formatAttachmentSize,
@@ -329,8 +334,18 @@ export function TripLiveChatPanel({
   const [isCallMuted, setIsCallMuted] = useState(false)
   const [isCallSpeakerOn, setIsCallSpeakerOn] = useState(true)
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
+  const [audioLevels, setAudioLevels] = useState<{ mic: number; remote: number; transport?: 'webrtc' | 'ws-relay' }>({
+    mic: 0,
+    remote: 0,
+    transport: 'webrtc',
+  })
 
   const pcRef = useRef<RTCPeerConnection | null>(null)
+  const voiceBridgeRef = useRef<WsVoiceRelayController | null>(null)
+  const onContextResolvedRef = useRef(onContextResolved)
+  useEffect(() => {
+    onContextResolvedRef.current = onContextResolved
+  }, [onContextResolved])
   const localAudioStreamRef = useRef<MediaStream | null>(null)
   const callStartTimeRef = useRef<number | null>(null)
   const callConnectedTimeRef = useRef<number | null>(null)
@@ -405,11 +420,11 @@ export function TripLiveChatPanel({
             )
           })
         }
-        if (onContextResolved && json?.currentUser && json?.tripContext) {
+        if (onContextResolvedRef.current && json?.currentUser && json?.tripContext) {
           const totalUnread =
             (json?.channels?.dispatch?.unreadCount || 0) +
             (json?.channels?.support?.unreadCount || 0)
-          onContextResolved({
+          onContextResolvedRef.current({
             currentUser: json.currentUser,
             tripContext: json.tripContext,
             unreadCount: totalUnread,
@@ -417,7 +432,7 @@ export function TripLiveChatPanel({
         }
       } catch {}
     },
-    [bookingId, activeChannel, onContextResolved]
+    [bookingId, activeChannel]
   )
 
   const handleSelectChannel = (nextChannel: TripChannelMode) => {
@@ -476,6 +491,10 @@ export function TripLiveChatPanel({
       clearTimeout(ringTimeoutRef.current)
       ringTimeoutRef.current = null
     }
+    if (voiceBridgeRef.current) {
+      voiceBridgeRef.current.stop()
+      voiceBridgeRef.current = null
+    }
     pendingIceCandidatesRef.current = []
     activeCallRoomIdRef.current = ''
     if (localAudioStreamRef.current) {
@@ -489,8 +508,48 @@ export function TripLiveChatPanel({
       pcRef.current = null
     }
     setRemoteStream(null)
+    setAudioLevels({ mic: 0, remote: 0 })
     setIsCallMuted(false)
   }, [])
+
+  // Cleanup active call ONLY on true component unmount (never on WS room switch / metadata refresh!)
+  const cleanupCallUnmountRef = useRef(cleanupCall)
+  cleanupCallUnmountRef.current = cleanupCall
+  useEffect(() => {
+    return () => {
+      cleanupCallUnmountRef.current()
+    }
+  }, [])
+
+  const launchVoiceRelayForRoom = useCallback(
+    (activeRoom: string) => {
+      if (voiceBridgeRef.current) {
+        voiceBridgeRef.current.stop()
+      }
+      voiceBridgeRef.current = startDualPathVoiceBridge({
+        localStream: localAudioStreamRef.current,
+        getPeerConnection: () => pcRef.current,
+        sendWsAudioFrame: (b64, sr) => {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            wsRef.current.send(
+              JSON.stringify({
+                type: 'call:audio',
+                roomId: activeRoom,
+                fromUserId: currentUser.id,
+                fromPortal: portal,
+                sr,
+                pcm: b64,
+              })
+            )
+          }
+        },
+        onAudioLevels: (lv) => setAudioLevels(lv),
+        initialMuted: isCallMuted,
+        initialSpeakerOn: isCallSpeakerOn,
+      })
+    },
+    [currentUser.id, portal, isCallMuted, isCallSpeakerOn]
+  )
 
   const createPeerConnection = useCallback(
     (activeRoom: string, myUserId: string) => {
@@ -501,16 +560,15 @@ export function TripLiveChatPanel({
       }
 
       const pc = new RTCPeerConnection({
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' },
-          { urls: 'stun:stun.cloudflare.com:3478' },
-        ],
-        iceCandidatePoolSize: 4,
+        iceServers: PRODUCTION_ICE_SERVERS,
+        iceCandidatePoolSize: 6,
       })
 
       pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
+        if (event.track) {
+          event.track.enabled = true
+        }
+        if (event.streams && event.streams[0] && event.streams[0].getAudioTracks().length > 0) {
           setRemoteStream(event.streams[0])
         } else if (event.track) {
           setRemoteStream(new MediaStream([event.track]))
@@ -880,6 +938,13 @@ export function TripLiveChatPanel({
               }
             }
 
+            if (data.type === 'call:audio' && data.pcm) {
+              if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
+                voiceBridgeRef.current?.feedIncomingPacket(data.pcm, data.sr || 16000)
+              }
+              return
+            }
+
             if (data.type === 'call:accept') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
                 const callRoom = data.roomId || activeCallRoomIdRef.current || roomId
@@ -887,9 +952,12 @@ export function TripLiveChatPanel({
                 if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
                 callConnectedTimeRef.current = Date.now()
                 setCallState('connected')
-                const pc = createPeerConnection(callRoom, currentUser.id)
-                pc.createOffer({ offerToReceiveAudio: true })
-                  .then(async (offer) => {
+                void (async () => {
+                  await acquireAudioStream()
+                  const pc = createPeerConnection(callRoom, currentUser.id)
+                  launchVoiceRelayForRoom(callRoom)
+                  try {
+                    const offer = await pc.createOffer({ offerToReceiveAudio: true })
                     await pc.setLocalDescription(offer)
                     sendOrQueueWs({
                       type: 'webrtc:signal',
@@ -899,8 +967,8 @@ export function TripLiveChatPanel({
                       fromUserId: currentUser.id,
                       fromPortal: portal,
                     })
-                  })
-                  .catch(() => {})
+                  } catch {}
+                })()
               }
             }
 
@@ -928,13 +996,16 @@ export function TripLiveChatPanel({
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
                 const callRoom = data.roomId || activeCallRoomIdRef.current || roomId
                 if (data.signalType === 'offer') {
-                  const pc = pcRef.current || createPeerConnection(callRoom, currentUser.id)
-                  pc.setRemoteDescription(new RTCSessionDescription(data.sdp))
-                    .then(async () => {
+                  void (async () => {
+                    await acquireAudioStream()
+                    const pc = pcRef.current || createPeerConnection(callRoom, currentUser.id)
+                    if (!voiceBridgeRef.current) {
+                      launchVoiceRelayForRoom(callRoom)
+                    }
+                    try {
+                      await pc.setRemoteDescription(new RTCSessionDescription(data.sdp))
                       await flushPendingIceCandidates(pc)
-                      return pc.createAnswer()
-                    })
-                    .then(async (answer) => {
+                      const answer = await pc.createAnswer()
                       await pc.setLocalDescription(answer)
                       sendOrQueueWs({
                         type: 'webrtc:signal',
@@ -944,8 +1015,8 @@ export function TripLiveChatPanel({
                         fromUserId: currentUser.id,
                         fromPortal: portal,
                       })
-                    })
-                    .catch(() => {})
+                    } catch {}
+                  })()
                 } else if (data.signalType === 'answer') {
                   if (pcRef.current) {
                     const pc = pcRef.current
@@ -1007,7 +1078,6 @@ export function TripLiveChatPanel({
           wsRef.current.close()
         } catch {}
       }
-      cleanupCall()
     }
   }, [
     roomId,
@@ -1024,11 +1094,15 @@ export function TripLiveChatPanel({
     recordVoipCall,
     flushPendingIceCandidates,
     sendOrQueueWs,
+    launchVoiceRelayForRoom,
   ])
 
   const acquireAudioStream = async () => {
     let stream = localAudioStreamRef.current
-    if (!stream) {
+    const hasLiveTrack = Boolean(
+      stream && stream.getAudioTracks().some((t) => t.readyState === 'live')
+    )
+    if (!stream || !hasLiveTrack) {
       try {
         if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
           stream = await navigator.mediaDevices.getUserMedia({
@@ -1158,6 +1232,7 @@ export function TripLiveChatPanel({
     try {
       await acquireAudioStream()
       createPeerConnection(targetRoom, currentUser.id)
+      launchVoiceRelayForRoom(targetRoom)
       setCallState('connected')
       sendOrQueueWs({
         type: 'call:accept',
@@ -1200,12 +1275,20 @@ export function TripLiveChatPanel({
   }
 
   const handleToggleMute = () => {
+    const nextMuted = !isCallMuted
     if (localAudioStreamRef.current) {
       localAudioStreamRef.current.getAudioTracks().forEach((t) => {
-        t.enabled = isCallMuted
+        t.enabled = !nextMuted
       })
-      setIsCallMuted(!isCallMuted)
     }
+    voiceBridgeRef.current?.setMuted(nextMuted)
+    setIsCallMuted(nextMuted)
+  }
+
+  const handleToggleSpeaker = () => {
+    const nextSpeaker = !isCallSpeakerOn
+    voiceBridgeRef.current?.setSpeakerOn(nextSpeaker)
+    setIsCallSpeakerOn(nextSpeaker)
   }
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1997,11 +2080,12 @@ export function TripLiveChatPanel({
         isMuted={isCallMuted}
         isSpeakerOn={isCallSpeakerOn}
         remoteStream={remoteStream}
+        audioLevels={audioLevels}
         onAcceptCall={handleAcceptCall}
         onRejectCall={handleRejectCall}
         onEndCall={handleEndCall}
         onToggleMute={handleToggleMute}
-        onToggleSpeaker={() => setIsCallSpeakerOn((s) => !s)}
+        onToggleSpeaker={handleToggleSpeaker}
       />
     </div>
   )

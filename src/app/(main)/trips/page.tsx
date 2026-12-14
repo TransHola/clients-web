@@ -658,9 +658,14 @@ function BookingList({
 
             {/* Actions */}
             <div className="flex gap-2 pt-2 border-t items-center justify-between mt-auto">
-              <Button size="sm" variant="outline" className="rounded-lg text-xs font-bold h-8 flex-1" onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
-                View Trip Details
+              <Button size="sm" variant="outline" className="rounded-lg text-xs font-bold h-8 flex-1 cursor-pointer" onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
+                View Details
               </Button>
+              {b.status === "upcoming" && (
+                <Button size="sm" variant="outline" className="rounded-lg text-xs font-bold h-8 border-blue-200 text-blue-700 hover:bg-blue-50 gap-1 cursor-pointer" onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}?edit=1`); }}>
+                  <Edit className="w-3.5 h-3.5" /> Edit Trip
+                </Button>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-slate-100" onClick={(e) => e.stopPropagation()}>
                   <MoreHorizontal className="w-4 h-4" />
@@ -669,6 +674,11 @@ function BookingList({
                   <DropdownMenuItem onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
                     <FileText className="w-4 h-4 mr-2 text-slate-500" /> View Trip Details
                   </DropdownMenuItem>
+                  {b.status === "upcoming" && (
+                    <DropdownMenuItem onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}?edit=1`); }}>
+                      <Edit className="w-4 h-4 mr-2 text-blue-600" /> Edit Upcoming Trip
+                    </DropdownMenuItem>
+                  )}
                   {b.canCancel && (
                     <DropdownMenuItem className="text-rose-600 focus:text-rose-700" onClick={(e) => { e.stopPropagation(); onCancelClick(b.id); }}>
                       <Trash2 className="w-4 h-4 mr-2 text-rose-500" /> Cancel Trip
@@ -814,7 +824,12 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
         <p className="font-black text-lg text-slate-900 whitespace-nowrap">{b.price}</p>
 
         <div className="flex items-center gap-2 w-full lg:w-auto mt-auto justify-end">
-          <Button size="sm" variant="outline" className="rounded-lg text-xs font-bold h-8 flex-1 lg:flex-none w-full lg:w-auto" onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
+          {b.status === "upcoming" && (
+            <Button size="sm" variant="outline" className="rounded-lg text-xs font-bold h-8 border-blue-200 text-blue-700 hover:bg-blue-50 gap-1 cursor-pointer" onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}?edit=1`); }}>
+              <Edit className="w-3.5 h-3.5" /> Edit
+            </Button>
+          )}
+          <Button size="sm" variant="outline" className="rounded-lg text-xs font-bold h-8 flex-1 lg:flex-none w-full lg:w-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
             View Details
           </Button>
           <DropdownMenu>
@@ -825,6 +840,11 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
               <DropdownMenuItem onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}`); }}>
                 <FileText className="w-4 h-4 mr-2 text-slate-500" /> View Detailed Profile
               </DropdownMenuItem>
+              {b.status === "upcoming" && (
+                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); router.push(`/trips/${b.id}?edit=1`); }}>
+                  <Edit className="w-4 h-4 mr-2 text-blue-600" /> Edit Upcoming Trip
+                </DropdownMenuItem>
+              )}
               {b.canCancel && (
                 <DropdownMenuItem className="text-rose-600 focus:text-rose-700" onClick={(e) => { e.stopPropagation(); onCancelClick(b.id); }}>
                   <Trash2 className="w-4 h-4 mr-2 text-rose-500" /> Cancel Trip
