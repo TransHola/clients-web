@@ -143,7 +143,7 @@ export default function Home() {
   }
 
   return (
-    <div className="relative h-screen w-full flex flex-col overflow-hidden bg-white dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-50">
+    <div className="relative h-[100dvh] w-full flex flex-col overflow-hidden bg-white dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-50">
       
       {/* 1. HEADER */}
       <div className="flex-none z-50 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950">

@@ -156,9 +156,9 @@ function CustomerAuthShowcaseInner({
   }, [brandParam, redirectParam])
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 dark:bg-[#020817] flex flex-col lg:flex-row items-stretch relative overflow-x-hidden font-sans">
+    <div className="min-h-[100dvh] lg:h-[100dvh] lg:max-h-[100dvh] w-full bg-slate-50 dark:bg-[#020817] flex flex-col lg:flex-row items-stretch relative overflow-x-hidden lg:overflow-hidden font-sans">
       {/* ── LEFT PANEL: VISUAL-FIRST 3D FLEET & LIVE-ROUTE JOURNEY INFOGRAPHIC ── */}
-      <div className="hidden lg:flex flex-col justify-between lg:w-[54%] xl:w-[56%] p-8 xl:p-12 relative overflow-hidden bg-gradient-to-br from-[#030917] via-[#061229] to-[#081a38] text-white border-r border-slate-800/70 select-none">
+      <div className="hidden lg:block lg:w-[54%] xl:w-[56%] lg:h-full lg:overflow-y-auto overscroll-contain relative bg-gradient-to-br from-[#030917] via-[#061229] to-[#081a38] text-white border-r border-slate-800/70 select-none">
         {/* Ambient Studio Lighting */}
         <div
           className="absolute -top-28 -left-24 w-[440px] h-[440px] rounded-full pointer-events-none opacity-35 blur-[110px]"
@@ -169,8 +169,9 @@ function CustomerAuthShowcaseInner({
           style={{ background: 'radial-gradient(circle, #10b981 0%, transparent 70%)' }}
         />
 
-        {/* 1. Top Official Brand Header */}
-        <div className="relative z-10 flex items-center justify-between">
+        <div className="min-h-full flex flex-col justify-between p-6 xl:p-9 relative z-10">
+          {/* 1. Top Official Brand Header */}
+          <div className="relative z-10 flex items-center justify-between gap-3">
           <a href={brandMeta.href} className="flex items-center group">
             <div className="w-[44px] h-[44px] flex items-center justify-center shrink-0 -mr-1.5 -translate-y-0.5">
               <img
@@ -598,91 +599,94 @@ function CustomerAuthShowcaseInner({
               24/7 Live Chat &amp; VoIP
             </span>
           </div>
-          <span className="text-[11px] text-slate-500 shrink-0">
-            &copy; {new Date().getFullYear()} TransHola
-          </span>
+            <span className="text-[11px] text-slate-500 shrink-0">
+              &copy; {new Date().getFullYear()} TransHola
+            </span>
+          </div>
         </div>
       </div>
 
       {/* ── RIGHT PANEL: CRISP CUSTOMER LOGIN / REGISTRATION WORKSPACE ── */}
-      <div className="flex-1 flex flex-col justify-between p-4 sm:p-8 lg:p-10 xl:p-12 bg-slate-50/70 dark:bg-[#020817] overflow-y-auto">
-        {/* Top Bar: Back to Website + Mode Switcher Pill */}
-        <div className="w-full max-w-[490px] mx-auto flex items-center justify-between gap-3 mb-4">
-          <a
-            href={brandMeta.href}
-            className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-white transition-all group px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/90 dark:border-slate-800 shadow-2xs"
-          >
-            <ArrowLeft
-              size={15}
-              className="transition-transform group-hover:-translate-x-0.5 text-slate-500 group-hover:text-blue-600 dark:group-hover:text-white"
-            />
-            <span>Back to {brandMeta.label}</span>
-          </a>
-
-          <div className="inline-flex items-center p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <Link
-              href={`/login${querySuffix}`}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
-                mode === 'login'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
+      <div className="flex-1 lg:h-full lg:overflow-y-auto overscroll-contain bg-slate-50/70 dark:bg-[#020817]">
+        <div className="min-h-full w-full flex flex-col justify-between px-4 py-4 sm:px-7 sm:py-5 lg:px-8 lg:py-5 xl:px-10 xl:py-6">
+          {/* Top Bar: Back to Website + Mode Switcher Pill */}
+          <div className="w-full max-w-[490px] mx-auto flex items-center justify-between gap-3 mb-3">
+            <a
+              href={brandMeta.href}
+              className="inline-flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-blue-600 dark:hover:text-white transition-all group px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/90 dark:border-slate-800 shadow-2xs"
             >
-              Sign In
-            </Link>
-            <Link
-              href={`/register${querySuffix}`}
-              className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all ${
-                mode === 'register'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Register
-            </Link>
-          </div>
-        </div>
-
-        {/* Mobile Compact Brand & Infographic Banner (Shown on < lg screens) */}
-        <div className="lg:hidden w-full max-w-[490px] mx-auto mb-4 rounded-2xl bg-gradient-to-r from-[#040d21] via-[#071735] to-[#0a2146] text-white p-4 border border-slate-800 shadow-md">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center">
-              <img
-                src="/images/brand/transhola-t-tight-white.svg?v=master-dna-v1"
-                alt="TransHola"
-                width={32}
-                height={32}
-                className="w-8 h-8 object-contain -mr-1"
+              <ArrowLeft
+                size={15}
+                className="transition-transform group-hover:-translate-x-0.5 text-slate-500 group-hover:text-blue-600 dark:group-hover:text-white"
               />
-              <span className="text-lg font-black tracking-tight">ransHola</span>
-              <span className="ml-2 text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-blue-500/20 text-sky-300 border border-sky-400/25">
-                Customer Portal
+              <span>Back to {brandMeta.label}</span>
+            </a>
+
+            <div className="inline-flex items-center p-1 rounded-xl bg-slate-200/75 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+              <Link
+                href={`/login${querySuffix}`}
+                className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-all ${
+                  mode === 'login'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Sign In
+              </Link>
+              <Link
+                href={`/register${querySuffix}`}
+                className={`px-3 py-1 rounded-lg text-xs font-extrabold transition-all ${
+                  mode === 'register'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Register
+              </Link>
+            </div>
+          </div>
+
+          {/* Mobile Compact Brand & Infographic Banner (Shown on < lg screens) */}
+          <div className="lg:hidden w-full max-w-[490px] mx-auto mb-3 rounded-2xl bg-gradient-to-r from-[#040d21] via-[#071735] to-[#0a2146] text-white p-3.5 border border-slate-800 shadow-md">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center">
+                <img
+                  src="/images/brand/transhola-t-tight-white.svg?v=master-dna-v1"
+                  alt="TransHola"
+                  width={30}
+                  height={30}
+                  className="w-7 h-7 object-contain -mr-1"
+                />
+                <span className="text-base font-black tracking-tight">ransHola</span>
+                <span className="ml-2 text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-blue-500/20 text-sky-300 border border-sky-400/25">
+                  Customer Portal
+                </span>
+              </div>
+              <span className="text-[10px] font-bold text-emerald-300 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                &lt; 30s Quote
               </span>
             </div>
-            <span className="text-[10px] font-bold text-emerald-300 flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              &lt; 30s Quote
-            </span>
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 mt-3 text-[10px] font-bold">
-            <div className="rounded-lg bg-white/8 px-2 py-1.5 text-center text-slate-200">
-              ⚡ Guaranteed E-Ticket
-            </div>
-            <div className="rounded-lg bg-white/8 px-2 py-1.5 text-center text-slate-200">
-              📍 Live Curbside GPS
-            </div>
-            <div className="rounded-lg bg-white/8 px-2 py-1.5 text-center text-slate-200">
-              💬 24/7 Support Chat
+            <div className="grid grid-cols-3 gap-1.5 mt-2.5 text-[10px] font-bold">
+              <div className="rounded-lg bg-white/8 px-2 py-1.5 text-center text-slate-200">
+                ⚡ Guaranteed E-Ticket
+              </div>
+              <div className="rounded-lg bg-white/8 px-2 py-1.5 text-center text-slate-200">
+                📍 Live Curbside GPS
+              </div>
+              <div className="rounded-lg bg-white/8 px-2 py-1.5 text-center text-slate-200">
+                💬 24/7 Support Chat
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Form Container */}
-        <div className="w-full max-w-[490px] mx-auto my-auto py-2">{children}</div>
+          {/* Form Container */}
+          <div className="w-full max-w-[490px] mx-auto my-auto py-1">{children}</div>
 
-        {/* Subtle Bottom Security Assurance */}
-        <div className="w-full max-w-[490px] mx-auto pt-4 text-center text-[11px] text-slate-400 font-medium">
-          Protected by 256-bit TLS encryption &amp; verified cross-domain SSO
+          {/* Subtle Bottom Security Assurance */}
+          <div className="w-full max-w-[490px] mx-auto pt-3 pb-1 text-center text-[11px] text-slate-400 font-medium">
+            Protected by 256-bit TLS encryption &amp; verified cross-domain SSO
+          </div>
         </div>
       </div>
     </div>

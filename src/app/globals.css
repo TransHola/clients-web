@@ -122,8 +122,9 @@
     box-sizing: border-box;
   }
   html, body {
-    height: 100%;
-    overflow: hidden;
+    min-height: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
   }
   body {
     @apply bg-background text-foreground antialiased font-sans selection:bg-brand-blue selection:text-white;

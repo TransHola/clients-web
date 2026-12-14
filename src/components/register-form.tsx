@@ -481,7 +481,7 @@ export function RegisterForm({
           'transition-all',
           embedded
             ? 'bg-transparent p-0'
-            : 'bg-white/95 dark:bg-[#020817]/90 backdrop-blur-2xl rounded-3xl border border-slate-200/80 dark:border-slate-800/80 shadow-2xl shadow-slate-200/60 dark:shadow-none p-6 sm:p-10'
+            : 'bg-white/95 dark:bg-[#020817]/90 backdrop-blur-2xl rounded-3xl border border-slate-200/80 dark:border-slate-800/80 shadow-2xl shadow-slate-200/60 dark:shadow-none p-5 sm:p-6 lg:p-7'
         )}
       >
         {/* Top Mode Tabs when embedded or when switching between Register / Sign In */}
@@ -532,102 +532,102 @@ export function RegisterForm({
             </button>
           </div>
         ) : (
-          <div className="mb-6">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/50 border border-blue-200/60 dark:border-blue-800/60 text-[11px] font-bold tracking-wider text-blue-600 dark:text-blue-400 uppercase mb-3">
-              <Sparkles className="w-3.5 h-3.5" />
+          <div className="mb-3.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 border border-blue-200/60 dark:border-blue-800/60 text-[10.5px] font-bold tracking-wider text-blue-600 dark:text-blue-400 uppercase mb-2">
+              <Sparkles className="w-3 h-3" />
               {mode === 'register'
                 ? 'New Client Registration'
                 : mode === 'login'
                   ? 'Client Portal Sign In'
                   : 'Account Password Recovery'}
             </div>
-            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-slate-900 dark:text-white">
+            <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
               {mode === 'register'
                 ? 'Create your account'
                 : mode === 'login'
                   ? 'Welcome back'
                   : 'Reset your password'}
             </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+            <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
               {mode === 'register'
-                ? 'Choose your account tier to configure personalized chauffeur booking and invoicing privileges.'
+                ? 'Choose your account tier for instant bookings, live tracking, and e-tickets.'
                 : mode === 'login'
-                  ? 'Sign in with your registered email and password to access your quotations and bookings.'
-                  : 'Verify your email with a 6-digit security code to set a new password immediately.'}
+                  ? 'Sign in with your registered email and password to access your bookings.'
+                  : 'Verify your email with a 6-digit security code to set a new password.'}
             </p>
           </div>
         )}
 
         {/* Segmented Account Tier Selector (Create Account Mode) */}
         {mode === 'register' && (
-          <div className="grid grid-cols-2 gap-2.5 mb-5 p-1.5 rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-800">
+          <div className="grid grid-cols-2 gap-2 mb-3.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200/60 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setAccountType('individual')}
               className={cn(
-                'flex flex-col items-start p-3 rounded-xl transition-all text-left relative cursor-pointer',
+                'flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all text-left relative cursor-pointer',
                 accountType === 'individual'
-                  ? 'bg-white dark:bg-slate-800/90 text-slate-900 dark:text-white shadow-md shadow-slate-200/50 dark:shadow-none ring-1 ring-slate-900/5 dark:ring-white/10'
+                  ? 'bg-white dark:bg-slate-800/90 text-slate-900 dark:text-white shadow-sm ring-1 ring-slate-900/5 dark:ring-white/10'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-slate-800/40'
               )}
             >
-              <div className="flex items-center gap-2 mb-0.5">
-                <div
-                  className={cn(
-                    'w-6 h-6 rounded-lg flex items-center justify-center transition-colors',
-                    accountType === 'individual'
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                  )}
-                >
-                  <User className="w-3.5 h-3.5" />
-                </div>
-                <span className="font-bold text-sm">Individual</span>
+              <div
+                className={cn(
+                  'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors',
+                  accountType === 'individual'
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                )}
+              >
+                <User className="w-3.5 h-3.5" />
               </div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                Personal & VIP Travel
-              </span>
+              <div className="min-w-0 leading-tight">
+                <div className="font-bold text-xs sm:text-[13px] truncate">Individual</div>
+                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 font-medium truncate">
+                  Personal &amp; VIP
+                </div>
+              </div>
             </button>
 
             <button
               type="button"
               onClick={() => setAccountType('entity')}
               className={cn(
-                'flex flex-col items-start p-3 rounded-xl transition-all text-left relative cursor-pointer',
+                'flex items-center gap-2.5 px-3 py-2 rounded-xl transition-all text-left relative cursor-pointer',
                 accountType === 'entity'
-                  ? 'bg-white dark:bg-slate-800/90 text-slate-900 dark:text-white shadow-md shadow-slate-200/50 dark:shadow-none ring-1 ring-slate-900/5 dark:ring-white/10'
+                  ? 'bg-white dark:bg-slate-800/90 text-slate-900 dark:text-white shadow-sm ring-1 ring-slate-900/5 dark:ring-white/10'
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-white/50 dark:hover:bg-slate-800/40'
               )}
             >
-              <div className="flex items-center gap-2 mb-0.5">
-                <div
-                  className={cn(
-                    'w-6 h-6 rounded-lg flex items-center justify-center transition-colors',
-                    accountType === 'entity'
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
-                  )}
-                >
-                  <Building2 className="w-3.5 h-3.5" />
-                </div>
-                <span className="font-bold text-sm">Corporate / B2B</span>
+              <div
+                className={cn(
+                  'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors',
+                  accountType === 'entity'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                )}
+              >
+                <Building2 className="w-3.5 h-3.5" />
               </div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
-                Company Invoicing
-              </span>
+              <div className="min-w-0 leading-tight">
+                <div className="font-bold text-xs sm:text-[13px] truncate">Corporate / B2B</div>
+                <div className="text-[10.5px] text-slate-500 dark:text-slate-400 font-medium truncate">
+                  Company Invoicing
+                </div>
+              </div>
             </button>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-3">
           {/* REGISTER FIELDS */}
           {mode === 'register' && (
             <>
               {accountType === 'entity' && (
-                <div className="space-y-1.5 animate-in fade-in slide-in-from-top-2 duration-200">
+                <div className="space-y-1 animate-in fade-in slide-in-from-top-2 duration-200">
                   <label
                     htmlFor="central-entityName"
-                    className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
+                    className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
                   >
                     <Building2 className="w-3.5 h-3.5 text-emerald-500" />
                     Registered Entity / Company Name
@@ -638,16 +638,16 @@ export function RegisterForm({
                     onChange={(e) => setEntityName(e.target.value)}
                     placeholder="e.g. Acme Global Logistics LLC"
                     required
-                    className="h-11 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
+                    className="h-10 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
                   />
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
                   <label
                     htmlFor="central-firstName"
-                    className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
+                    className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
                   >
                     <User className="w-3.5 h-3.5 text-blue-500" />
                     First Name
@@ -659,13 +659,13 @@ export function RegisterForm({
                     placeholder="John"
                     required
                     autoComplete="given-name"
-                    className="h-11 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
+                    className="h-10 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
                   />
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   <label
                     htmlFor="central-lastName"
-                    className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400"
+                    className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400"
                   >
                     Last Name
                   </label>
@@ -676,17 +676,17 @@ export function RegisterForm({
                     placeholder="Doe"
                     required
                     autoComplete="family-name"
-                    className="h-11 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
+                    className="h-10 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
                   />
                 </div>
               </div>
 
               {/* SuperAdmin-Governed Country Dial Code + Formatted Local Mobile Input */}
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="central-phone-local"
-                    className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
+                    className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
                   >
                     <Phone className="w-3.5 h-3.5 text-blue-500" />
                     Mobile Phone Number
@@ -696,7 +696,7 @@ export function RegisterForm({
                   </span>
                 </div>
 
-                <div className="flex h-11 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shadow-xs transition-all focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-500 overflow-hidden">
+                <div className="flex h-10 w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/70 shadow-xs transition-all focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-500 overflow-hidden">
                   <Popover open={countryPickerOpen} onOpenChange={setCountryPickerOpen}>
                     <PopoverTrigger asChild>
                       <button
@@ -813,10 +813,10 @@ export function RegisterForm({
           )}
 
           {/* EMAIL FIELD (All Modes) */}
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             <label
               htmlFor="central-email"
-              className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
+              className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
             >
               <Mail className="w-3.5 h-3.5 text-blue-500" />
               Email Address
@@ -836,17 +836,17 @@ export function RegisterForm({
               required
               disabled={mode === 'reset' && resetStep === 'verify'}
               autoComplete="email"
-              className="h-11 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
+              className="h-10 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5"
             />
           </div>
 
           {/* PASSWORD FIELD (Register & Login Modes) */}
           {(mode === 'register' || mode === 'login') && (
-            <div className="space-y-1.5">
+            <div className="space-y-1">
               <div className="flex items-center justify-between">
                 <label
                   htmlFor="central-password"
-                  className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
+                  className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5"
                 >
                   <Lock className="w-3.5 h-3.5 text-blue-500" />
                   Password
@@ -871,12 +871,12 @@ export function RegisterForm({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                  className="h-11 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5 pr-11"
+                  className="h-10 text-sm bg-slate-50/70 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 rounded-xl pl-3.5 pr-11"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors p-0.5 cursor-pointer"
+                  className="absolute right-3.5 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors p-0.5 cursor-pointer"
                   tabIndex={-1}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -1063,7 +1063,7 @@ export function RegisterForm({
           <Button
             type="submit"
             disabled={pending}
-            className="w-full h-12 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all duration-200 cursor-pointer"
+            className="w-full h-11 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all duration-200 cursor-pointer"
           >
             {pending ? (
               <span className="flex items-center justify-center gap-2">
@@ -1095,7 +1095,7 @@ export function RegisterForm({
           </Button>
 
           {/* FOOTER MODE NAVIGATION */}
-          <div className="pt-1.5 text-center space-y-1.5">
+          <div className="pt-1 text-center space-y-1">
             {mode === 'register' && (
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                 Already have an account?{' '}
@@ -1160,13 +1160,6 @@ export function RegisterForm({
               </button>
             )}
           </div>
-
-          {!embedded && (
-            <div className="pt-3.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 font-medium">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-              <span>256-Bit SSL Encrypted • GDPR Compliant & Secure</span>
-            </div>
-          )}
         </form>
       </div>
     </div>
