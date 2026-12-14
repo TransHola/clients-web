@@ -27,9 +27,20 @@ import {
   ArrowLeft,
   User,
   Headphones,
-  Search
+  Search,
+  Paperclip,
+  FileText,
+  Download
 } from "lucide-react"
 import { LostFoundTracker } from "@/components/support/lost-found-tracker"
+import {
+  CHAT_FILE_ACCEPT,
+  encodeChatAttachmentMessage,
+  formatAttachmentSize,
+  parseChatAttachment,
+  prepareChatAttachmentFile,
+  type ChatAttachmentPayload,
+} from "@/lib/chat-attachments"
 
 interface SupportTicket {
   id: string
@@ -109,6 +120,9 @@ export default function SupportPage() {
   const [isLoadingMessages, setIsLoadingMessages] = React.useState(false)
   const [replyText, setReplyText] = React.useState("")
   const [isSendingReply, setIsSendingReply] = React.useState(false)
+  const [replyAttachment, setReplyAttachment] = React.useState<ChatAttachmentPayload | null>(null)
+  const [replyAttError, setReplyAttError] = React.useState<string | null>(null)
+  const replyFileInputRef = React.useRef<HTMLInputElement | null>(null)
 
   // User Bookings for Trip Selection
   const [userBookings, setUserBookings] = React.useState<any[]>([])
@@ -302,14 +316,28 @@ export default function SupportPage() {
     }
   }
 
+  const handleTicketFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file) return
+    setReplyAttError(null)
+    const { attachment, error } = await prepareChatAttachmentFile(file)
+    if (error || !attachment) {
+      setReplyAttError(error || "Could not attach file.")
+      return
+    }
+    setReplyAttachment(attachment)
+  }
+
   // Handle Sending a Reply
   const handleSendReply = async () => {
-    if (!selectedTicket || !replyText.trim()) return
+    if (!selectedTicket || (!replyText.trim() && !replyAttachment)) return
 
     setIsSendingReply(true)
     try {
       const supabase = createClient()
       const customerName = currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || "Client Passenger"
+      const outboundMessage = encodeChatAttachmentMessage(replyAttachment, replyText)
 
       const { data, error } = await supabase
         .from("support_ticket_messages")
@@ -318,7 +346,7 @@ export default function SupportPage() {
           sender_type: "user",
           sender_id: currentUser?.id || null,
           sender_name: customerName,
-          message: replyText.trim(),
+          message: outboundMessage,
         })
         .select()
         .single()
@@ -327,6 +355,8 @@ export default function SupportPage() {
 
       setMessages((prev) => [...prev, data])
       setReplyText("")
+      setReplyAttachment(null)
+      setReplyAttError(null)
 
       // If ticket was resolved or waiting_customer, reopen to 'open'
       if (selectedTicket.status !== "open" && selectedTicket.status !== "in_review") {
@@ -818,7 +848,42 @@ export default function SupportPage() {
                                 : "bg-white border text-slate-800 rounded-tl-sm"
                             }`}
                           >
-                            {msg.message}
+                            {(() => {
+                              const { attachment: att, cleanText } = parseChatAttachment(msg.message)
+                              return (
+                                <>
+                                  {att?.dataUrl && (
+                                    att.isImage ? (
+                                      <a href={att.dataUrl} target="_blank" rel="noreferrer" className="block mb-2">
+                                        <img
+                                          src={att.dataUrl}
+                                          alt={att.name}
+                                          className="max-w-[260px] max-h-[190px] rounded-xl object-cover border border-white/20"
+                                        />
+                                        <span className="block text-[10px] opacity-80 mt-1">{att.name}</span>
+                                      </a>
+                                    ) : (
+                                      <a
+                                        href={att.dataUrl}
+                                        download={att.name || "attachment"}
+                                        className={`flex items-center justify-between gap-2 p-2.5 rounded-xl mb-2 border text-[11px] font-semibold ${
+                                          isUser
+                                            ? "bg-white/15 border-white/25 text-white"
+                                            : "bg-slate-50 border-slate-200 text-slate-800"
+                                        }`}
+                                      >
+                                        <span className="flex items-center gap-2 truncate">
+                                          <FileText className="w-4 h-4 shrink-0" />
+                                          <span className="truncate">{att.name}</span>
+                                        </span>
+                                        <Download className="w-3.5 h-3.5 shrink-0" />
+                                      </a>
+                                    )
+                                  )}
+                                  {cleanText ? <span>{cleanText}</span> : null}
+                                </>
+                              )
+                            })()}
                           </div>
                         </div>
                       </div>
@@ -829,18 +894,67 @@ export default function SupportPage() {
 
               {/* Reply Box */}
               {selectedTicket.status !== "resolved" && selectedTicket.status !== "closed" ? (
-                <div className="p-4 sm:p-5 border-t bg-white">
-                  <div className="flex gap-3">
+                <div className="p-4 sm:p-5 border-t bg-white space-y-2.5">
+                  {replyAttError && (
+                    <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-700 font-medium">
+                      <span>{replyAttError}</span>
+                      <button type="button" onClick={() => setReplyAttError(null)} className="cursor-pointer">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  {replyAttachment && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-blue-50 border border-blue-200">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {replyAttachment.isImage ? (
+                          <img src={replyAttachment.dataUrl} alt={replyAttachment.name} className="w-9 h-9 rounded-lg object-cover border" />
+                        ) : (
+                          <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 truncate">{replyAttachment.name}</p>
+                          {replyAttachment.size ? (
+                            <p className="text-[10px] text-slate-500">{formatAttachmentSize(replyAttachment.size)}</p>
+                          ) : null}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setReplyAttachment(null)}
+                        className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  <div className="flex gap-2.5 items-end">
+                    <input
+                      ref={replyFileInputRef}
+                      type="file"
+                      accept={CHAT_FILE_ACCEPT}
+                      onChange={handleTicketFileSelect}
+                      className="hidden"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => replyFileInputRef.current?.click()}
+                      title="Attach Screenshot, Image, or Document"
+                      className="h-11 w-11 rounded-xl shrink-0 text-slate-600 hover:text-blue-600 cursor-pointer"
+                    >
+                      <Paperclip className="w-4 h-4" />
+                    </Button>
                     <textarea
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
-                      placeholder="Type your message to support desk..."
+                      placeholder={replyAttachment ? "Add an optional note or press Send..." : "Type your message to support desk..."}
                       className="flex-1 rounded-xl border bg-muted/20 px-4 py-3 text-xs resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 placeholder:text-slate-400"
                       rows={2}
                     />
                     <Button
                       onClick={handleSendReply}
-                      disabled={isSendingReply || !replyText.trim()}
+                      disabled={isSendingReply || (!replyText.trim() && !replyAttachment)}
                       className="rounded-xl px-5 font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm self-end h-11 cursor-pointer disabled:opacity-50"
                     >
                       <Send className="w-4 h-4 mr-1.5" /> Send

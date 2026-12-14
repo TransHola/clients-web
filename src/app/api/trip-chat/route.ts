@@ -18,6 +18,14 @@ function scrubPiiText(text: string): { cleanText: string; hasPii: boolean } {
   if (text.includes('[VOIP_CALL]') && text.includes('[/VOIP_CALL]')) {
     return { cleanText: text, hasPii: false }
   }
+  const attMatch = text.match(/^(\[ATTACHMENT\][\s\S]*?\[\/ATTACHMENT\])([\s\S]*)$/)
+  if (attMatch) {
+    const attBlock = attMatch[1]
+    const caption = attMatch[2] || ''
+    if (!caption.trim()) return { cleanText: attBlock, hasPii: false }
+    const scrubbed = scrubPiiText(caption)
+    return { cleanText: `${attBlock}${scrubbed.cleanText}`, hasPii: scrubbed.hasPii }
+  }
   const phoneRegex = /(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,4}\b/g
   const creditCardRegex = /\b(?:\d[ -]*?){13,16}\b/g
   const emailRegex = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g

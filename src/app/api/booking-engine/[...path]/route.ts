@@ -276,6 +276,27 @@ async function directDatabaseWriteFallback(
   }
 
   const adminClient = createAdminClient()
+  if (isValidUUID && (!finalizedData.customer_name || finalizedData.customer_name === 'Guest User')) {
+    try {
+      const { data: prof } = await (adminClient as any)
+        .from('profiles')
+        .select('full_name, preferences')
+        .eq('id', rawUserId)
+        .maybeSingle()
+      if (prof) {
+        const prefs = (prof.preferences && typeof prof.preferences === 'object') ? prof.preferences : {}
+        const prefName = (prefs.firstName || prefs.lastName) ? `${prefs.firstName || ''} ${prefs.lastName || ''}`.trim() : ''
+        const realName = String(prof.full_name || prefName || '').trim()
+        if (realName) {
+          finalizedData.customer_name = realName
+          if (!finalizedData.passengerName) finalizedData.passengerName = realName
+        }
+        if (prefs.companyName && !finalizedData.company) {
+          finalizedData.company = String(prefs.companyName).trim()
+        }
+      }
+    } catch {}
+  }
   let statusId: string | null = null
   try {
     const { data: st } = await (adminClient as any)

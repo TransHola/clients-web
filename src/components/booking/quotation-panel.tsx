@@ -1843,6 +1843,20 @@ async function executeFinalBookingWithLegalConsent(params: {
     })),
   }
 
+  const authMeta = (authUser as any)?.user_metadata || {}
+  const resolvedAuthFullName = String(
+    authMeta.full_name ||
+      (authMeta.first_name || authMeta.last_name
+        ? `${authMeta.first_name || ""} ${authMeta.last_name || ""}`.trim()
+        : "") ||
+      bd.customer_name ||
+      bd.passengerName ||
+      ""
+  ).trim()
+  const resolvedAuthCompany = String(
+    authMeta.company_name || bd.company || ""
+  ).trim()
+
   const res = await fetch(`${BOOKING_API_URL}/checkout`, {
     method: "POST",
     credentials: "include",
@@ -1850,6 +1864,12 @@ async function executeFinalBookingWithLegalConsent(params: {
     body: JSON.stringify({
       userId: authUser.id || undefined,
       userEmail: authUser.email || undefined,
+      customer_name: resolvedAuthFullName || undefined,
+      passengerName:
+        (params.isThirdParty && (params.thirdPartyInfo?.fullName || params.thirdPartyInfo?.name)) ||
+        resolvedAuthFullName ||
+        undefined,
+      company: resolvedAuthCompany || undefined,
       option: params.option,
       pickup: bd.pickup,
       dropoff: bd.dropoff,

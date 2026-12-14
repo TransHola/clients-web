@@ -13,15 +13,27 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   UserCheck,
+  Paperclip,
   Download,
   MapPin,
   Headset,
   CarFront,
   Lock,
+  FileText,
+  X,
+  Loader2,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { VoIPCallOverlay, CallState } from '@/components/chat/VoIPCallOverlay'
+import {
+  CHAT_FILE_ACCEPT,
+  encodeChatAttachmentMessage,
+  formatAttachmentSize,
+  parseChatAttachment,
+  prepareChatAttachmentFile,
+  type ChatAttachmentPayload,
+} from '@/lib/chat-attachments'
 
 export type TripChannelMode = 'dispatch' | 'support'
 
@@ -81,6 +93,12 @@ function renderSnippetText(msg: string, fallback: string) {
     return voip.status === 'completed'
       ? `Voice call (${formatCallDuration(voip.duration)})`
       : 'Missed voice call'
+  }
+  const parsedAtt = parseChatAttachment(msg)
+  if (parsedAtt.attachment) {
+    return parsedAtt.cleanText
+      ? `📎 ${parsedAtt.attachment.name} — ${parsedAtt.cleanText}`
+      : `📎 ${parsedAtt.attachment.name}`
   }
   return msg
 }
@@ -263,6 +281,12 @@ export function TripLiveChatPanel({
   })
   const [inputMessage, setInputMessage] = useState('')
   const [isSending, setIsSending] = useState(false)
+  const [pendingAttachment, setPendingAttachment] = useState<ChatAttachmentPayload | null>(null)
+  const [isPreparingAttachment, setIsPreparingAttachment] = useState(false)
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const [lightboxAttachment, setLightboxAttachment] = useState<ChatAttachmentPayload | null>(null)
+  const [isDraggingFile, setIsDraggingFile] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [isSocketConnected, setIsSocketConnected] = useState(false)
   const [isTyping, setIsTyping] = useState(false)
   const [otherUserTyping, setOtherUserTyping] = useState<string | null>(null)
@@ -1215,14 +1239,52 @@ export function TripLiveChatPanel({
     }
   }
 
+  const attachFileObject = useCallback(async (file?: File | null) => {
+    if (!file) return
+    setAttachmentError(null)
+    setIsPreparingAttachment(true)
+    const { attachment, error } = await prepareChatAttachmentFile(file)
+    setIsPreparingAttachment(false)
+    if (error || !attachment) {
+      setAttachmentError(error || 'Unable to attach file.')
+      return
+    }
+    setPendingAttachment(attachment)
+  }, [])
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    await attachFileObject(file)
+  }
+
+  const handleComposerPaste = async (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const items = e.clipboardData?.items
+    if (!items) return
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i]
+      if (item.kind === 'file') {
+        const file = item.getAsFile()
+        if (file) {
+          e.preventDefault()
+          await attachFileObject(file)
+          return
+        }
+      }
+    }
+  }
+
   const handleSendSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault()
     const text = inputMessage.trim()
-    if (!text || isSending) return
+    if ((!text && !pendingAttachment) || isSending || isPreparingAttachment) return
+    const outbound = encodeChatAttachmentMessage(pendingAttachment, text)
     setInputMessage('')
+    setPendingAttachment(null)
+    setAttachmentError(null)
     setIsTyping(false)
     setIsSending(true)
-    await persistAndSendMessage(text)
+    await persistAndSendMessage(outbound)
     setIsSending(false)
   }
 
@@ -1239,9 +1301,13 @@ export function TripLiveChatPanel({
       `Route: ${tripMeta.pickup} -> ${tripMeta.dropoff}`,
       `Exported At: ${new Date().toISOString()}`,
       `------------------------------------------------------------`,
-      ...messages.map(
-        (m) => `[${new Date(m.created_at).toISOString()}] ${m.sender} (${m.role}): ${m.message}`
-      ),
+      ...messages.map((m) => {
+        const parsed = parseChatAttachment(m.message)
+        const body = parsed.attachment
+          ? `[Attachment: ${parsed.attachment.name}] ${parsed.cleanText}`.trim()
+          : m.message
+        return `[${new Date(m.created_at).toISOString()}] ${m.sender} (${m.role}): ${body}`
+      }),
     ]
     const blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' })
     const url = URL.createObjectURL(blob)
@@ -1254,9 +1320,22 @@ export function TripLiveChatPanel({
 
   return (
     <div
-      className={`bg-card border border-border/70 rounded-3xl shadow-sm flex overflow-hidden ${
-        compact ? 'flex-col h-[540px]' : 'flex-col lg:flex-row lg:h-[670px]'
-      }`}
+      onDragOver={(e) => {
+        e.preventDefault()
+        if (!isDraggingFile) setIsDraggingFile(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setIsDraggingFile(false)
+        const file = e.dataTransfer?.files?.[0]
+        if (file) void attachFileObject(file)
+      }}
+      className={`bg-card border rounded-3xl shadow-sm flex overflow-hidden relative ${
+        isDraggingFile ? 'border-emerald-500 ring-2 ring-emerald-500/25' : 'border-border/70'
+      } ${compact ? 'flex-col h-[540px]' : 'flex-col lg:flex-row lg:h-[670px]'}`}
     >
       {/* ── LEFT PANE: CLEAR 2-CHANNEL SELECTOR ON THE SAME PAGE (CLIENT FULL VIEW) ── */}
       {portal === 'client' && !compact && (
@@ -1583,10 +1662,11 @@ export function TripLiveChatPanel({
               }
 
               const isMe = m.isMe
+              const { attachment: parsedAttachment, cleanText: displayMessage } = parseChatAttachment(m.message)
               const hasRedaction =
-                m.message.includes('[REDACTED_PHONE]') ||
-                m.message.includes('[REDACTED_CARD]') ||
-                m.message.includes('[REDACTED_EMAIL]')
+                displayMessage.includes('[REDACTED_PHONE]') ||
+                displayMessage.includes('[REDACTED_CARD]') ||
+                displayMessage.includes('[REDACTED_EMAIL]')
 
               return (
                 <div
@@ -1628,7 +1708,57 @@ export function TripLiveChatPanel({
                         : 'bg-card border border-border text-foreground rounded-tl-xs'
                     }`}
                   >
-                    <p>{m.message}</p>
+                    {parsedAttachment?.dataUrl && (
+                      parsedAttachment.isImage ? (
+                        <div className="mb-2">
+                          <button
+                            type="button"
+                            onClick={() => setLightboxAttachment(parsedAttachment)}
+                            className="block text-left group cursor-pointer"
+                          >
+                            <img
+                              src={parsedAttachment.dataUrl}
+                              alt={parsedAttachment.name}
+                              className="max-w-[260px] max-h-[190px] rounded-xl object-cover border border-white/20 shadow-xs group-hover:opacity-95 transition-opacity"
+                            />
+                          </button>
+                          <div className="flex items-center justify-between gap-2 mt-1 text-[10px] opacity-85">
+                            <span className="truncate max-w-[180px]">{parsedAttachment.name}</span>
+                            <a
+                              href={parsedAttachment.dataUrl}
+                              download={parsedAttachment.name || 'image.jpg'}
+                              className="underline font-semibold shrink-0"
+                            >
+                              Download
+                            </a>
+                          </div>
+                        </div>
+                      ) : (
+                        <a
+                          href={parsedAttachment.dataUrl}
+                          download={parsedAttachment.name || 'attachment'}
+                          className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl mb-2 border text-[11px] font-semibold transition-colors ${
+                            isMe
+                              ? 'bg-white/15 hover:bg-white/25 border-white/25 text-white'
+                              : 'bg-muted/70 hover:bg-muted border-border text-foreground'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText className="w-4 h-4 shrink-0" />
+                            <div className="min-w-0">
+                              <p className="truncate">{parsedAttachment.name}</p>
+                              {parsedAttachment.size ? (
+                                <p className="text-[9px] opacity-75 font-mono">
+                                  {formatAttachmentSize(parsedAttachment.size)}
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+                          <Download className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                        </a>
+                      )
+                    )}
+                    {displayMessage ? <p>{displayMessage}</p> : null}
 
                     {hasRedaction && (
                       <div
@@ -1687,8 +1817,92 @@ export function TripLiveChatPanel({
         </div>
 
         {/* Composer Bar */}
-        <div className="p-3 md:p-4 bg-card border-t border-border/60">
-          <form onSubmit={handleSendSubmit} className="flex items-center gap-2">
+        <div className="p-3 md:p-4 bg-card border-t border-border/60 space-y-2">
+          {attachmentError && (
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-600 dark:text-rose-400 font-medium">
+              <span>{attachmentError}</span>
+              <button
+                type="button"
+                onClick={() => setAttachmentError(null)}
+                className="hover:opacity-75 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {pendingAttachment && (
+            <div
+              className={`flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border ${
+                isSupportMode
+                  ? 'bg-blue-500/10 border-blue-500/30'
+                  : 'bg-emerald-500/10 border-emerald-500/30'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {pendingAttachment.isImage ? (
+                  <img
+                    src={pendingAttachment.dataUrl}
+                    alt={pendingAttachment.name}
+                    className="w-10 h-10 rounded-lg object-cover border border-border shrink-0"
+                  />
+                ) : (
+                  <div
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                      isSupportMode
+                        ? 'bg-blue-600/15 text-blue-700 dark:text-blue-300'
+                        : 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    <FileText className="w-4 h-4" />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-foreground truncate">{pendingAttachment.name}</p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {pendingAttachment.isImage ? 'Image ready to send' : 'Document ready to send'}
+                    {pendingAttachment.size ? ` • ${formatAttachmentSize(pendingAttachment.size)}` : ''}
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                onClick={() => setPendingAttachment(null)}
+                className="h-7 w-7 rounded-lg text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+                title="Remove attachment"
+              >
+                <X className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          )}
+
+          <form onSubmit={handleSendSubmit} className="flex items-center gap-1.5 sm:gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={CHAT_FILE_ACCEPT}
+              onChange={handleFileInputChange}
+              className="hidden"
+            />
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={isPreparingAttachment || isSending}
+              title="Attach Image, Screenshot, PDF, or Document"
+              className="rounded-xl w-9 h-9 shrink-0 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              {isPreparingAttachment ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Paperclip className="w-4 h-4" />
+              )}
+            </Button>
+
             <Button
               type="button"
               variant="ghost"
@@ -1704,17 +1918,20 @@ export function TripLiveChatPanel({
               type="text"
               value={inputMessage}
               onChange={handleInputChange}
+              onPaste={handleComposerPaste}
               placeholder={
-                isSupportMode
-                  ? `Message TransHola 1-on-1 Support • Trip #${tripMeta.bookingRef}...`
-                  : `Message Chauffeur & Trip Dispatch • Trip #${tripMeta.bookingRef}...`
+                pendingAttachment
+                  ? 'Add an optional caption or press Send...'
+                  : isSupportMode
+                  ? `Message TransHola 1-on-1 Support • Attach or paste files...`
+                  : `Message Chauffeur & Trip Dispatch • Attach or paste files...`
               }
               className="flex-1 text-xs rounded-xl bg-background border-border/70 h-10 px-3.5"
             />
 
             <Button
               type="submit"
-              disabled={!inputMessage.trim() || isSending}
+              disabled={(!inputMessage.trim() && !pendingAttachment) || isSending || isPreparingAttachment}
               className={`text-white rounded-xl h-10 px-4 font-semibold text-xs shrink-0 shadow-sm flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer ${
                 isSupportMode
                   ? 'bg-blue-600 hover:bg-blue-700'
@@ -1726,6 +1943,49 @@ export function TripLiveChatPanel({
             </Button>
           </form>
         </div>
+
+        {/* Fullscreen Image Attachment Lightbox */}
+        {lightboxAttachment && (
+          <div
+            onClick={() => setLightboxAttachment(null)}
+            className="fixed inset-0 z-[2000] bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-w-4xl max-h-[90vh] bg-card rounded-2xl border border-border p-3 shadow-2xl flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between gap-4 px-1">
+                <span className="text-xs font-bold text-foreground truncate">
+                  {lightboxAttachment.name}
+                </span>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={lightboxAttachment.dataUrl}
+                    download={lightboxAttachment.name || 'attachment.jpg'}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download
+                  </a>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => setLightboxAttachment(null)}
+                    className="h-7 w-7 rounded-lg"
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+              <img
+                src={lightboxAttachment.dataUrl}
+                alt={lightboxAttachment.name}
+                className="max-h-[80vh] w-auto object-contain rounded-xl"
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       {/* WebRTC VoIP HD Voice Overlay */}
