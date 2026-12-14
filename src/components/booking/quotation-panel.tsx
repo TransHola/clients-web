@@ -330,22 +330,31 @@ export function resolveFleetImageUrl(typeOrIcon?: string, seats?: number): strin
 
 function getVehicleProfileMeta(typeOrIcon?: string, seats?: number) {
   const cap = Number(seats || 14)
-  if (cap >= 70) {
-    return { bagsPerUnit: 75, co2PerPaxKm: 13.8, minHours: 5, amenities: 'Upper Deck Lounge · Restroom · Wi-Fi · Luggage Bays' }
+  if (cap >= 75) {
+    return { bagsPerUnit: 75, vehicleCo2GramsPerKm: 920, co2PerPaxKm: 11.4, minHours: 5, amenities: 'Upper Deck Lounge · Restroom · Wi-Fi · Luggage Bays' }
   }
   if (cap >= 45) {
-    return { bagsPerUnit: 50, co2PerPaxKm: 15.0, minHours: 5, amenities: 'Restroom · Wi-Fi · Underfloor Bays · Reclining' }
+    return { bagsPerUnit: 50, vehicleCo2GramsPerKm: 720, co2PerPaxKm: 12.9, minHours: 5, amenities: 'Restroom · Wi-Fi · Underfloor Bays · Reclining' }
   }
-  if (cap >= 30) {
-    return { bagsPerUnit: 30, co2PerPaxKm: 15.8, minHours: 5, amenities: 'Leather Reclining · Wi-Fi & USB-C · Luggage Bay' }
+  if (cap >= 35) {
+    return { bagsPerUnit: 36, vehicleCo2GramsPerKm: 635, co2PerPaxKm: 17.6, minHours: 5, amenities: 'Leather Reclining · Wi-Fi & USB-C · Luggage Bay' }
+  }
+  if (cap >= 27) {
+    return { bagsPerUnit: 30, vehicleCo2GramsPerKm: 565, co2PerPaxKm: 17.1, minHours: 5, amenities: 'Leather Reclining · Wi-Fi & USB-C · Luggage Bay' }
   }
   if (cap >= 18) {
-    return { bagsPerUnit: 20, co2PerPaxKm: 16.8, minHours: 4, amenities: 'Climate Control · Wi-Fi · Overhead & Rear Storage' }
+    return { bagsPerUnit: 20, vehicleCo2GramsPerKm: 445, co2PerPaxKm: 18.5, minHours: 4, amenities: 'Climate Control · Wi-Fi · Overhead & Rear Storage' }
   }
   if (cap >= 10) {
-    return { bagsPerUnit: 12, co2PerPaxKm: 19.4, minHours: 4, amenities: 'Executive Captain Seats · Wi-Fi · Chauffeur' }
+    return { bagsPerUnit: 12, vehicleCo2GramsPerKm: 285, co2PerPaxKm: 20.4, minHours: 4, amenities: 'Executive Captain Seats · Wi-Fi · Chauffeur' }
   }
-  return { bagsPerUnit: Math.max(4, cap - 1), co2PerPaxKm: 26.5, minHours: 3, amenities: 'VIP Leather Interior · Bottled Water · Chauffeur' }
+  if (cap >= 7) {
+    return { bagsPerUnit: Math.max(5, cap - 1), vehicleCo2GramsPerKm: 215, co2PerPaxKm: 26.9, minHours: 3, amenities: 'VIP Leather Interior · Bottled Water · Chauffeur' }
+  }
+  if (cap >= 5) {
+    return { bagsPerUnit: 5, vehicleCo2GramsPerKm: 210, co2PerPaxKm: 35.0, minHours: 3, amenities: 'VIP Leather Interior · Bottled Water · Chauffeur' }
+  }
+  return { bagsPerUnit: 3, vehicleCo2GramsPerKm: 148, co2PerPaxKm: 37.0, minHours: 3, amenities: 'VIP Leather Interior · Bottled Water · Chauffeur' }
 }
 
 function enrichOptionWithRateBreakdown(opt: any, ctx: {
@@ -385,16 +394,16 @@ function enrichOptionWithRateBreakdown(opt: any, ctx: {
   const currLabel = (ctx.currencySymbol || ctx.currency || 'AED').trim()
 
   let totalBags = 0
-  let weightedCo2 = 0
+  let totalFleetCo2PerKm = 0
   let totalSeatSum = 0
 
   const enrichedVehicles = rawVehicles.map((v: any, idx: number) => {
     const count = Math.max(1, Number(v.count || 1))
-    const seats = Math.max(4, Number(v.seats || 14))
+    const seats = Math.max(3, Number(v.seats || 14))
     const meta = getVehicleProfileMeta(v.iconName || v.type, seats)
     totalBags += count * meta.bagsPerUnit
     totalSeatSum += count * seats
-    weightedCo2 += (count * seats) * meta.co2PerPaxKm
+    totalFleetCo2PerKm += count * meta.vehicleCo2GramsPerKm
 
     // Authoritative SuperAdmin Go Rate Engine path: preserve 100% of real lineItems, debugLog, and prices!
     if (Array.isArray(v.lineItems) && v.lineItems.length > 0) {
@@ -508,7 +517,11 @@ function enrichOptionWithRateBreakdown(opt: any, ctx: {
   })
 
   const finalTotalSeats = Number(opt.totalSeats || totalSeatSum || ctx.passengers)
-  const avgCo2 = totalSeatSum > 0 ? +(weightedCo2 / totalSeatSum).toFixed(1) : 15.5
+  // True physical DEFRA/EEA carbon intensity: total fleet g CO2/km divided by actual passengers carried (or seat wave capacity in Shuttle mode)
+  const denomPax = isShuttle ? Math.max(1, totalSeatSum) : Math.max(1, Number(ctx.passengers) || 1)
+  const avgCo2 = Number(opt.co2GramsPerPaxKm) > 0
+    ? +Number(opt.co2GramsPerPaxKm).toFixed(1)
+    : +(totalFleetCo2PerKm / denomPax).toFixed(1)
   const primaryAmenities = enrichedVehicles.length > 1
     ? `${enrichedVehicles.map((v: any) => v.type).join(' + ')} · ${enrichedVehicles.reduce((s: number, v: any) => s + v.count, 0)} Chauffeurs`
     : enrichedVehicles[0]?.amenities || 'Verified Executive Charter Fleet'
@@ -817,9 +830,10 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
                       price: mixPrice,
                       eta: localIsServed ? 'Synchronized Shuttle Fleet' : 'Estimated Rate · Unserved Area',
                       isRecommended: false,
-                      isMixedService: true,
-                      tag: !localIsServed ? 'Estimated Split Fleet' : 'Mixed Shuttle Fleet',
-                      serviceCategory: 'Mixed Services',
+                      isMixedService: false,
+                      isShuttleSplit: true,
+                      tag: !localIsServed ? 'Estimated Split Fleet' : 'Split Shuttle Fleet',
+                      serviceCategory: 'Split Shuttle Fleet',
                       currency: fallbackCurrency,
                       currencySymbol: fallbackSymbol,
                       daysCount: numDays,
@@ -836,23 +850,42 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
             return { fallbackList, fallbackCurrency, fallbackSymbol, localIsServed };
           }
 
-          const uniformResults = OptimizationSolver.calculateUniformFleet(paxCount, catalogSpecs);
-          const mixedResult = paxCount > 14 ? OptimizationSolver.calculateEconomicalMixedFleet(paxCount, catalogSpecs) : null;
+          const rankedResults = OptimizationSolver.solveRecommendedFleet(paxCount, catalogSpecs);
 
-          const fallbackList: any[] = uniformResults.slice(0, 3).map((u, idx) => {
-            const unit = u.fleet[0];
-            const spec = catalogSpecs.find(s => s.id === unit.vehicle.id) || catalogSpecs[0];
-            const calcPrice = Math.round(u.totalCostIndex);
+          const fallbackList: any[] = rankedResults.map((r, idx) => {
+            const calcPrice = Math.round(r.totalCostIndex * 100) / 100;
+            const isSingleType = r.fleet.length === 1;
+            const firstUnit = r.fleet[0];
+            const firstSpec = catalogSpecs.find(s => s.id === firstUnit.vehicle.id) || catalogSpecs[0];
+            const label = isSingleType
+              ? (firstUnit.quantity > 1 ? `${firstUnit.quantity} × ${firstSpec.name}` : firstSpec.name)
+              : r.fleet.map(f => `${f.quantity} × ${f.vehicle.name}`).join(' + ');
+
             return {
-              id: `local_${spec.id}_${unit.quantity}`,
-              label: unit.quantity > 1 ? `${unit.quantity}× ${spec.name}` : spec.name,
-              vehicles: [{ count: unit.quantity, type: spec.name, seats: spec.capacity, iconName: spec.iconName }],
-              totalSeats: u.totalCapacity,
+              id: `local_${r.fleet.map(f => `${f.quantity}x_${f.vehicle.id}`).join('_')}`,
+              label,
+              vehicles: r.fleet.map(f => {
+                const sp = catalogSpecs.find(s => s.id === f.vehicle.id) || firstSpec;
+                return {
+                  count: f.quantity,
+                  type: sp.name,
+                  seats: sp.capacity,
+                  iconName: sp.iconName,
+                  price: Math.round(sp.baseCostIndex * f.quantity * 100) / 100,
+                };
+              }),
+              totalSeats: r.totalCapacity,
+              totalLuggage: r.totalLuggage,
+              vehicleCount: r.totalVehicles,
+              co2GramsPerPaxKm: r.co2PerPaxKm,
+              optimizationScore: r.score,
               price: calcPrice,
               eta: localIsServed ? 'Guaranteed Availability' : 'Estimated Rate · Unserved Area',
               isRecommended: idx === 0,
-              tag: !localIsServed ? 'Estimated Rate' : (u.badgeText || (idx === 0 ? 'Best Price & Lowest CO₂' : idx === 1 ? 'Extra Comfort' : 'High Capacity')),
-              serviceCategory: spec.cat,
+              isMixedService: false,
+              isCrossDomainMix: false,
+              tag: !localIsServed ? 'Estimated Rate' : (r.badgeText || (idx === 0 ? 'Best Value' : 'Verified Fleet')),
+              serviceCategory: firstSpec.cat,
               currency: fallbackCurrency,
               currencySymbol: fallbackSymbol,
               daysCount: numDays,
@@ -860,31 +893,6 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
               isServedArea: localIsServed,
             };
           });
-
-          if (mixedResult && mixedResult.fleet.length > 1) {
-            const calcPrice = Math.round(mixedResult.totalCostIndex);
-            fallbackList.push({
-              id: `local_mixed_${paxCount}`,
-              label: mixedResult.fleet.map(f => `${f.quantity}× ${f.vehicle.name}`).join(' + '),
-              vehicles: mixedResult.fleet.map(f => ({
-                count: f.quantity,
-                type: f.vehicle.name,
-                seats: f.vehicle.capacity,
-                iconName: f.vehicle.capacity >= 36 ? 'coach' : f.vehicle.capacity >= 20 ? 'minibus' : 'van'
-              })),
-              totalSeats: mixedResult.totalCapacity,
-              price: calcPrice,
-              eta: localIsServed ? 'Synchronized Fleet' : 'Estimated Rate · Unserved Area',
-              isRecommended: false,
-              tag: !localIsServed ? 'Estimated Split Fleet' : 'Optimal Split Fleet',
-              serviceCategory: 'Mixed Services',
-              currency: fallbackCurrency,
-              currencySymbol: fallbackSymbol,
-              daysCount: numDays,
-              isEstimatedRate: !localIsServed,
-              isServedArea: localIsServed,
-            });
-          }
 
           return { fallbackList, fallbackCurrency, fallbackSymbol, localIsServed };
         };
@@ -1212,15 +1220,22 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
     return () => window.removeEventListener('scroll', handleScroll, true)
   }, [])
 
-  // Split options by mixed service vs single service
-  const singleServiceOptions = options.filter((o: any) => !o.isMixedService && (!Array.isArray(o.vehicles) || o.vehicles.length <= 1));
-  const mixedServiceOptions = options.filter((o: any) => o.isMixedService || (Array.isArray(o.vehicles) && o.vehicles.length > 1));
+  // Single-service fleet combinations (e.g. 1 × Charter Bus + 1 × Mini Coach within Bus Rentals)
+  // belong directly in Recommended Fleet — NEVER under "Mixed Services"!
+  // Only genuine cross-domain service mixes (isCrossDomainMix) or Shuttle multi-type splits use the secondary drawer.
+  const isShuttleMode = tripType === 'shuttle';
+  const primaryServiceOptions = options.filter((o: any) =>
+    isShuttleMode ? !Boolean(o.isShuttleSplit) : !Boolean(o.isCrossDomainMix)
+  );
+  const mixedServiceOptions = options.filter((o: any) =>
+    isShuttleMode ? Boolean(o.isShuttleSplit) : Boolean(o.isCrossDomainMix)
+  );
 
-  // In Shuttle mode, show ALL uniform per-type N-vehicle options directly; otherwise show top 4 AI-ranked choices
-  const shown = tripType === 'shuttle' ? singleServiceOptions : singleServiceOptions.slice(0, 4)
+  // In Shuttle mode, show ALL uniform per-type N-vehicle options directly; otherwise show top 4 Pareto-ranked choices
+  const shown = isShuttleMode ? primaryServiceOptions : primaryServiceOptions.slice(0, 4)
 
-  // Place any additional single-service choices into the Advanced Combinations drawer
-  const advancedOptions = tripType === 'shuttle' ? [] : singleServiceOptions.slice(4)
+  // Place additional single-service alternatives (#5..#8) cleanly into the Advanced Combinations drawer
+  const advancedOptions = isShuttleMode ? [] : primaryServiceOptions.slice(4)
 
   if (step === "payment" && selected) {
     return <PaymentPanel option={selected} bookingDetails={{ ...bookingDetails, isThirdParty, thirdPartyInfo: isThirdParty ? thirdPartyInfo : undefined }} currency={currency} onBack={() => setStep("select")} onConfirm={(id?: string) => { if(id) setBookingId(id); router.replace(`/booking-success/${id || bookingDetails?.ref || 'TRN-PENDING'}`) }} isThirdParty={isThirdParty} setIsThirdParty={setIsThirdParty} thirdPartyInfo={thirdPartyInfo} setThirdPartyInfo={setThirdPartyInfo} />

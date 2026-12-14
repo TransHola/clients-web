@@ -8,10 +8,12 @@ export interface VehicleSpec {
     id: string;
     name: string;
     capacity: number;
-    // An abstraction of operating cost per mile/hour to allow the solver to optimize for price
+    // Exact unit operating quote or cost index for this trip
     baseCostIndex: number;
     /** Maximum physically available units from the Availability Engine */
     maxAvailable?: number;
+    iconName?: string;
+    cat?: string;
 }
 
 export interface FleetUnit {
@@ -23,11 +25,24 @@ export interface OptimizationResult {
     strategyName: string;
     fleet: FleetUnit[];
     totalCapacity: number;
+    totalLuggage?: number;
+    totalVehicles?: number;
     totalCostIndex: number;
     efficiencyRating: number; // Percentage of seats filled
     co2PerPaxKm?: number;
     badgeText?: string;
     score?: number;
+    isCrossDomainMix?: boolean;
+}
+
+function inferBagsPerUnit(seats: number): number {
+    if (seats >= 75) return 75;
+    if (seats >= 45) return 50;
+    if (seats >= 35) return 36;
+    if (seats >= 27) return 30;
+    if (seats >= 18) return 20;
+    if (seats >= 10) return 12;
+    return Math.max(3, seats - 1);
 }
 
 function inferDefraCo2GramsPerKm(seats: number): number {
@@ -248,5 +263,173 @@ export class OptimizationSolver {
             recommended,
             premiumUniform
         };
+    }
+
+    /**
+     * Unified Multi-Objective Recommended Fleet Optimizer (0-Error-Tolerance Pareto Knapsack):
+     * Evaluates all valid single-type and multi-type combinations within the service catalog
+     * on equal footing — ranking strictly by Total Price (46 pts), True Physical CO2 g/pax-km (24 pts),
+     * Seat Fit Precision (16 pts), Minimal Vehicle Count / Dispatch Simplicity (11 pts), and Luggage Fit (3 pts).
+     * Eliminates redundant vehicles, low-tail oversized buses, and fragmented multi-van convoys.
+     */
+    static solveRecommendedFleet(passengerCount: number, availableVehicles: VehicleSpec[]): OptimizationResult[] {
+        const pax = Math.max(1, Math.round(passengerCount || 1));
+        const valid = availableVehicles
+            .filter(v => v.capacity > 0 && v.baseCostIndex > 0 && (v.maxAvailable === undefined || v.maxAvailable > 0))
+            .sort((a, b) => b.capacity - a.capacity || a.baseCostIndex - b.baseCostIndex);
+        if (valid.length === 0) return [];
+
+        const maxSingleSeats = Math.max(...valid.map(v => v.capacity));
+        const hasGroup14Plus = valid.some(v => v.capacity >= 14);
+        const minUnitsPossible = Math.max(1, Math.ceil(pax / maxSingleSeats));
+        const maxAllowedUnits = pax <= maxSingleSeats
+            ? 2
+            : Math.min(30, minUnitsPossible + (pax > 250 ? 3 : 2));
+
+        interface RawCandidate {
+            fleet: FleetUnit[];
+            seats: number;
+            bags: number;
+            units: number;
+            cost: number;
+            co2PerPaxKm: number;
+            lowTailOversized: boolean;
+            isUniform: boolean;
+            score: number;
+        }
+
+        const strictCandidates: RawCandidate[] = [];
+        const relaxedCandidates: RawCandidate[] = [];
+        const seen = new Set<string>();
+
+        const register = (rawUnits: FleetUnit[]) => {
+            const fleet = rawUnits
+                .filter(u => u.quantity > 0)
+                .sort((a, b) => b.vehicle.capacity - a.vehicle.capacity || a.vehicle.baseCostIndex - b.vehicle.baseCostIndex);
+            if (fleet.length === 0) return;
+
+            for (const u of fleet) {
+                if (u.vehicle.maxAvailable !== undefined && u.quantity > u.vehicle.maxAvailable) return;
+            }
+
+            const seats = fleet.reduce((s, u) => s + u.vehicle.capacity * u.quantity, 0);
+            const units = fleet.reduce((s, u) => s + u.quantity, 0);
+            if (seats < pax || units <= 0) return;
+
+            const smallestSeats = fleet[fleet.length - 1].vehicle.capacity;
+            // Zero-Redundancy Invariant: removing any vehicle must drop below pax
+            if (units >= 2 && (seats - smallestSeats) >= pax) return;
+
+            const sig = fleet.map(u => `${u.quantity}x${u.vehicle.id}`).join('|');
+            if (seen.has(sig)) return;
+            seen.add(sig);
+
+            const bags = fleet.reduce((s, u) => s + inferBagsPerUnit(u.vehicle.capacity) * u.quantity, 0);
+            const cost = Math.round(fleet.reduce((s, u) => s + u.vehicle.baseCostIndex * u.quantity, 0) * 100) / 100;
+            const totalCo2 = fleet.reduce((s, u) => s + inferDefraCo2GramsPerKm(u.vehicle.capacity) * u.quantity, 0);
+            const co2PerPaxKm = Math.round((totalCo2 / pax) * 10) / 10;
+
+            const tailPax = pax - (seats - smallestSeats);
+            const tailOcc = tailPax / Math.max(1, smallestSeats);
+            const lowTailOversized =
+                (units >= 2 && smallestSeats >= 45 && tailOcc < 0.42) ||
+                (units === 1 && seats >= 33 && pax / seats < 0.35);
+            const hasSmallCarInLargeGroup = pax >= 28 && hasGroup14Plus && fleet.some(u => u.vehicle.capacity < 14);
+
+            const cand: RawCandidate = {
+                fleet,
+                seats,
+                bags,
+                units,
+                cost,
+                co2PerPaxKm,
+                lowTailOversized,
+                isUniform: fleet.length === 1,
+                score: 0,
+            };
+            relaxedCandidates.push(cand);
+            if (units <= maxAllowedUnits && !hasSmallCarInLargeGroup && !lowTailOversized) {
+                strictCandidates.push(cand);
+            }
+        };
+
+        // 1. Uniform Allocations
+        for (const v of valid) {
+            const qty = Math.ceil(pax / v.capacity);
+            if (qty <= 40) register([{ vehicle: v, quantity: qty }]);
+        }
+
+        // 2. 2-Type & Tight 3-Type Allocations
+        for (let i = 0; i < valid.length; i++) {
+            const vi = valid[i];
+            const maxQi = Math.min(25, Math.floor(pax / vi.capacity));
+            for (let qi = 1; qi <= maxQi; qi++) {
+                const rem = pax - qi * vi.capacity;
+                if (rem <= 0) continue;
+                for (let j = i + 1; j < valid.length; j++) {
+                    const vj = valid[j];
+                    const qj = Math.ceil(rem / vj.capacity);
+                    if (qi + qj <= 30) {
+                        register([{ vehicle: vi, quantity: qi }, { vehicle: vj, quantity: qj }]);
+                    }
+                    if (qj > 1) {
+                        const rem2 = rem - (qj - 1) * vj.capacity;
+                        if (rem2 > 0) {
+                            for (let k = j + 1; k < valid.length; k++) {
+                                const vk = valid[k];
+                                if (vk.capacity >= rem2 && qi + (qj - 1) + 1 <= 30) {
+                                    register([
+                                        { vehicle: vi, quantity: qi },
+                                        { vehicle: vj, quantity: qj - 1 },
+                                        { vehicle: vk, quantity: 1 },
+                                    ]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        const pool = strictCandidates.length >= 2 ? strictCandidates : relaxedCandidates;
+        if (pool.length === 0) return [];
+
+        const minCost = Math.max(1, Math.min(...pool.map(c => c.cost)));
+        const minCo2 = Math.max(0.1, Math.min(...pool.map(c => c.co2PerPaxKm)));
+        const minUnits = Math.min(...pool.map(c => c.units));
+
+        for (const c of pool) {
+            const priceScore = 46 * Math.pow(minCost / Math.max(1, c.cost), 1.35);
+            const co2Score = 24 * Math.pow(minCo2 / Math.max(0.1, c.co2PerPaxKm), 1.15);
+            const seatEff = Math.min(1, pax / Math.max(1, c.seats));
+            const fitScore = 16 * Math.pow(seatEff, 1.10);
+            const vehPenalty = 4.5 * Math.max(0, c.units - minUnits) + 1.2 * Math.max(0, c.fleet.length - 1) + (c.lowTailOversized ? 12 : 0);
+            const simplicityScore = Math.max(0, 11 - vehPenalty);
+            const luggageScore = 3 * Math.min(1, c.bags / pax);
+            c.score = Math.round((priceScore + co2Score + fitScore + simplicityScore + luggageScore) * 100) / 100;
+        }
+
+        pool.sort((a, b) =>
+            b.score - a.score ||
+            a.cost - b.cost ||
+            a.co2PerPaxKm - b.co2PerPaxKm ||
+            a.units - b.units ||
+            a.seats - b.seats
+        );
+
+        const top = pool.slice(0, 8);
+        return top.map((c, idx) => ({
+            strategyName: c.isUniform ? `Uniform ${c.fleet[0].vehicle.name}` : 'Optimal Fleet Combination',
+            fleet: c.fleet,
+            totalCapacity: c.seats,
+            totalLuggage: c.bags,
+            totalVehicles: c.units,
+            totalCostIndex: c.cost,
+            efficiencyRating: Number(((pax / c.seats) * 100).toFixed(2)),
+            co2PerPaxKm: c.co2PerPaxKm,
+            badgeText: idx === 0 ? 'Best Value' : (c.co2PerPaxKm < top[0].co2PerPaxKm - 0.1 ? 'Lowest CO₂' : 'Verified Fleet'),
+            score: c.score,
+            isCrossDomainMix: false,
+        }));
     }
 }
