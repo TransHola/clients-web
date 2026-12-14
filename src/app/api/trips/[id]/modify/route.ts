@@ -247,29 +247,53 @@ export async function GET(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
+    const refClause = booking.booking_ref ? `,metadata->>booking_ref.eq.${booking.booking_ref}` : ""
     const { data: auditRows } = await admin
       .from("audit_logs")
-      .select("id, action, actor, status, detail, metadata, created_at")
-      .or(`metadata->>booking_id.eq.${booking.id},metadata->>booking_ref.eq.${booking.booking_ref}`)
+      .select("id, action, actor, actor_name, platform, status, detail, metadata, details, created_at")
+      .or(`entity_id.eq.${booking.id},target_id.eq.${booking.id},metadata->>booking_id.eq.${booking.id},metadata->>id.eq.${booking.id}${refClause}`)
       .order("created_at", { ascending: false })
-      .limit(50)
+      .limit(80)
 
     const details = booking.booking_details || {}
     const modHistory = Array.isArray(details.modificationHistory) ? details.modificationHistory : []
+    const operatorChangeRequests = Array.isArray(details.operatorChangeRequests)
+      ? details.operatorChangeRequests
+      : []
 
-    // Sanitize audit metadata for client view (strip internal operatorPayout numbers)
+    // Sanitize audit metadata for client view (strip internal operatorPayout numbers, preserve exact actor & role!)
     const clientSafeLogs = (auditRows || []).map((row: any) => {
       const meta = row.metadata && typeof row.metadata === "object" ? { ...row.metadata } : {}
+      const detObj = row.details && typeof row.details === "object" ? row.details : {}
       if (meta.financial_impact) {
         const { operatorPayoutBefore, operatorPayoutAfter, ...publicFin } = meta.financial_impact
         meta.financial_impact = publicFin
       }
+      const actorName =
+        row.actor_name ||
+        meta.actor_name ||
+        row.actor ||
+        (row.platform === "superadmin" ? "TransHola SuperAdmin" : "System")
+      const actorRole =
+        meta.actor_role ||
+        (row.platform === "clients-web"
+          ? "Client"
+          : row.platform === "fleet-operators"
+            ? "Fleet Operator"
+            : row.platform === "superadmin"
+              ? "SuperAdmin"
+              : "System")
+
       return {
         id: row.id,
         action: row.action,
-        actor: row.actor || "System",
+        actor: actorName,
+        actorRole,
+        actorPortal: meta.actor_portal || row.platform || "system",
+        requestedBy: meta.requested_by || null,
+        decidedBy: meta.decided_by || null,
         status: row.status || "success",
-        detail: row.detail || "",
+        detail: row.detail || detObj.summary || "",
         metadata: meta,
         created_at: row.created_at,
       }
@@ -282,6 +306,7 @@ export async function GET(
         const { operatorPayoutBefore, operatorPayoutAfter, ...safeMod } = m || {}
         return safeMod
       }),
+      operatorChangeRequests,
       createdAt: booking.created_at,
       currency: booking.currency || details.currency || "AED",
       currentPrice: Number(booking.total_price ?? booking.price ?? 0),
@@ -921,8 +946,13 @@ export async function POST(
       .insert({
         action: "CLIENT_TRIP_MODIFIED",
         actor: actorName,
+        actor_name: actorName,
         user_id: resolved.user.id,
         country: countryCode,
+        platform: "clients-web",
+        entity_type: "bookings",
+        entity_id: booking.id,
+        target_id: booking.id,
         status: "success",
         detail: humanDetail,
         metadata: {
@@ -931,6 +961,7 @@ export async function POST(
           booking_ref: bookingRef,
           actor_name: actorName,
           actor_role: "Client",
+          actor_portal: "clients-web",
           platform: "clients-web",
           changes,
           financial_impact: {

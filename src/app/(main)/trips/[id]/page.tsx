@@ -250,7 +250,35 @@ export default function BookingDetailsProfile() {
    const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
    const [isCancellingTrip, setIsCancellingTrip] = useState(false);
    const [modificationHistory, setModificationHistory] = useState<any[]>([]);
+   const [operatorChangeRequests, setOperatorChangeRequests] = useState<any[]>([]);
+   const [decidingReqId, setDecidingReqId] = useState<string | null>(null);
+   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
    const autoEditHandledRef = useRef(false);
+
+   const handleDecideOperatorChange = async (requestId: string, decision: "accept" | "reject") => {
+      if (!booking?.id || decidingReqId) return;
+      setDecidingReqId(requestId);
+      try {
+         const { data: { session } } = await supabase.auth.getSession();
+         const headers: Record<string, string> = { "Content-Type": "application/json" };
+         if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
+         const res = await fetch(`/api/trips/${encodeURIComponent(booking.id)}/operator-changes`, {
+            method: "POST",
+            credentials: "include",
+            headers,
+            body: JSON.stringify({
+               requestId,
+               decision,
+               note: decisionNotes[requestId] || "",
+            }),
+         });
+         if (res.ok) {
+            await fetchBooking();
+         }
+      } catch {} finally {
+         setDecidingReqId(null);
+      }
+   };
 
    const isCancelledTrip = bookingStatus === "cancelled" || bookingStatus === "canceled";
    const isCompletedTrip = bookingStatus === "completed";
@@ -282,7 +310,7 @@ export default function BookingDetailsProfile() {
             setIsCancelModalOpen(false);
             fetchBooking();
          }
-      } catch {} finally {
+      } catch { } finally {
          setIsCancellingTrip(false);
       }
    };
@@ -361,7 +389,7 @@ export default function BookingDetailsProfile() {
             if (typeof window !== 'undefined') {
                try {
                   localStorage.setItem('transhola_recent_booking_refs', JSON.stringify(savedBookRefs.slice(0, 15)))
-               } catch {}
+               } catch { }
             }
          }
          const allRefs = [...savedBookRefs, ...savedQuoteRefs].join(',')
@@ -375,7 +403,7 @@ export default function BookingDetailsProfile() {
                data = json.record
             }
          }
-      } catch {}
+      } catch { }
 
       if (!data) {
          const direct = await supabase
@@ -406,7 +434,7 @@ export default function BookingDetailsProfile() {
                         : fallbackCompany);
                }
             }
-         } catch {}
+         } catch { }
 
          const details = (data.booking_details as any) || {};
          const resolvedCountryCode = String(data.country_code || details.countryCode || 'AE').toUpperCase();
@@ -415,12 +443,12 @@ export default function BookingDetailsProfile() {
             resolvedCountryCode === 'AE' || locText.includes('emirates') || locText.includes('abu dhabi') || locText.includes('dubai')
                ? 'United Arab Emirates'
                : resolvedCountryCode === 'MA'
-               ? 'Morocco'
-               : resolvedCountryCode === 'US'
-               ? 'United States'
-               : resolvedCountryCode === 'SA'
-               ? 'Saudi Arabia'
-               : 'Spain';
+                  ? 'Morocco'
+                  : resolvedCountryCode === 'US'
+                     ? 'United States'
+                     : resolvedCountryCode === 'SA'
+                        ? 'Saudi Arabia'
+                        : 'Spain';
          const resolvedRegionName =
             resolvedCountryName === 'United Arab Emirates'
                ? (locText.includes('abu dhabi') || locText.includes('auh') || locText.includes('reem') || locText.includes('yas') ? 'Abu Dhabi' : 'Dubai')
@@ -518,6 +546,11 @@ export default function BookingDetailsProfile() {
          if (Array.isArray(details.modificationHistory)) {
             setModificationHistory(details.modificationHistory);
          }
+         if (Array.isArray(details.operatorChangeRequests)) {
+            setOperatorChangeRequests(details.operatorChangeRequests);
+         } else {
+            setOperatorChangeRequests([]);
+         }
          const resolvedLifecycle = resolveBookingLifecycleState(data, details, Date.now());
          setBookingStatus(resolvedLifecycle.effectiveDbStatus || 'confirmed');
          if (details?.legalAcceptance?.status === 'signed') {
@@ -537,6 +570,9 @@ export default function BookingDetailsProfile() {
                   if (Array.isArray(histJson.modificationHistory)) {
                      setModificationHistory(histJson.modificationHistory);
                   }
+                  if (Array.isArray(histJson.operatorChangeRequests)) {
+                     setOperatorChangeRequests(histJson.operatorChangeRequests);
+                  }
                   if (Array.isArray(histJson.auditLogs) && histJson.auditLogs.length > 0) {
                      serverLogsLoaded = true;
                      setBookingLogs(
@@ -546,6 +582,9 @@ export default function BookingDetailsProfile() {
                               id: log.id,
                               timestamp: log.created_at,
                               actor: log.actor || 'System',
+                              actorRole: log.actorRole || log.metadata?.actor_role || 'System',
+                              requestedBy: log.requestedBy || log.metadata?.requested_by || null,
+                              decidedBy: log.decidedBy || log.metadata?.decided_by || null,
                               action: log.action,
                               detail: log.detail || '',
                               metadata: log.metadata || {},
@@ -554,7 +593,7 @@ export default function BookingDetailsProfile() {
                   }
                }
             }
-         } catch {}
+         } catch { }
 
          if (!serverLogsLoaded) {
             const { data: logsData } = await supabase
@@ -712,19 +751,18 @@ export default function BookingDetailsProfile() {
 
                               {/* Status Pill */}
                               <div className="flex items-center gap-2">
-                                 <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border shadow-2xs ${
-                                    bookingStatus === 'completed'
-                                       ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
-                                       : bookingStatus === 'cancelled' || bookingStatus === 'no_show'
+                                 <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border shadow-2xs ${bookingStatus === 'completed'
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
+                                    : bookingStatus === 'cancelled' || bookingStatus === 'no_show'
                                        ? 'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
                                        : bookingStatus === 'in_progress'
-                                       ? 'bg-blue-50 text-blue-700 border-blue-200/80 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800'
-                                       : bookingStatus === 'en_route' || bookingStatus === 'arrived'
-                                       ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800'
-                                       : bookingStatus === 'delayed' || bookingStatus === 'on_hold'
-                                       ? 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800'
-                                       : 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
-                                 }`}>
+                                          ? 'bg-blue-50 text-blue-700 border-blue-200/80 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800'
+                                          : bookingStatus === 'en_route' || bookingStatus === 'arrived'
+                                             ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800'
+                                             : bookingStatus === 'delayed' || bookingStatus === 'on_hold'
+                                                ? 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800'
+                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
+                                    }`}>
                                     <span className={`h-2 w-2 rounded-full ${bookingStatus === 'cancelled' || bookingStatus === 'no_show' ? 'bg-rose-500' : bookingStatus === 'delayed' || bookingStatus === 'on_hold' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500 animate-pulse'}`} />
                                     {booking.customStatusLabel || bookingStatus.replace('_', ' ')}
                                  </span>
@@ -752,13 +790,12 @@ export default function BookingDetailsProfile() {
                               <span className="text-3xl font-black text-foreground tracking-tight">
                                  {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(booking.price)}
                               </span>
-                              <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${
-                                 isCancelledTrip
-                                    ? "text-rose-700 bg-rose-50 border-rose-200 dark:text-rose-400 dark:bg-rose-950/40 dark:border-rose-800"
-                                    : isMissedOrNoShow
+                              <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${isCancelledTrip
+                                 ? "text-rose-700 bg-rose-50 border-rose-200 dark:text-rose-400 dark:bg-rose-950/40 dark:border-rose-800"
+                                 : isMissedOrNoShow
                                     ? "text-amber-700 bg-amber-50 border-amber-200 dark:text-amber-400 dark:bg-amber-950/40 dark:border-amber-800"
                                     : "text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800"
-                              }`}>
+                                 }`}>
                                  {isCancelledTrip ? "Cancelled" : isCompletedTrip ? "Completed • Paid" : isMissedOrNoShow ? "Schedule Elapsed" : "Paid in Full"}
                               </span>
                            </div>
@@ -831,29 +868,27 @@ export default function BookingDetailsProfile() {
                   </div>
 
                   {/* Dynamic Lifecycle Eligibility & Manage Booking Scenario Banner */}
-                  <div className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                     isCancelledTrip
-                        ? "bg-rose-50/80 border-rose-200 text-rose-900"
-                        : isMissedOrNoShow
+                  <div className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isCancelledTrip
+                     ? "bg-rose-50/80 border-rose-200 text-rose-900"
+                     : isMissedOrNoShow
                         ? "bg-amber-50/90 border-amber-200 text-amber-950"
                         : isCompletedTrip
-                        ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
-                        : isActiveInMotion
-                        ? "bg-indigo-50/80 border-indigo-200 text-indigo-950"
-                        : "bg-blue-50/70 border-blue-200/80 text-slate-900"
-                  }`}>
+                           ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                           : isActiveInMotion
+                              ? "bg-indigo-50/80 border-indigo-200 text-indigo-950"
+                              : "bg-blue-50/70 border-blue-200/80 text-slate-900"
+                     }`}>
                      <div className="flex items-start sm:items-center gap-3">
-                        <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${
-                           isCancelledTrip
-                              ? "bg-rose-600 text-white"
-                              : isMissedOrNoShow
+                        <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${isCancelledTrip
+                           ? "bg-rose-600 text-white"
+                           : isMissedOrNoShow
                               ? "bg-amber-500 text-white"
                               : isCompletedTrip
-                              ? "bg-emerald-600 text-white"
-                              : isActiveInMotion
-                              ? "bg-indigo-600 text-white"
-                              : "bg-blue-600 text-white"
-                        }`}>
+                                 ? "bg-emerald-600 text-white"
+                                 : isActiveInMotion
+                                    ? "bg-indigo-600 text-white"
+                                    : "bg-blue-600 text-white"
+                           }`}>
                            {isCancelledTrip || isMissedOrNoShow ? (
                               <AlertTriangle className="h-4 w-4" />
                            ) : isCompletedTrip ? (
@@ -1016,13 +1051,12 @@ export default function BookingDetailsProfile() {
                            },
                         ].map((item) => (
                            <div key={item.step} className="flex items-center gap-3 p-2.5 rounded-2xl bg-muted/30 border border-border/50">
-                              <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-black transition-all ${
-                                 item.done
-                                    ? 'bg-emerald-500 text-white shadow-xs shadow-emerald-500/20'
-                                    : item.current
+                              <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-black transition-all ${item.done
+                                 ? 'bg-emerald-500 text-white shadow-xs shadow-emerald-500/20'
+                                 : item.current
                                     ? 'bg-primary text-primary-foreground animate-pulse'
                                     : 'bg-muted text-muted-foreground border border-border/60'
-                              }`}>
+                                 }`}>
                                  {item.done ? <Check className="h-4 w-4" /> : item.step}
                               </div>
                               <div className="min-w-0">
@@ -1034,6 +1068,115 @@ export default function BookingDetailsProfile() {
                      </div>
                   </div>
                </div>
+
+               {/* PENDING OPERATOR CHANGE APPROVAL GATE (CLIENT OR SUPERADMIN MUST ACCEPT) */}
+               {operatorChangeRequests.some((r: any) => r.state === "pending") && (
+                  <div className="rounded-3xl border-2 border-amber-300 bg-amber-50/90 p-5 sm:p-6 shadow-sm space-y-4">
+                     <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                           <div className="h-9 w-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                              <AlertTriangle className="h-4 w-4" />
+                           </div>
+                           <div>
+                              <h3 className="text-sm sm:text-base font-black text-amber-950">
+                                 Approval Required: Operating Partner Proposed a Trip Change
+                              </h3>
+                              <p className="text-xs text-amber-800">
+                                 Operator updates never take effect automatically — review the proposed change below to accept or decline.
+                              </p>
+                           </div>
+                        </div>
+                        <Badge className="bg-amber-600 text-white font-black text-[10px]">
+                           {operatorChangeRequests.filter((r: any) => r.state === "pending").length} PENDING DECISION
+                        </Badge>
+                     </div>
+
+                     <div className="space-y-3">
+                        {operatorChangeRequests
+                           .filter((r: any) => r.state === "pending")
+                           .map((req: any) => (
+                              <div
+                                 key={req.id}
+                                 className="rounded-2xl border border-amber-200 bg-white p-4 space-y-3 shadow-2xs"
+                              >
+                                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                       <Badge variant="outline" className="border-indigo-200 bg-indigo-50 text-indigo-800 font-black text-[10px]">
+                                          FLEET OPERATOR PROPOSAL
+                                       </Badge>
+                                       <span className="font-black text-slate-900">
+                                          Requested by {req.requestedBy?.companyName || req.requestedBy?.displayActor || "Operating Partner"}
+                                       </span>
+                                    </div>
+                                    <span className="text-[11px] font-mono text-slate-500">
+                                       {req.createdAt ? new Date(req.createdAt).toLocaleString() : ""}
+                                    </span>
+                                 </div>
+
+                                 {Array.isArray(req.changes) && req.changes.length > 0 && (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                       {req.changes.map((ch: any, idx: number) => (
+                                          <div key={`${ch.field}-${idx}`} className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+                                             <span className="text-[9.5px] font-black uppercase tracking-wider text-slate-400 block">
+                                                {ch.label}
+                                             </span>
+                                             <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                                <span className="line-through text-slate-400">{ch.before}</span>
+                                                <ArrowRight className="w-3 h-3 text-amber-600 shrink-0" />
+                                                <strong className="text-slate-950">{ch.after}</strong>
+                                             </div>
+                                          </div>
+                                       ))}
+                                    </div>
+                                 )}
+
+                                 {req.reason && (
+                                    <p className="text-xs text-slate-600 italic">
+                                       Operator Note: &ldquo;{req.reason}&rdquo;
+                                    </p>
+                                 )}
+
+                                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
+                                    <Input
+                                       value={decisionNotes[req.id] || ""}
+                                       onChange={(e) =>
+                                          setDecisionNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                                       }
+                                       placeholder="Optional note (recorded in Job Audit Log)..."
+                                       className="h-9 text-xs rounded-xl flex-1"
+                                    />
+                                    <div className="flex items-center gap-2 justify-end shrink-0">
+                                       <Button
+                                          type="button"
+                                          variant="outline"
+                                          size="sm"
+                                          disabled={decidingReqId === req.id}
+                                          onClick={() => handleDecideOperatorChange(req.id, "reject")}
+                                          className="h-9 rounded-xl font-bold text-xs border-rose-200 text-rose-700 hover:bg-rose-50 gap-1 cursor-pointer"
+                                       >
+                                          <X className="h-3.5 w-3.5" /> Decline Change
+                                       </Button>
+                                       <Button
+                                          type="button"
+                                          size="sm"
+                                          disabled={decidingReqId === req.id}
+                                          onClick={() => handleDecideOperatorChange(req.id, "accept")}
+                                          className="h-9 rounded-xl font-black text-xs bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5 cursor-pointer"
+                                       >
+                                          {decidingReqId === req.id ? (
+                                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                          ) : (
+                                             <CheckCircle2 className="h-3.5 w-3.5" />
+                                          )}
+                                          Accept &amp; Apply Change
+                                       </Button>
+                                    </div>
+                                 </div>
+                              </div>
+                           ))}
+                     </div>
+                  </div>
+               )}
 
                {/* 2. MODERN TABS NAVIGATION */}
                <Tabs defaultValue="overview" value={activeTab} onValueChange={setActiveTab} className="w-full flex-col space-y-6">
@@ -1093,10 +1236,10 @@ export default function BookingDetailsProfile() {
                            className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
                         >
                            <History className="h-3.5 w-3.5 text-slate-500" />
-                           <span>Log History</span>
-                           {modificationHistory.length > 0 && (
+                           <span>Job Audit Log</span>
+                           {(modificationHistory.length + bookingLogs.length) > 0 && (
                               <span className="px-1.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black leading-none">
-                                 {modificationHistory.length}
+                                 {Math.max(modificationHistory.length, bookingLogs.length)}
                               </span>
                            )}
                         </TabsTrigger>
@@ -1274,11 +1417,10 @@ export default function BookingDetailsProfile() {
                                                 variant={activeDayIdx === dIdx ? "default" : "ghost"}
                                                 size="sm"
                                                 onClick={() => setActiveDayIdx(dIdx)}
-                                                className={`h-7 px-3 text-xs font-bold rounded-lg cursor-pointer transition-all ${
-                                                   activeDayIdx === dIdx
-                                                      ? 'bg-primary text-primary-foreground shadow-2xs'
-                                                      : 'text-muted-foreground hover:text-foreground'
-                                                }`}
+                                                className={`h-7 px-3 text-xs font-bold rounded-lg cursor-pointer transition-all ${activeDayIdx === dIdx
+                                                   ? 'bg-primary text-primary-foreground shadow-2xs'
+                                                   : 'text-muted-foreground hover:text-foreground'
+                                                   }`}
                                              >
                                                 Day {dIdx + 1}
                                              </Button>
@@ -1900,10 +2042,10 @@ export default function BookingDetailsProfile() {
                            <div>
                               <CardTitle className="flex items-center gap-2 font-black text-base">
                                  <History className="h-4 w-4 text-blue-600" />
-                                 Trip Modification &amp; Fee Audit History
+                                 Job Audit Log &amp; Change Approval History
                               </CardTitle>
                               <CardDescription className="mt-1 text-xs">
-                                 Immutable chronological record of every itinerary modification, fare adjustment, and operational status update for Trip #{booking.ref}.
+                                 Complete immutable record of every update on Trip #{booking.ref}, who performed it, fare adjustments, and Client / SuperAdmin operator-change decisions.
                               </CardDescription>
                            </div>
                            {isEligibleForUpdates && (
@@ -1952,12 +2094,12 @@ export default function BookingDetailsProfile() {
                                                       &bull;{" "}
                                                       {entry.timestamp
                                                          ? new Date(entry.timestamp).toLocaleString("en-US", {
-                                                              month: "short",
-                                                              day: "2-digit",
-                                                              year: "numeric",
-                                                              hour: "2-digit",
-                                                              minute: "2-digit",
-                                                           })
+                                                            month: "short",
+                                                            day: "2-digit",
+                                                            year: "numeric",
+                                                            hour: "2-digit",
+                                                            minute: "2-digit",
+                                                         })
                                                          : "Recorded"}
                                                    </span>
                                                 </div>
@@ -1969,19 +2111,18 @@ export default function BookingDetailsProfile() {
                                                    </span>
                                                    <Badge
                                                       variant="outline"
-                                                      className={`font-mono text-[10.5px] font-black ${
-                                                         delta > 0.01
-                                                            ? "bg-amber-50 text-amber-800 border-amber-300"
-                                                            : delta < -0.01
+                                                      className={`font-mono text-[10.5px] font-black ${delta > 0.01
+                                                         ? "bg-amber-50 text-amber-800 border-amber-300"
+                                                         : delta < -0.01
                                                             ? "bg-emerald-50 text-emerald-800 border-emerald-300"
                                                             : "bg-slate-100 text-slate-700 border-slate-300"
-                                                      }`}
+                                                         }`}
                                                    >
                                                       {delta > 0.01
                                                          ? `+${fmt(delta)} Fee`
                                                          : delta < -0.01
-                                                         ? `-${fmt(Math.abs(delta))} Credit`
-                                                         : "No Fee Change"}
+                                                            ? `-${fmt(Math.abs(delta))} Credit`
+                                                            : "No Fee Change"}
                                                    </Badge>
                                                 </div>
                                              </div>
@@ -2025,36 +2166,61 @@ export default function BookingDetailsProfile() {
                            {/* Complete Chronological Audit & Operational Log */}
                            <div className="space-y-3">
                               <h4 className="text-xs font-black uppercase tracking-widest text-slate-500">
-                                 Operational &amp; System Timeline
+                                 Actor-Attributed Job Audit Log
                               </h4>
                               <div className="relative pl-5 border-l-2 border-slate-200 space-y-4">
                                  {bookingLogs.map((log: any, idx: number) => {
                                     const fin = log.metadata?.financial_impact;
+                                    const roleLabel =
+                                       log.actorRole ||
+                                       log.metadata?.actor_role ||
+                                       (log.metadata?.actor_portal === "superadmin"
+                                          ? "SuperAdmin"
+                                          : log.metadata?.actor_portal === "fleet-operators"
+                                          ? "Fleet Operator"
+                                          : "Client");
                                     return (
                                        <div key={log.id || idx} className="relative">
                                           <span className="absolute -left-[25px] top-1.5 h-3 w-3 rounded-full bg-blue-600 ring-4 ring-white" />
                                           <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 space-y-1.5">
                                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex items-center gap-2 flex-wrap">
                                                    <Badge variant="outline" className="text-[10px] font-black uppercase">
                                                       {String(log.action || "EVENT").replace(/_/g, " ")}
                                                    </Badge>
-                                                   <span className="text-xs font-bold text-slate-800">
-                                                      {log.actor || "TransHola Platform"}
+                                                   <span className="text-xs font-black text-slate-900">
+                                                      Updated by: {log.actor || "TransHola Platform"}
                                                    </span>
+                                                   <Badge
+                                                      className={`text-[9.5px] font-black uppercase ${
+                                                         roleLabel === "SuperAdmin"
+                                                            ? "bg-purple-100 text-purple-800 border-purple-200"
+                                                            : roleLabel === "Fleet Operator"
+                                                            ? "bg-indigo-100 text-indigo-800 border-indigo-200"
+                                                            : "bg-blue-100 text-blue-800 border-blue-200"
+                                                      }`}
+                                                   >
+                                                      {roleLabel}
+                                                   </Badge>
                                                 </div>
                                                 <span className="text-[11px] font-mono text-slate-500">
                                                    {log.timestamp
                                                       ? new Date(log.timestamp).toLocaleString("en-US", {
-                                                           month: "short",
-                                                           day: "2-digit",
-                                                           year: "numeric",
-                                                           hour: "2-digit",
-                                                           minute: "2-digit",
-                                                        })
+                                                         month: "short",
+                                                         day: "2-digit",
+                                                         year: "numeric",
+                                                         hour: "2-digit",
+                                                         minute: "2-digit",
+                                                      })
                                                       : ""}
                                                 </span>
                                              </div>
+                                             {(log.requestedBy || log.decidedBy) && (
+                                                <div className="text-[11px] font-semibold text-slate-600 flex flex-wrap items-center gap-2">
+                                                   {log.requestedBy && <span>Requested by: <strong>{log.requestedBy}</strong></span>}
+                                                   {log.decidedBy && <span>&bull; Decision by: <strong className="text-emerald-700">{log.decidedBy}</strong></span>}
+                                                </div>
+                                             )}
                                              {log.detail && (
                                                 <p className="text-xs text-slate-600 leading-relaxed">{log.detail}</p>
                                              )}
@@ -2085,12 +2251,12 @@ export default function BookingDetailsProfile() {
                                           <span className="text-[11px] font-mono text-slate-500">
                                              {booking.createdAtIso
                                                 ? new Date(booking.createdAtIso).toLocaleString("en-US", {
-                                                     month: "short",
-                                                     day: "2-digit",
-                                                     year: "numeric",
-                                                     hour: "2-digit",
-                                                     minute: "2-digit",
-                                                  })
+                                                   month: "short",
+                                                   day: "2-digit",
+                                                   year: "numeric",
+                                                   hour: "2-digit",
+                                                   minute: "2-digit",
+                                                })
                                                 : "Confirmed"}
                                           </span>
                                        </div>
