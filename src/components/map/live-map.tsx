@@ -1906,6 +1906,36 @@ export function LiveMap({
     }
   }, [effectiveUserLocation, effectiveConnectedArea, hasAnyPin, onUserLocationDetected, onClientPhysicalLocationChange])
 
+  // Proactive zero-latency viewport tile pre-warmer: warms 5x5 Go RAM tiles + browser HTTP cache immediately
+  React.useEffect(() => {
+    if (typeof window === "undefined") return
+    const [lat, lon] = defaultCenter
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+    const z = Math.max(5, Math.min(18, Math.round(initialZoom)))
+    const styleKey = mapLayer === "dark" ? "dark" : mapLayer === "street" ? "street" : mapLayer === "satellite" ? "satellite" : "light"
+
+    // 1. Trigger Go gis-engine async 5x5 + z+1 hot RAM pre-warm
+    fetch(`/api/gis/tiles/warm-viewport?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&z=${z}&style=${styleKey}`, {
+      method: "GET",
+      keepalive: true,
+    }).catch(() => {})
+
+    // 2. Preload center + 4 cardinal tiles directly into browser image cache
+    const n = 1 << z
+    const cx = Math.floor(((lon + 180) / 360) * n)
+    const latRad = (lat * Math.PI) / 180
+    const cy = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n)
+    for (const [dx, dy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const tx = ((cx + dx) % n + n) % n
+      const ty = cy + dy
+      if (ty >= 0 && ty < n) {
+        const img = new window.Image()
+        img.decoding = "async"
+        img.src = `/api/gis/tiles/${styleKey}/${z}/${tx}/${ty}.png`
+      }
+    }
+  }, [defaultCenter[0], defaultCenter[1], initialZoom, mapLayer])
+
   return (
     <div style={{ position: "absolute", inset: 0 }}>
       <style jsx global>{`
@@ -2031,18 +2061,28 @@ export function LiveMap({
         zoomSnap={0.5}
         zoomDelta={1}
         wheelPxPerZoomLevel={90}
+        preferCanvas={true}
+        fadeAnimation={false}
         worldCopyJump={false}
         maxBounds={WORLD_MERCATOR_BOUNDS}
         maxBoundsViscosity={1.0}
-        style={{ width: "100%", height: "100%", background: "#e2e8f0" }}
+        style={{
+          width: "100%",
+          height: "100%",
+          background: mapLayer === "dark" || mapLayer === "satellite" ? "#0e1628" : "#edf0f5",
+        }}
         zoomControl={false}
       >
         {!isStaticPreview && <ZoomControl position="bottomright" />}
         <TileLayer
           key={mapLayer}
-          attribution={MAP_LAYERS[mapLayer]?.getAttribution() || "Map data © Google"}
+          attribution={MAP_LAYERS[mapLayer]?.getAttribution() || "&copy; TransHola GIS &bull; OpenStreetMap"}
           url={MAP_LAYERS[mapLayer]?.getUrl() || MAP_LAYERS.gray.getUrl()}
           maxZoom={MAP_LAYERS[mapLayer]?.maxZoom || 22}
+          keepBuffer={8}
+          updateWhenIdle={false}
+          updateWhenZooming={false}
+          updateInterval={64}
           noWrap={true}
           bounds={WORLD_MERCATOR_BOUNDS}
           className={MAP_LAYERS[mapLayer]?.getClassName() || undefined}

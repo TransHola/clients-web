@@ -115,16 +115,59 @@ function decodePolyline5ToGeoJsonCoords(encoded: string): [number, number][] {
   return coords;
 }
 
+interface EdgeHotTile {
+  buf: Uint8Array;
+  ct: string;
+  etag: string;
+  exp: number;
+}
+
+const EDGE_HOT_TILE_MAX = 320;
+const EDGE_HOT_TILE_TTL_MS = 30 * 60 * 1000;
+const TILE_CACHE_CONTROL = 'public, max-age=604800, stale-while-revalidate=2592000, immutable';
+
+function getEdgeHotTileMap(): Map<string, EdgeHotTile> {
+  const g = globalThis as unknown as { __TRANSHOLA_EDGE_TILE_CACHE__?: Map<string, EdgeHotTile> };
+  if (!g.__TRANSHOLA_EDGE_TILE_CACHE__) {
+    g.__TRANSHOLA_EDGE_TILE_CACHE__ = new Map();
+  }
+  return g.__TRANSHOLA_EDGE_TILE_CACHE__;
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ) {
   const { path } = await context.params;
   const subPath = (path || []).join('/');
-  const isTile = subPath.startsWith('tiles/');
+  const isTile = subPath.startsWith('tiles/') && subPath !== 'tiles/warm-viewport';
   const search = req.nextUrl.search || '';
   const wantsGeoJson = req.nextUrl.searchParams.get('geometries') === 'geojson';
   const targetUrl = `${GIS_INTERNAL_URL}/${subPath}${search}`;
+
+  if (isTile) {
+    const hotMap = getEdgeHotTileMap();
+    const hit = hotMap.get(subPath);
+    if (hit && Date.now() < hit.exp) {
+      const inm = req.headers.get('if-none-match');
+      if (inm && inm === hit.etag) {
+        return new NextResponse(null, {
+          status: 304,
+          headers: { ETag: hit.etag, 'Cache-Control': TILE_CACHE_CONTROL, 'X-Edge-Tile': 'HIT_304' },
+        });
+      }
+      return new NextResponse(hit.buf as unknown as BodyInit, {
+        status: 200,
+        headers: {
+          'Content-Type': hit.ct,
+          'Content-Length': String(hit.buf.byteLength),
+          ETag: hit.etag,
+          'Cache-Control': TILE_CACHE_CONTROL,
+          'X-Edge-Tile': 'HIT_V8',
+        },
+      });
+    }
+  }
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 2800);
@@ -133,26 +176,38 @@ export async function GET(
       method: 'GET',
       headers: forwardGeoHeaders(req, isTile),
       signal: ctrl.signal,
-      cache: isTile ? 'force-cache' : 'no-store',
+      // Bypass Next.js .next/cache/fetch-cache disk base64 JSON serialization!
+      // Go gis-engine holds hot tiles in 32-shard lock-free RAM (< 0.1ms) + V8 hot ring above.
+      cache: 'no-store',
     });
 
     if (upstream.status === 304) {
       const resHeaders = new Headers();
       const etag = upstream.headers.get('etag');
       if (etag) resHeaders.set('ETag', etag);
-      resHeaders.set('Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
+      resHeaders.set('Cache-Control', TILE_CACHE_CONTROL);
       return new NextResponse(null, { status: 304, headers: resHeaders });
     }
 
     const upstreamCT = upstream.headers.get('content-type') || '';
     if (isTile || upstreamCT.startsWith('image/')) {
-      const buf = await upstream.arrayBuffer();
+      const buf = new Uint8Array(await upstream.arrayBuffer());
+      const ct = upstreamCT || 'image/png';
+      const etag = upstream.headers.get('etag') || '';
+      if (isTile && upstream.status === 200 && buf.byteLength > 100 && buf.byteLength < 96 * 1024) {
+        const hotMap = getEdgeHotTileMap();
+        if (hotMap.size >= EDGE_HOT_TILE_MAX) {
+          const oldest = hotMap.keys().next().value;
+          if (oldest) hotMap.delete(oldest);
+        }
+        hotMap.set(subPath, { buf, ct, etag, exp: Date.now() + EDGE_HOT_TILE_TTL_MS });
+      }
       const resHeaders = new Headers();
-      resHeaders.set('Content-Type', upstreamCT || 'image/png');
-      resHeaders.set('Cache-Control', upstream.headers.get('cache-control') || 'public, max-age=604800, stale-while-revalidate=2592000');
-      const etag = upstream.headers.get('etag');
+      resHeaders.set('Content-Type', ct);
+      resHeaders.set('Content-Length', String(buf.byteLength));
+      resHeaders.set('Cache-Control', upstream.headers.get('cache-control') || TILE_CACHE_CONTROL);
       if (etag) resHeaders.set('ETag', etag);
-      return new NextResponse(buf, { status: upstream.status, headers: resHeaders });
+      return new NextResponse(buf as unknown as BodyInit, { status: upstream.status, headers: resHeaders });
     }
 
     if (upstream.ok) {
