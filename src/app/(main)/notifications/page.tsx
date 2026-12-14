@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { useRouter } from 'next/navigation'
+import { useClientRealtime } from '@/lib/realtime-client'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -42,6 +43,10 @@ export default function NotificationsPage() {
   React.useEffect(() => {
     loadAll()
   }, [loadAll])
+
+  useClientRealtime(['client_notifications', 'bookings', 'notifications'], () => {
+    loadAll()
+  })
 
   const unreadCount = items.filter((x) => !x.is_read).length
 

@@ -32,6 +32,7 @@ import {
   Info
 } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
+import { useClientRealtime } from "@/lib/realtime-client"
 import { 
   Dialog, 
   DialogContent, 
@@ -658,28 +659,23 @@ export default function BillingPage() {
   React.useEffect(() => {
     loadInvoicesAndPayments()
     fetchPaymentMethods()
-
-    const supabase = createClient()
-    const channel = supabase
-      .channel('client_billing_live')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-        loadInvoicesAndPayments()
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'country_configurations' }, () => {
-        loadInvoicesAndPayments()
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'company_profiles' }, () => {
-        loadInvoicesAndPayments()
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, () => {
-        loadInvoicesAndPayments()
-      })
-      .subscribe()
-
-    return () => {
-      supabase.removeChannel(channel)
-    }
   }, [loadInvoicesAndPayments, fetchPaymentMethods])
+
+  useClientRealtime(
+    [
+      'bookings',
+      'invoices',
+      'billing_invoices',
+      'country_configurations',
+      'company_profiles',
+      'profiles',
+      'payment_methods',
+    ],
+    () => {
+      loadInvoicesAndPayments()
+      fetchPaymentMethods()
+    }
+  )
 
   // Set Default Card
   const handleSetDefault = async (id: string) => {

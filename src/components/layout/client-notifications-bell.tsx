@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
+import { useClientRealtime } from '@/lib/realtime-client'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
@@ -141,16 +142,23 @@ export function ClientNotificationsBell() {
 
   React.useEffect(() => {
     fetchNotifications(false)
-    const interval = setInterval(() => fetchNotifications(false), 30000)
     const onRefresh = () => fetchNotifications(false)
     window.addEventListener('th:notifications-updated', onRefresh)
     window.addEventListener('th:profile-updated', onRefresh)
+    window.addEventListener('focus', onRefresh)
     return () => {
-      clearInterval(interval)
       window.removeEventListener('th:notifications-updated', onRefresh)
       window.removeEventListener('th:profile-updated', onRefresh)
+      window.removeEventListener('focus', onRefresh)
     }
   }, [fetchNotifications])
+
+  useClientRealtime(
+    ['client_notifications', 'bookings', 'notifications'],
+    () => {
+      fetchNotifications(false)
+    }
+  )
 
   React.useEffect(() => {
     if (!open) return

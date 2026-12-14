@@ -58,6 +58,7 @@ import {
 } from "lucide-react"
 
 import { createClient } from "@/lib/supabase/client"
+import { useClientRealtime } from "@/lib/realtime-client"
 import { resolveTripSchedule, formatSmartWaitDuration } from "@/lib/schedule-utils"
 import { TripLiveChatPanel } from "@/components/chat/TripLiveChatPanel"
 
@@ -563,6 +564,17 @@ export default function BookingDetailsProfile() {
    useEffect(() => {
       fetchBooking();
    }, [decodedId]);
+
+   useClientRealtime(
+      ["bookings", "booking_legs", "booking_stops", "dispatch_pings", "vehicles", "drivers"],
+      () => {
+         fetchBooking();
+      },
+      {
+         bookingId: booking?.id || decodedId,
+         bookingRef: booking?.ref || null,
+      }
+   );
 
    const [bookingLogs, setBookingLogs] = useState<any[]>([])
 

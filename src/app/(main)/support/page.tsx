@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { createClient } from "@/lib/supabase/client"
+import { useClientRealtime } from "@/lib/realtime-client"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -185,6 +186,10 @@ export default function SupportPage() {
   React.useEffect(() => {
     loadTickets()
   }, [loadTickets])
+
+  useClientRealtime(["bookings", "chat_messages"], () => {
+    loadTickets()
+  })
 
   // Load Messages for Selected Ticket
   React.useEffect(() => {

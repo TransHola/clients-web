@@ -7,6 +7,7 @@ import { Car, Clock, MapPin, RefreshCw, Zap, Users, ShieldCheck, FileText, Chevr
 import { CountdownTimer } from "@/components/quotations/countdown-timer"
 
 import { createClient } from "@/lib/supabase/client"
+import { useClientRealtime } from "@/lib/realtime-client"
 import { QuotationPanel, PaymentPanel } from "@/components/booking/quotation-panel"
 import { ItineraryTimelinePanel } from "@/components/booking/itinerary-timeline-panel"
 import { VehicleDetailsPanel } from "@/components/booking/vehicle-details-panel"
@@ -29,8 +30,7 @@ export default function QuotationsPage() {
     setPreviewDayIdx(0)
   }, [viewingTimeline])
 
-  React.useEffect(() => {
-    async function loadQuotes() {
+  const loadQuotes = React.useCallback(async () => {
       try {
         const savedRefsStr = typeof window !== 'undefined' ? localStorage.getItem('transhola_recent_quote_refs') : null
         const savedRefs: string[] = savedRefsStr ? JSON.parse(savedRefsStr) : []
@@ -100,9 +100,15 @@ export default function QuotationsPage() {
       } finally {
         setIsLoading(false)
       }
-    }
-    loadQuotes()
   }, [])
+
+  React.useEffect(() => {
+    loadQuotes()
+  }, [loadQuotes])
+
+  useClientRealtime(["bookings"], () => {
+    loadQuotes()
+  })
 
   const valid = quotes.filter((q) => q.status === "valid")
   const expired = quotes.filter((q) => q.status === "expired")

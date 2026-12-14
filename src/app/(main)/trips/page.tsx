@@ -18,6 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { createClient } from "@/lib/supabase/client"
+import { useClientRealtime } from "@/lib/realtime-client"
 import { useRouter } from "next/navigation"
 import { resolveTripSchedule, resolveBookingLifecycleState } from "@/lib/schedule-utils"
 
@@ -307,19 +308,14 @@ export default function TripsPage() {
 
   React.useEffect(() => {
     loadBookings()
-
-    const supabase = createClient()
-    const channel = supabase
-      .channel('client_bookings_changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
-        loadBookings()
-      })
-      .subscribe()
-
-    return () => {
-      supabase.removeChannel(channel)
-    }
   }, [loadBookings])
+
+  useClientRealtime(
+    ["bookings", "booking_legs", "booking_stops", "dispatch_pings"],
+    () => {
+      loadBookings()
+    }
+  )
 
   const handleLookupBooking = async (e: React.FormEvent) => {
     e.preventDefault()
