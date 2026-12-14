@@ -61,11 +61,14 @@ export async function proxy(request: NextRequest) {
   if (user && (pathname === '/login' || pathname === '/register')) {
     const redirectParam = request.nextUrl.searchParams.get('redirect')
     const url = request.nextUrl.clone()
-    if (redirectParam && redirectParam.startsWith('/')) {
-      const targetUrl = new URL(redirectParam, request.url)
-      return NextResponse.redirect(targetUrl)
+    if (redirectParam && redirectParam.startsWith('/') && !redirectParam.startsWith('//')) {
+      const parsed = new URL(redirectParam, 'https://client.transhola.com')
+      url.pathname = parsed.pathname
+      url.search = parsed.search
+      return NextResponse.redirect(url)
     }
     url.pathname = '/'
+    url.search = ''
     return NextResponse.redirect(url)
   }
 

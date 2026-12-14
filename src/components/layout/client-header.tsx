@@ -227,7 +227,15 @@ export function ClientHeader() {
     try {
       localStorage.removeItem("transhola_auth_user")
     } catch {}
-    window.location.href = "/api/auth/logout?redirect=/login"
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        cache: "no-store",
+        signal: AbortSignal.timeout(2500),
+      })
+    } catch {}
+    window.location.replace("/login")
   }
 
   return (
