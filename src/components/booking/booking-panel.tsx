@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { format, parseISO } from "date-fns"
 import { SmartWaitStepper } from "./smart-wait-stepper"
-import { formatSmartWaitDuration, formatOrdinal, classifyCharterHosHours, type ShuttleHudData, type ShuttleVehicleDispatchRow } from "@/lib/schedule-utils"
+import { computeSmartAiWaitDurations, formatSmartWaitDuration, formatOrdinal, classifyCharterHosHours, type ShuttleHudData, type ShuttleVehicleDispatchRow } from "@/lib/schedule-utils"
 
 type ServiceMode = "scheduled" | "asap"
 
@@ -883,46 +883,6 @@ export function BookingPanel({
   type StopEntry = { id: string; address: string; loc: any; stopDurationMin: number; waitConfirmed?: boolean; isManualWait?: boolean }
   const [stops, setStops] = React.useState<StopEntry[]>([])
   const [stopDurationUnit, setStopDurationUnit] = React.useState<Record<string, 'min' | 'hr'>>({}) // per-stop unit toggle
-
-  const smartGroupWaitThresholds = React.useMemo(() => {
-    const pax = Math.max(1, Number(passengers) || 1)
-    if (isShuttle) {
-      return { pax, minPickup: 1, minDropoff: 1, minStop: 1, defaultPickup: 5, defaultDropoff: 5, defaultStop: 2, minCharterHrs: 2 }
-    }
-    let minPickup = 10
-    let minDropoff = 10
-    let minStop = 10
-    if (pax >= 221) { minPickup = 45; minDropoff = 35; minStop = 30 }
-    else if (pax >= 113) { minPickup = 40; minDropoff = 30; minStop = 30 }
-    else if (pax >= 57) { minPickup = 30; minDropoff = 25; minStop = 30 }
-    else if (pax >= 36) { minPickup = 25; minDropoff = 20; minStop = 20 }
-    else if (pax >= 19) { minPickup = 20; minDropoff = 15; minStop = 15 }
-    else if (pax >= 8) { minPickup = 15; minDropoff = 10; minStop = 15 }
-
-    const airportRe = /\b(airport|terminal|aeroport|aeropuerto|auh|dxb|dwc|shj|jfk|ewr|lga|lhr|lgw|cdg|ory|mad|bcn|cmn|rak|port|cruise)\b/i
-    if (airportRe.test(pickupValue || '')) minPickup += 10
-    if (airportRe.test(dropoffValue || '')) minDropoff += 5
-    const minCharterHrs = pax >= 30 ? 5 : pax >= 8 ? 4 : 2
-    return { pax, minPickup, minDropoff, minStop, defaultPickup: minPickup, defaultDropoff: minDropoff, defaultStop: Math.max(30, minStop), minCharterHrs }
-  }, [passengers, pickupValue, dropoffValue, isShuttle])
-
-  React.useEffect(() => {
-    const { minPickup, minDropoff, minStop, defaultPickup, defaultDropoff } = smartGroupWaitThresholds
-    if (!isPickupWaitCustom || pickupWaitMin < minPickup) {
-      setPickupWaitMin(defaultPickup)
-    }
-    if (!isDropoffWaitCustom || dropoffWaitMin < minDropoff) {
-      setDropoffWaitMin(defaultDropoff)
-    }
-    setStops(prev =>
-      prev.some(s => (s.stopDurationMin || 0) < minStop || (isShuttle && !s.isManualWait && s.stopDurationMin !== 2))
-        ? prev.map(s => {
-            if (isShuttle && !s.isManualWait) return { ...s, stopDurationMin: 2 };
-            return (s.stopDurationMin || 0) < minStop ? { ...s, stopDurationMin: isShuttle ? 2 : minStop } : s;
-          })
-        : prev
-    )
-  }, [smartGroupWaitThresholds, isPickupWaitCustom, isDropoffWaitCustom, isShuttle])
   const [shuttleTotalSec, setShuttleTotalSec] = React.useState<number | null>(null)
   const [shuttleLoading, setShuttleLoading] = React.useState(false)
   const [manualShuttleInterval, setManualShuttleInterval] = React.useState<number | null>(null)
@@ -1044,6 +1004,85 @@ export function BookingPanel({
     if (showReturn) return 'roundtrip'
     return 'one-way'
   }, [showReturn, multiDayStore.length, isShuttle, roundTripMode])
+
+  const hasDistinctActivityDropoffForAi = React.useMemo(() => {
+    if (tripType !== 'roundtrip' || roundTripMode !== 'continuous' || !dropoffLoc) return false
+    if (!pickupLoc?.coordinate || !dropoffLoc?.coordinate) {
+      const pStr = String(pickupValue || '').trim().toLowerCase()
+      const dStr = String(dropoffValue || '').trim().toLowerCase()
+      return dStr.length > 2 && pStr !== dStr
+    }
+    const dLat = Math.abs(Number(pickupLoc.coordinate.lat) - Number(dropoffLoc.coordinate.lat))
+    const dLon = Math.abs(Number(pickupLoc.coordinate.lon) - Number(dropoffLoc.coordinate.lon))
+    return !(dLat < 0.0012 && dLon < 0.0012)
+  }, [tripType, roundTripMode, pickupLoc, dropoffLoc, pickupValue, dropoffValue])
+
+  const smartGroupWaitThresholds = React.useMemo(() => {
+    const effectiveMode =
+      tripType === 'roundtrip' && roundTripMode === 'transfer' ? 'one-way' : tripType
+    const activeStart =
+      (tripType === 'multi-day' || tripType === 'roundtrip')
+        ? (multiDayStore[activeDayIdx]?.startTime || startTime)
+        : startTime
+    const activeEnd =
+      (tripType === 'multi-day' || tripType === 'roundtrip')
+        ? (multiDayStore[activeDayIdx]?.endTime || endTime)
+        : endTime
+
+    return computeSmartAiWaitDurations({
+      passengers,
+      mode: effectiveMode,
+      startTime: activeStart,
+      endTime: effectiveMode === 'one-way' ? null : activeEnd,
+      routeDurationSec: routeDuration,
+      stopsCount: stops.length,
+      pickupAddress: pickupValue,
+      dropoffAddress: dropoffValue,
+      hasDistinctActivityDropoff: hasDistinctActivityDropoffForAi,
+    })
+  }, [
+    passengers,
+    tripType,
+    roundTripMode,
+    multiDayStore,
+    activeDayIdx,
+    startTime,
+    endTime,
+    routeDuration,
+    stops.length,
+    pickupValue,
+    dropoffValue,
+    hasDistinctActivityDropoffForAi,
+  ])
+
+  React.useEffect(() => {
+    const { minPickup, minDropoff, minStop, defaultPickup, defaultDropoff, defaultStop } = smartGroupWaitThresholds
+    if (!isPickupWaitCustom || pickupWaitMin < minPickup) {
+      setPickupWaitMin(defaultPickup)
+    }
+    if (!isDropoffWaitCustom || dropoffWaitMin < minDropoff) {
+      setDropoffWaitMin(defaultDropoff)
+    }
+    setStops((prev) => {
+      let changed = false
+      const next = prev.map((s) => {
+        if (!s.isManualWait) {
+          const target = Math.max(minStop, defaultStop)
+          if (s.stopDurationMin !== target) {
+            changed = true
+            return { ...s, stopDurationMin: target }
+          }
+          return s
+        }
+        if ((s.stopDurationMin || 0) < minStop) {
+          changed = true
+          return { ...s, stopDurationMin: minStop }
+        }
+        return s
+      })
+      return changed ? next : prev
+    })
+  }, [smartGroupWaitThresholds, isPickupWaitCustom, isDropoffWaitCustom])
 
   React.useEffect(() => {
     if (onTripTypeChange) {
@@ -1257,7 +1296,7 @@ export function BookingPanel({
 
       let waitMin = 0;
       if (index < stops.length) waitMin = stops[index]?.stopDurationMin || 0;
-      else if (index === stops.length && tripType !== 'one-way') waitMin = dropoffWaitMin || 0;
+      else if (index === stops.length) waitMin = dropoffWaitMin || 0;
 
       if (waitMin > 0) departEta = addSecondsToDatetime(eta.date, eta.time, waitMin * 60);
       else departEta = eta;
@@ -1289,17 +1328,31 @@ export function BookingPanel({
 
   const addStop = () => {
     setProactiveTimingNotice("")
-    setStops(prev => [
-      ...prev,
-      {
-        id: Date.now().toString(),
-        address: '',
-        loc: null,
-        stopDurationMin: isShuttle ? 2 : Math.max(30, smartGroupWaitThresholds.minStop),
-        waitConfirmed: true,
-        isManualWait: false,
-      },
-    ])
+    setStops(prev => {
+      const preview = computeSmartAiWaitDurations({
+        passengers,
+        mode: tripType === 'roundtrip' && roundTripMode === 'transfer' ? 'one-way' : tripType,
+        startTime,
+        endTime: tripType === 'one-way' || (tripType === 'roundtrip' && roundTripMode === 'transfer') ? null : endTime,
+        routeDurationSec: routeDuration,
+        stopsCount: prev.length + 1,
+        pickupAddress: pickupValue,
+        dropoffAddress: dropoffValue,
+        hasDistinctActivityDropoff: hasDistinctActivityDropoffForAi,
+      })
+      const nextStopWait = preview.defaultStop
+      return [
+        ...prev.map((s) => (s.isManualWait ? s : { ...s, stopDurationMin: nextStopWait })),
+        {
+          id: Date.now().toString(),
+          address: '',
+          loc: null,
+          stopDurationMin: nextStopWait,
+          waitConfirmed: true,
+          isManualWait: false,
+        },
+      ]
+    })
   }
   const removeStop = (id: string) => {
     setProactiveTimingNotice("")
@@ -3936,9 +3989,11 @@ export function BookingPanel({
                         </div>
                       )}
                   {/* ── PICKUP ROW ── */}
-                  <div style={{ padding: '6px 0 0', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
-                    <div className="loc-row" style={{ borderBottom: missingFields.includes('pickup') && !isLocationLocked ? '1.5px solid #ef4444' : undefined }}>
-                      <div className="loc-dot-pickup" />
+                  <div style={{ padding: '10px 0 4px', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
+                    <div className="loc-row" style={{ minHeight: '44px', padding: '0 14px', gap: '10px' }}>
+                      <div title="Start / Pickup" style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0f172a', flexShrink: 0 }}>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+                      </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <LocationSearchInput
                           key={`pickup-${activeDayIdx}`}
@@ -3971,13 +4026,14 @@ export function BookingPanel({
                         />
                       </div>
 
-                      {/* Pickup Wait Time Controls inline (5 min default on Shuttle, group boarding min on One Way / Round Trip) */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '8px' }}>
+                      {/* Pickup Waiting Duration Stepper */}
+                      <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
                         <SmartWaitStepper
                           valueMin={pickupWaitMin}
                           minFloor={smartGroupWaitThresholds.minPickup}
                           maxCeil={720}
-                          ariaLabel="Pickup boarding wait duration"
+                          ariaLabel="Pickup waiting duration"
+                          tooltipLabel="Pickup waiting duration"
                           onChange={(newMin) => {
                             const minP = smartGroupWaitThresholds.minPickup;
                             const validNewMin = Math.min(720, Math.max(minP, newMin));
@@ -3988,67 +4044,56 @@ export function BookingPanel({
                       </div>
                     </div>
 
-                    {/* Pickup Depart Message */}
-                    {pickupLoc && (
-                      <div style={{ padding: '4px 14px 8px 36px', animation: 'slideDown 0.2s ease' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          {(() => {
-                            const activeDateStr = (tripType === 'multi-day' || tripType === 'roundtrip') ? (multiDayStore[activeDayIdx]?.dateStr || startDate) : startDate;
-                            const activeTimeStr = (tripType === 'multi-day' || tripType === 'roundtrip') ? (multiDayStore[activeDayIdx]?.startTime || startTime) : startTime;
-                            if (activeDateStr && activeTimeStr) {
-                              const result = addSecondsToDatetime(activeDateStr, activeTimeStr, pickupWaitMin * 60);
-                              let daySuffix = '';
-                              if (result.date !== activeDateStr) {
-                                const origDate = new Date(`${activeDateStr}T00:00:00`);
-                                const newDate = new Date(`${result.date}T00:00:00`);
-                                const diffDays = Math.round((newDate.getTime() - origDate.getTime()) / (1000 * 3600 * 24));
-                                if (diffDays === 1) daySuffix = ' (Next day)';
-                                else if (diffDays > 1) daySuffix = ` (+${diffDays} days)`;
-                              }
-                              return (
-                                <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
-                                  <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
-                                    Arrive {formatTimeStr(activeTimeStr)}
-                                  </span>
-                                  <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 700, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '2px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.25 }}>
-                                    ⏱ {formatHumanWaitLabel(pickupWaitMin)} {tripType === 'shuttle' ? 'Start Turnaround' : `Boarding (${smartGroupWaitThresholds.pax} Pax)`}
-                                  </span>
-                                  <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
-                                    Depart {formatTimeStr(result.time)}{daySuffix}
-                                  </span>
-                                </div>
-                              );
-                            }
-                            return null;
-                          })()}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* ── CONNECTOR (pickup → first stop or dropoff) ── */}
-                  {/* {(pickupLoc && (stops.length > 0 || dropoffLoc)) && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '0 16px', marginLeft: '2px' }}>
-                      <div style={{ width: '2px', height: '20px', background: 'linear-gradient(to bottom, #e2e8f0 50%, transparent)', marginLeft: '4px', flexShrink: 0 }} />
+                    {/* Pickup Schedule Labels (Always visible once Start Time exists — matching Guest Console 1:1) */}
+                    <div style={{ padding: '4px 14px 6px 40px' }}>
+                      {(() => {
+                        const activeDateStr = ((tripType === 'multi-day' || tripType === 'roundtrip') ? (multiDayStore[activeDayIdx]?.dateStr || startDate) : startDate) || today || '2026-12-16';
+                        const activeTimeStr = ((tripType === 'multi-day' || tripType === 'roundtrip') ? (multiDayStore[activeDayIdx]?.startTime || startTime) : startTime) || '09:00';
+                        const result = addSecondsToDatetime(activeDateStr, activeTimeStr, pickupWaitMin * 60);
+                        let daySuffix = '';
+                        if (result.date !== activeDateStr) {
+                          const origDate = new Date(`${activeDateStr}T00:00:00`);
+                          const newDate = new Date(`${result.date}T00:00:00`);
+                          const diffDays = Math.round((newDate.getTime() - origDate.getTime()) / (1000 * 3600 * 24));
+                          if (diffDays === 1) daySuffix = ' (Next day)';
+                          else if (diffDays > 1) daySuffix = ` (+${diffDays} days)`;
+                        }
+                        return (
+                          <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+                            <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                              Arrive {formatTimeStr(activeTimeStr)}
+                            </span>
+                            <span
+                              title="Pickup waiting duration"
+                              style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 700, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '2px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.25, cursor: 'help' }}
+                            >
+                              ⏱ {formatHumanWaitLabel(pickupWaitMin)} {tripType === 'shuttle' ? 'Start Turnaround' : `Boarding (${smartGroupWaitThresholds.pax} Pax)`}
+                            </span>
+                            <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                              Depart {formatTimeStr(result.time)}{daySuffix}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
-                  )} */}
-
+                  </div>
 
                   <React.Fragment>
                       {/* ── INTERMEDIATE STOPS ── */}
                       {stops.map((stop, idx) => {
                         const legInfo = getLegEtaInfo(idx);
                         return (
-                          <div key={stop.id} style={{ animation: 'slideDown 0.2s ease' }}>
+                          <div key={stop.id} style={{ animation: 'slideDown 0.2s ease', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
                             <div className="loc-row-sep" />
-                            <div className="loc-row" style={{ paddingTop: '4px', paddingBottom: '4px' }}>
-                              <div className="loc-dot-stop">
-                                <span style={{ fontSize: '7px', color: 'white', fontWeight: 900 }}>{idx + 1}</span>
+                            <div className="loc-row" style={{ minHeight: '44px', padding: '6px 14px 2px', gap: '10px' }}>
+                              <div className="loc-dot-stop" style={{ width: '16px', height: '16px', borderRadius: '5px', background: '#7c3aed' }}>
+                                <span style={{ fontSize: '9px', color: 'white', fontWeight: 900 }}>{idx + 1}</span>
                               </div>
                               <div style={{ flex: 1, minWidth: 0 }}>
                                 <LocationSearchInput
-                                  placeholder={`Stop ${idx + 1}`}
+                                  placeholder={`Stop ${idx + 1} address, landmark or hotel...`}
                                   value={stop.address}
+                                  disabled={isLocationLocked}
                                   bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
                                   onSelect={(loc) => {
                                     updateStop(stop.id, { address: loc.address, loc });
@@ -4063,13 +4108,14 @@ export function BookingPanel({
                                   }}
                                 />
                               </div>
-                              {/* Wait Time Controls inline */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '4px' }}>
+                              {/* Stop Waiting Duration Stepper */}
+                              <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
                                 <SmartWaitStepper
                                   valueMin={stop.stopDurationMin}
                                   minFloor={smartGroupWaitThresholds.minStop}
                                   maxCeil={720}
-                                  ariaLabel={`Stop ${idx + 1} waiting duration`}
+                                  ariaLabel="Stop waiting duration"
+                                  tooltipLabel="Stop waiting duration"
                                   onChange={(newMin) => {
                                     const minS = smartGroupWaitThresholds.minStop;
                                     const validNewMin = Math.min(720, Math.max(minS, newMin));
@@ -4091,18 +4137,25 @@ export function BookingPanel({
                                 />
                               </div>
 
-                              <button onClick={() => removeStop(stop.id)} title="Remove stop" style={{ width: '26px', height: '26px', borderRadius: '50%', border: '1.5px solid #fecaca', background: '#fff5f5', cursor: 'pointer', color: '#ef4444', fontSize: '15px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
+                              <button type="button" onClick={() => removeStop(stop.id)} title="Remove stop" style={{ width: '24px', height: '24px', borderRadius: '50%', border: '1.5px solid #fecaca', background: '#fff5f5', cursor: 'pointer', color: '#ef4444', fontSize: '14px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>×</button>
                             </div>
 
-                            {/* Stop leg info + Explicit Waiting Duration Indicator & Quick Reminder */}
-                            <div style={{ padding: '0 14px 8px 36px', animation: 'slideDown 0.2s ease' }}>
+                            {/* Stop leg info + Explicit Waiting Duration Indicator */}
+                            <div style={{ padding: '3px 14px 8px 40px', animation: 'slideDown 0.2s ease' }}>
                               <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
-                                {stop.loc && legInfo?.eta && (
+                                {stop.loc && legInfo?.eta ? (
                                   <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
                                     Arrive {formatEtaStr(legInfo.eta)}
                                   </span>
+                                ) : (
+                                  <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                    Stop #{idx + 1}
+                                  </span>
                                 )}
-                                <span style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 800, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '2px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.25 }}>
+                                <span
+                                  title="Stop waiting duration"
+                                  style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 800, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '2px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.25, cursor: 'help' }}
+                                >
                                   ⏱ Stop Wait: {formatHumanWaitLabel(stop.stopDurationMin)}{stop.isManualWait || tripType === 'one-way' || tripType === 'shuttle' ? '' : ' · Auto-split'}
                                 </span>
                                 {stop.loc && legInfo?.departEta && (
@@ -4119,84 +4172,82 @@ export function BookingPanel({
                       {/* ── ADD STOP BUTTON ── */}
                       <div className="loc-row-sep" />
                       {(() => {
-                        const canAddStop = pickupLoc !== null && (stops.length === 0 || stops[stops.length - 1].loc !== null);
+                        const canAddStop = !isLocationLocked && (pickupLoc !== null || pickupValue.trim().length >= 3) && (stops.length === 0 || stops[stops.length - 1].loc !== null || stops[stops.length - 1].address.trim().length >= 3);
                         return (
-                          <div className="loc-row" style={{ alignItems: 'center', background: '#fafafa', paddingTop: '8px', paddingBottom: '8px', opacity: canAddStop ? 1 : 0.5, transition: 'opacity 0.2s' }}>
-                            <div style={{ width: '10px', height: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                              <button disabled={!canAddStop} onClick={() => addStop()} style={{ width: '22px', height: '22px', borderRadius: '50%', border: '1.5px dashed #7c3aed', background: '#f5f3ff', color: '#6d28d9', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: canAddStop ? 'pointer' : 'not-allowed', flexShrink: 0, padding: 0 }}
+                          <div className="loc-row" style={{ minHeight: '38px', alignItems: 'center', background: '#fafafa', padding: '6px 14px', gap: '10px', opacity: canAddStop ? 1 : 0.55, transition: 'opacity 0.2s' }}>
+                            <div style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                              <button type="button" disabled={!canAddStop} onClick={() => addStop()} style={{ width: '20px', height: '20px', borderRadius: '50%', border: '1.5px dashed #7c3aed', background: '#f5f3ff', color: '#6d28d9', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: canAddStop ? 'pointer' : 'not-allowed', flexShrink: 0, padding: 0 }}
                                 onMouseEnter={e => { if (canAddStop) (e.currentTarget as HTMLElement).style.background = '#ede9fe'; }}
                                 onMouseLeave={e => { if (canAddStop) (e.currentTarget as HTMLElement).style.background = '#f5f3ff'; }}>
-                                <Plus size={14} strokeWidth={3} />
+                                <Plus size={12} strokeWidth={3} />
                               </button>
                             </div>
-                            <div className="loc-input-wrapper" style={{ display: 'flex', alignItems: 'center' }}>
-                              <span onClick={() => canAddStop && addStop()} style={{ color: '#6d28d9', fontSize: '13px', fontWeight: 700, cursor: canAddStop ? 'pointer' : 'not-allowed', padding: '4px' }}>
+                            <div className="loc-input-wrapper" style={{ display: 'flex', alignItems: 'center', flex: 1 }}>
+                              <span onClick={() => canAddStop && addStop()} style={{ color: '#6d28d9', fontSize: '12.5px', fontWeight: 700, cursor: canAddStop ? 'pointer' : 'not-allowed', padding: '2px 0' }}>
                                 Destination Stop
                               </span>
-                          {routeDistance && routeDuration && pickupLoc && dropoffLoc && !(showReturn && !isShuttle && roundTripMode === 'continuous') && (
-                            <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 600, marginLeft: 'auto' }}>
-                              {formatDistance(routeDistance, clientGeoContext.distanceUnit)} total · {formatDuration(routeDuration)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      );
-                    })()}
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                     </React.Fragment>
                   {/* ── DROPOFF ROW ── */}
                   <div className="loc-row-sep" />
-                  <div className="loc-row" style={{ paddingTop: '6px', paddingBottom: '6px', borderBottom: missingFields.includes('dropoff') ? '1.5px solid #ef4444' : undefined, alignItems: 'center' }}>
-                    <div className="loc-dot-dropoff" style={{ borderRadius: '3px', background: '#2563eb' }} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <LocationSearchInput
-                        key={`dropoff-${activeDayIdx}`}
-                        hasError={(missingFields.includes('dropoff') || missingFields.includes('same-location')) && !isLocationLocked}
-                        disabled={isLocationLocked || !pickupLoc}
-                        placeholder="Destination Location"
-                        value={dropoffValue}
-                        showLocateMe={tripType !== 'one-way'}
-                        onLocateMe={() => {
-                          if (pickupLoc) {
-                            setDropoffValue(pickupLoc.address)
-                            setDropoffLoc(pickupLoc)
-                            onDropoffChange?.(pickupLoc)
-                          } else {
-                            detectLocation(true)
-                          }
-                        }}
-                        bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
-                        onSelect={(loc) => {
-                          setDropoffValue(loc.address);
-                          setDropoffLoc(loc);
-                          saveRecentLocation(loc);
-                          if (onDropoffChange) onDropoffChange(loc);
-                          if (loc.coordinate) {
-                            GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
-                              if (snapped.distanceMovedMeters >= 15) {
-                                const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } };
-                                setDropoffLoc(snappedLoc);
-                                onDropoffChange?.(snappedLoc);
-                              }
-                            }).catch(() => {});
-                          }
-                        }}
-                      />
-                      {missingFields.includes('same-location') && (
-                        <div style={{ color: '#ef4444', fontSize: '11px', fontWeight: 600, marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <span>⚠️</span> Start and Final Destination cannot be the same.
-                        </div>
-                      )}
-                    </div>
+                  <div style={{ padding: '6px 0 6px', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
+                    <div className="loc-row" style={{ minHeight: '44px', padding: '0 14px', gap: '10px', alignItems: 'center' }}>
+                      <div title="Destination / Finish" style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="#2563eb"><path d="M4 2v20h2V14h13l-2.5-4.5L19 4H6V2H4z" /></svg>
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <LocationSearchInput
+                          key={`dropoff-${activeDayIdx}`}
+                          hasError={(missingFields.includes('dropoff') || missingFields.includes('same-location')) && !isLocationLocked}
+                          disabled={isLocationLocked}
+                          placeholder="Destination Location"
+                          value={dropoffValue}
+                          showLocateMe={tripType !== 'one-way'}
+                          onLocateMe={() => {
+                            if (pickupLoc) {
+                              setDropoffValue(pickupLoc.address)
+                              setDropoffLoc(pickupLoc)
+                              onDropoffChange?.(pickupLoc)
+                            } else {
+                              detectLocation(true)
+                            }
+                          }}
+                          bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
+                          onSelect={(loc) => {
+                            setDropoffValue(loc.address);
+                            setDropoffLoc(loc);
+                            saveRecentLocation(loc);
+                            if (onDropoffChange) onDropoffChange(loc);
+                            if (loc.coordinate) {
+                              GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
+                                if (snapped.distanceMovedMeters >= 15) {
+                                  const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } };
+                                  setDropoffLoc(snappedLoc);
+                                  onDropoffChange?.(snappedLoc);
+                                }
+                              }).catch(() => {});
+                            }
+                          }}
+                        />
+                        {missingFields.includes('same-location') && (
+                          <div style={{ color: '#ef4444', fontSize: '11px', fontWeight: 600, marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                            <span>⚠️</span> Start and Final Destination cannot be the same.
+                          </div>
+                        )}
+                      </div>
 
-                    {/* Destination Wait Time Controls inline */}
-                    {(tripType !== 'one-way') && (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', paddingRight: '4px' }}>
+                      {/* Final Drop Off Waiting Duration Stepper (Visible on ALL trip modes for 100% parity with Guest Console) */}
+                      <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
                         <SmartWaitStepper
                           valueMin={dropoffWaitMin}
                           minFloor={smartGroupWaitThresholds.minDropoff}
                           maxCeil={720}
-                          ariaLabel="Destination waiting duration"
+                          ariaLabel="Final Drop Off Waiting duration"
+                          tooltipLabel="Final Drop Off Waiting duration"
                           onChange={(newMin) => {
                             const minD = smartGroupWaitThresholds.minDropoff;
                             const validNewMin = Math.min(720, Math.max(minD, newMin));
@@ -4216,44 +4267,46 @@ export function BookingPanel({
                           }}
                         />
                       </div>
-                    )}
-                  </div>
+                    </div>
 
-                  {/* Dropoff Arrival / Depart Message */}
-                  {dropoffLoc && (() => {
-                    const legInfo = getLegEtaInfo(stops.length);
-                    if (!legInfo) return null;
-                    const hasWait = tripType !== 'one-way' && dropoffWaitMin > 0;
-                    return (
-                      <div style={{ padding: '0 14px 8px 36px', animation: 'slideDown 0.2s ease' }}>
-                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}>
-                          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                            {legInfo.eta && (
-                              <span style={{ fontSize: '11px', color: '#16a34a', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '4px', background: '#f0fdf4', padding: '4px 10px', borderRadius: '6px', border: '1px solid #dcfce7' }}>
-                                <Flag size={14} color="#16a34a" /> {tripType === 'one-way' ? <>Est. Finish {formatEtaStr(legInfo.eta)}</> : <>Arrive {formatEtaStr(legInfo.eta)}</>}
+                    {/* Dropoff Schedule Labels (Always shows Offload chip + Arrive/Finish once route is calculated) */}
+                    <div style={{ padding: '4px 14px 4px 40px' }}>
+                      {(() => {
+                        const legInfo = dropoffLoc ? getLegEtaInfo(stops.length) : null;
+                        return (
+                          <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: '6px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+                            {legInfo?.eta && (
+                              <span style={{ fontSize: '10px', color: '#16a34a', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                Arrive {formatEtaStr(legInfo.eta)}
                               </span>
                             )}
-                            {routeDistance !== null && routeDuration !== null && (
-                              <span style={{ fontSize: '11px', color: '#475569', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px', background: '#f8fafc', padding: '4px 10px', borderRadius: '6px', border: '1px dashed #cbd5e1' }}>
-                                <Navigation style={{ width: '12px', height: '12px', color: '#8b5cf6' }} /> {formatDistance(routeDistance, clientGeoContext.distanceUnit)} 
-                                <span style={{ color: '#cbd5e1', margin: '0 2px' }}>|</span> 
-                                <Timer style={{ width: '12px', height: '12px', color: '#10b981' }} /> {formatDuration(routeDuration)} total
+                            <span
+                              title="Final Drop Off Waiting duration"
+                              style={{ fontSize: '10px', color: '#6d28d9', fontWeight: 700, background: '#f5f3ff', border: '1px solid #ddd6fe', padding: '2px 8px', borderRadius: '999px', whiteSpace: 'nowrap', flexShrink: 0, lineHeight: 1.25, cursor: 'help' }}
+                            >
+                              ⏱ {formatHumanWaitLabel(dropoffWaitMin)} {tripType === 'shuttle' ? 'End Turnaround' : `Offload (${smartGroupWaitThresholds.pax} Pax)`}
+                            </span>
+                            {(legInfo?.departEta || (tripType !== 'one-way' && dropoffLoc && endTime)) && (
+                              <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                Finish {tripType !== 'one-way' && endTime ? formatEtaStr({ date: endDate || startDate, time: endTime }) : formatEtaStr(legInfo?.departEta || legInfo?.eta || null)}
                               </span>
                             )}
                           </div>
-                          {tripType !== 'one-way' && (endTime || legInfo.eta) && (
-                            <span style={{ fontSize: '10px', color: '#7c3aed', fontWeight: 600, marginTop: '2px' }}>
-                              Finish at {endTime ? formatEtaStr({ date: endDate || startDate, time: endTime }) : formatEtaStr(legInfo.eta)}
-                            </span>
-                          )}
+                        );
+                      })()}
+                    </div>
+                  </div>
 
-                        </div>
-                      </div>
-                    );
-                  })()}
-
-
-
+                  {/* Unified Bottom Route Stats Pill (Matches Guest Console 1:1) */}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 14px 10px' }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '999px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '10.5px', fontWeight: 700, color: '#64748b' }}>
+                      <Navigation style={{ width: '11px', height: '11px', color: '#64748b' }} />
+                      <span>{routeDistance !== null && pickupLoc && dropoffLoc ? formatDistance(routeDistance, clientGeoContext.distanceUnit) : `0.0 ${clientGeoContext.distanceUnit || 'km'}`}</span>
+                      <span style={{ color: '#cbd5e1' }}>•</span>
+                      <Clock style={{ width: '11px', height: '11px', color: '#64748b' }} />
+                      <span>{routeDuration !== null && pickupLoc && dropoffLoc ? `${formatDuration(routeDuration)} total` : '0 min total'}</span>
+                    </div>
+                  </div>
 
                   {/* ── DROPOFF ENDS HERE ── */}
 

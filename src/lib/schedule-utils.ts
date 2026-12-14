@@ -12,6 +12,233 @@ const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
 /**
+ * Smart AI Predefined Waiting Duration Engine
+ * Dynamically computes minimum floors AND intelligent predefined default waiting durations for:
+ *   1. Pickup waiting duration
+ *   2. Stop waiting duration
+ *   3. Final Drop Off Waiting duration
+ * using Passenger Count (boarding/offloading physics + multi-coach staging), Trip Duration
+ * (scheduled Start -> End window when present, or GIS route drive time on One-Way), Stop Count,
+ * and Airport/Terminal curbside security detection.
+ */
+export interface SmartAiWaitInput {
+  passengers: number
+  mode: 'one-way' | 'roundtrip' | 'multi-day' | 'shuttle'
+  startTime?: string | null
+  endTime?: string | null
+  routeDurationSec?: number | null
+  stopsCount?: number
+  pickupAddress?: string | null
+  dropoffAddress?: string | null
+  hasDistinctActivityDropoff?: boolean
+}
+
+export interface SmartAiWaitOutput {
+  pax: number
+  tripWindowMins: number
+  minPickup: number
+  minStop: number
+  minDropoff: number
+  defaultPickup: number
+  defaultStop: number
+  defaultDropoff: number
+  minCharterHrs: number
+}
+
+const AIRPORT_OR_TERMINAL_RE =
+  /\b(airport|terminal|aeroport|aeropuerto|auh|dxb|dwc|shj|jfk|ewr|lga|lhr|lgw|cdg|ory|mad|bcn|cmn|rak|port|cruise)\b/i
+
+function parseClockToMins(clock?: string | null): number | null {
+  if (!clock) return null
+  const norm = normalizeTime24(clock)
+  if (!norm) return null
+  const [h, m] = norm.split(':').map(Number)
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null
+  return h * 60 + m
+}
+
+function snap5(mins: number, minFloor: number, maxCeil = 720): number {
+  const rounded = Math.round(mins / 5) * 5
+  return Math.min(maxCeil, Math.max(minFloor, rounded))
+}
+
+export function computeSmartAiWaitDurations(input: SmartAiWaitInput): SmartAiWaitOutput {
+  const pax = Math.max(1, Math.round(Number(input.passengers) || 1))
+  const stopsCount = Math.max(0, Math.round(Number(input.stopsCount) || 0))
+  const routeDriveMins =
+    input.routeDurationSec && input.routeDurationSec > 0
+      ? Math.ceil((Number(input.routeDurationSec) * 1.15) / 60)
+      : 0
+
+  let tripWindowMins = 0
+  if (input.mode !== 'one-way') {
+    const sM = parseClockToMins(input.startTime)
+    const eM = parseClockToMins(input.endTime)
+    if (sM !== null && eM !== null) {
+      let diff = eM - sM
+      if (diff <= 0) diff += 1440
+      tripWindowMins = diff
+    }
+  }
+
+  // 1. Shuttle Loop Mode: rapid turnaround scaled by group size & service window
+  if (input.mode === 'shuttle') {
+    const windowBoost = tripWindowMins >= 360 ? 2 : 0
+    const defaultPickup = (pax <= 14 ? 5 : pax <= 35 ? 8 : pax <= 56 ? 10 : 15) + windowBoost
+    const defaultStop = pax <= 18 ? 2 : pax <= 56 ? 4 : 5
+    const defaultDropoff = pax <= 14 ? 5 : pax <= 35 ? 6 : pax <= 56 ? 8 : 10
+    return {
+      pax,
+      tripWindowMins,
+      minPickup: 1,
+      minStop: 1,
+      minDropoff: 1,
+      defaultPickup,
+      defaultStop,
+      defaultDropoff,
+      minCharterHrs: 2,
+    }
+  }
+
+  // 2. Passenger Boarding & Offloading Physics Floors (One-Way, Round Trip, Multi-Day)
+  let minPickup = 10
+  let minStop = 10
+  let minDropoff = 10
+
+  if (pax >= 221) {
+    minPickup = 45
+    minStop = 35
+    minDropoff = 35
+  } else if (pax >= 113) {
+    minPickup = 40
+    minStop = 30
+    minDropoff = 30
+  } else if (pax >= 57) {
+    minPickup = 30
+    minStop = 25
+    minDropoff = 25
+  } else if (pax >= 36) {
+    minPickup = 25
+    minStop = 20
+    minDropoff = 20
+  } else if (pax >= 19) {
+    minPickup = 20
+    minStop = 15
+    minDropoff = 15
+  } else if (pax >= 8) {
+    minPickup = 15
+    minStop = 15
+    minDropoff = 10
+  }
+
+  if (AIRPORT_OR_TERMINAL_RE.test(input.pickupAddress || '')) {
+    minPickup += 10
+  }
+  if (AIRPORT_OR_TERMINAL_RE.test(input.dropoffAddress || '')) {
+    minDropoff += 5
+  }
+
+  const minCharterHrs = pax >= 30 ? 5 : pax >= 8 ? 4 : 2
+
+  // 3A. One-Way Transfer Mode (no End Time; scales by pax + intercity route duration)
+  if (input.mode === 'one-way' || tripWindowMins <= 0) {
+    const longHaulPickupBoost = routeDriveMins >= 180 ? 10 : routeDriveMins >= 90 ? 5 : 0
+    const longHaulStopBoost = routeDriveMins >= 180 ? 15 : routeDriveMins >= 105 ? 10 : 0
+    const longHaulDropoffBoost = routeDriveMins >= 180 ? 5 : 0
+
+    const defaultPickup = snap5(minPickup + longHaulPickupBoost, minPickup)
+    const baseOneWayStop = Math.max(minStop, pax >= 36 ? 30 : pax >= 15 ? 20 : 15)
+    const defaultStop = snap5(baseOneWayStop + longHaulStopBoost, minStop)
+    const defaultDropoff = snap5(minDropoff + longHaulDropoffBoost, minDropoff)
+
+    return {
+      pax,
+      tripWindowMins,
+      minPickup,
+      minStop,
+      minDropoff,
+      defaultPickup,
+      defaultStop,
+      defaultDropoff,
+      minCharterHrs,
+    }
+  }
+
+  // 3B. Timed Charter Mode with Start & End Time (Round Trip / Multi-Day)
+  const effectiveDriveMins =
+    routeDriveMins > 0
+      ? routeDriveMins
+      : Math.min(90, Math.max(30, Math.round((tripWindowMins * 0.22) / 5) * 5))
+
+  const baselineSlackMins = Math.max(
+    0,
+    tripWindowMins - effectiveDriveMins - minPickup - minDropoff - stopsCount * minStop
+  )
+
+  let pickupDurationBoost = 0
+  if (tripWindowMins >= 420 && baselineSlackMins >= 90) {
+    pickupDurationBoost = pax >= 19 ? 10 : 5
+  } else if (tripWindowMins >= 240 && baselineSlackMins >= 45) {
+    pickupDurationBoost = 5
+  }
+  const defaultPickup = snap5(minPickup + pickupDurationBoost, minPickup)
+
+  let offloadDurationBoost = 0
+  if (tripWindowMins >= 420 && baselineSlackMins >= 90) {
+    offloadDurationBoost = pax >= 36 ? 10 : 5
+  } else if (tripWindowMins >= 240 && baselineSlackMins >= 45 && pax >= 19) {
+    offloadDurationBoost = 5
+  }
+  const baseOffloadDefault = snap5(minDropoff + offloadDurationBoost, minDropoff)
+
+  const activeDwellSlots = stopsCount + (input.hasDistinctActivityDropoff ? 1 : 0)
+  if (activeDwellSlots > 0) {
+    const netDwellPool =
+      tripWindowMins -
+      effectiveDriveMins -
+      defaultPickup -
+      (input.hasDistinctActivityDropoff ? 0 : baseOffloadDefault)
+    const perSlotRaw = Math.floor(netDwellPool / activeDwellSlots / 5) * 5
+    const defaultStop = Math.min(720, Math.max(minStop, perSlotRaw))
+    const defaultDropoff = input.hasDistinctActivityDropoff
+      ? Math.min(720, Math.max(minDropoff, perSlotRaw))
+      : baseOffloadDefault
+
+    return {
+      pax,
+      tripWindowMins,
+      minPickup,
+      minStop,
+      minDropoff,
+      defaultPickup,
+      defaultStop,
+      defaultDropoff,
+      minCharterHrs,
+    }
+  }
+
+  // Before stops/distinct destination are added: pre-compute smart single-stop dwell from Start/End window
+  const previewSingleStopPool =
+    tripWindowMins - effectiveDriveMins - defaultPickup - baseOffloadDefault
+  const defaultStop = Math.min(
+    720,
+    Math.max(minStop, Math.floor(previewSingleStopPool / 5) * 5)
+  )
+
+  return {
+    pax,
+    tripWindowMins,
+    minPickup,
+    minStop,
+    minDropoff,
+    defaultPickup,
+    defaultStop,
+    defaultDropoff: baseOffloadDefault,
+    minCharterHrs,
+  }
+}
+
+/**
  * Formats waiting/layover durations smartly:
  * - Less than 60 minutes (< 1h): displayed in minutes, e.g. "25 min", "45 min"
  * - 60 minutes or more (>= 1h): displayed in hours, e.g. "1 hr", "2 hr", "4h 10m", "4h 5m"

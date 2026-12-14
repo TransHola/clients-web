@@ -319,52 +319,81 @@ export function LocationSearchInput({
     onSelect(enrichedLoc)
   }
 
+  const [isFocused, setIsFocused] = React.useState(false)
   const showStatic = (!query || query.length === 0) && popularCitySuggestions.length > 0
   const hasResults = gisResults.length > 0 || recentResults.length > 0 || showStatic || Boolean(crossCountrySuggestion)
 
   return (
     <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
-      {/* Input */}
-      <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+      {/* Always-visible bordered address input box (unified with guest BookingConsole) */}
+      <div
+        style={{
+          position: 'relative',
+          display: 'flex',
+          alignItems: 'center',
+          width: '100%',
+          height: '36px',
+          padding: '0 8px 0 10px',
+          borderRadius: '10px',
+          background: disabled ? '#f1f5f9' : isFocused ? '#ffffff' : '#f8fafc',
+          border: hasError
+            ? '1.5px solid #ef4444'
+            : isFocused
+              ? '1.5px solid #2563eb'
+              : '1.5px solid #cbd5e1',
+          boxShadow: hasError
+            ? '0 0 0 3px rgba(239, 68, 68, 0.12)'
+            : isFocused
+              ? '0 0 0 3px rgba(37, 99, 235, 0.14)'
+              : '0 1px 2px rgba(15, 23, 42, 0.03)',
+          boxSizing: 'border-box',
+          transition: 'border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease',
+        }}
+      >
         <input
           type="text"
           disabled={disabled}
-          placeholder={hasError ? `Required: ${placeholder}` : placeholder}
+          placeholder={placeholder}
           value={query}
           onChange={(e) => {
-            hasSelectedRef.current = false  // user is re-typing → allow dropdown
+            hasSelectedRef.current = false // user is re-typing → allow dropdown
             setQuery(e.target.value)
             setSelectedDisplay(null)
             setIsOpen(true)
           }}
-          onFocus={handleFocus}
+          onFocus={() => {
+            setIsFocused(true)
+            handleFocus()
+          }}
+          onBlur={() => setIsFocused(false)}
           style={{
             width: '100%',
-            height: '52px',
-            padding: showLocateMe ? '0 76px 0 4px' : '0 36px 0 4px',
-            fontSize: selectedDisplay ? '14px' : '14px',
-            fontWeight: selectedDisplay ? 700 : 500,
-            border: 'none', outline: 'none',
+            height: '100%',
+            padding: showLocateMe ? '0 44px 0 0' : isLoading ? '0 24px 0 0' : '0 4px 0 0',
+            fontSize: '12.5px',
+            fontWeight: query ? 700 : 500,
+            border: 'none',
+            outline: 'none',
             background: 'transparent',
-            color: hasError ? '#ef4444' : '#0f172a',
+            color: hasError && !query ? '#ef4444' : '#0f172a',
             cursor: disabled ? 'not-allowed' : 'text',
-            opacity: disabled ? 0.5 : 1
+            opacity: disabled ? 0.6 : 1,
           }}
-          className={hasError ? 'placeholder-red-400' : ''}
+          className={hasError ? 'placeholder-red-400' : 'placeholder-slate-400'}
         />
-        {/* Sub-address shown via placeholder trick after selection */}
         {isLoading && (
-          <div style={{ position: 'absolute', right: showLocateMe ? '44px' : '10px' }}>
-            <Loader2 style={{ width: '15px', height: '15px', color: '#2563eb' }} className="animate-spin" />
+          <div style={{ position: 'absolute', right: showLocateMe ? '32px' : '8px', display: 'flex', alignItems: 'center' }}>
+            <Loader2 style={{ width: '14px', height: '14px', color: '#2563eb' }} className="animate-spin" />
           </div>
         )}
         {showLocateMe && onLocateMe && (
           <button
+            type="button"
             onMouseDown={(e) => { e.preventDefault(); onLocateMe() }}
-            title="Use my location"
-            style={{ position: 'absolute', right: '8px', background: 'none', border: 'none', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            title="Detect GPS location"
+            style={{ position: 'absolute', right: '6px', background: 'none', border: 'none', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
           >
-            <LocateFixed style={{ width: '18px', height: '18px', color: '#2563eb' }} />
+            <LocateFixed style={{ width: '15px', height: '15px', color: '#2563eb' }} />
           </button>
         )}
       </div>

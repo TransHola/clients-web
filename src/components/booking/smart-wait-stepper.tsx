@@ -14,6 +14,7 @@ interface SmartWaitStepperProps {
   maxCeil?: number
   onChange: (nextMin: number) => void
   ariaLabel?: string
+  tooltipLabel?: string
 }
 
 const PRESET_MINUTES = [2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 360]
@@ -24,11 +25,15 @@ export function SmartWaitStepper({
   maxCeil = 720,
   onChange,
   ariaLabel = "Waiting duration",
+  tooltipLabel,
 }: SmartWaitStepperProps) {
+  const resolvedTooltip = tooltipLabel || ariaLabel || "Waiting duration"
   const safeMins = Math.max(minFloor, Math.round(Number(valueMin) || minFloor))
   const autoUnit: "min" | "hr" = safeMins >= 60 ? "hr" : "min"
 
   const [isEditing, setIsEditing] = React.useState(false)
+  const [isHovered, setIsHovered] = React.useState(false)
+  const [hoverRect, setHoverRect] = React.useState<{ top: number; centerX: number } | null>(null)
   const [unitHint, setUnitHint] = React.useState<"min" | "hr">(autoUnit)
   const [draftText, setDraftText] = React.useState("")
   const [popoverRect, setPopoverRect] = React.useState<{ top: number; left: number } | null>(null)
@@ -142,19 +147,28 @@ export function SmartWaitStepper({
   return (
     <div
       ref={containerRef}
-      aria-label={ariaLabel}
+      aria-label={resolvedTooltip}
+      title={resolvedTooltip}
+      onMouseEnter={() => {
+        if (containerRef.current && typeof window !== "undefined") {
+          const r = containerRef.current.getBoundingClientRect()
+          setHoverRect({ top: Math.max(8, r.top - 8), centerX: r.left + r.width / 2 })
+        }
+        setIsHovered(true)
+      }}
+      onMouseLeave={() => setIsHovered(false)}
       style={{
-        height: "28px",
+        height: "30px",
         padding: "0 4px 0 8px",
         borderRadius: "8px",
-        border: isEditing ? "1.5px solid #7c3aed" : "1px solid #ddd6fe",
+        border: isEditing ? "1.5px solid #7c3aed" : "1.5px solid #ddd6fe",
         background: "#ffffff",
         boxSizing: "border-box",
         display: "flex",
         alignItems: "center",
         justifyContent: "space-between",
-        width: "132px",
-        boxShadow: isEditing ? "0 0 0 3px rgba(124, 58, 237, 0.12)" : "none",
+        width: "126px",
+        boxShadow: isEditing ? "0 0 0 3px rgba(124, 58, 237, 0.12)" : "0 1px 2px rgba(124, 58, 237, 0.06)",
         transition: "border-color 0.15s ease, box-shadow 0.15s ease",
       }}
     >
@@ -211,7 +225,7 @@ export function SmartWaitStepper({
         <button
           type="button"
           onClick={openEditor}
-          title={`Waiting time: ${formatSmartWaitDuration(safeMins)} — click to enter custom hours or minutes`}
+          title={resolvedTooltip}
           style={{
             display: "flex",
             alignItems: "baseline",
@@ -253,7 +267,7 @@ export function SmartWaitStepper({
           type="button"
           onClick={() => handleStep(-1)}
           disabled={safeMins <= minFloor}
-          title="Decrease waiting time"
+          title={`${resolvedTooltip} — decrease`}
           style={{
             width: "20px",
             height: "20px",
@@ -276,7 +290,7 @@ export function SmartWaitStepper({
           type="button"
           onClick={() => handleStep(1)}
           disabled={safeMins >= maxCeil}
-          title="Increase waiting time"
+          title={`${resolvedTooltip} — increase`}
           style={{
             width: "20px",
             height: "20px",
@@ -406,6 +420,47 @@ export function SmartWaitStepper({
             >
               Type e.g. <strong>45m</strong>, <strong>2h</strong>, <strong>2.5</strong>, or <strong>2h 30m</strong> + Enter
             </div>
+          </div>,
+          document.body
+        )}
+
+      {isHovered &&
+        !isEditing &&
+        hoverRect &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            role="tooltip"
+            style={{
+              position: "fixed",
+              top: `${hoverRect.top}px`,
+              left: `${hoverRect.centerX}px`,
+              transform: "translate(-50%, -100%)",
+              background: "#0f172a",
+              color: "#ffffff",
+              fontSize: "11px",
+              fontWeight: 700,
+              letterSpacing: "0.01em",
+              padding: "5px 10px",
+              borderRadius: "8px",
+              boxShadow: "0 8px 20px -4px rgba(15, 23, 42, 0.32)",
+              whiteSpace: "nowrap",
+              pointerEvents: "none",
+              zIndex: 100005,
+            }}
+          >
+            {resolvedTooltip}
+            <span
+              style={{
+                position: "absolute",
+                left: "50%",
+                bottom: "-4px",
+                transform: "translateX(-50%) rotate(45deg)",
+                width: "8px",
+                height: "8px",
+                background: "#0f172a",
+              }}
+            />
           </div>,
           document.body
         )}
