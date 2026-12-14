@@ -45,6 +45,14 @@ export function LoginForm({
 
   const searchParams = useSearchParams()
   const redirectTarget = searchParams.get('redirect')
+  const brandParam = searchParams.get('brand')
+  const authQuerySuffix = (() => {
+    const qs = new URLSearchParams()
+    if (brandParam) qs.set('brand', brandParam)
+    if (redirectTarget) qs.set('redirect', redirectTarget)
+    const str = qs.toString()
+    return str ? `?${str}` : ''
+  })()
 
   const {
       register,
@@ -352,13 +360,25 @@ export function LoginForm({
   }
 
   return (
-    <div className={cn("w-full", className)} {...props}>
-      <div className="text-center mb-10">
-          <h2 className="text-3xl font-bold text-slate-900 dark:text-slate-100 tracking-tight mb-2">Welcome Back</h2>
-          <p className="text-slate-500 dark:text-slate-400 text-sm">Sign in to book and manage your premium rides.</p>
+    <div
+      className={cn(
+        "w-full rounded-3xl bg-white dark:bg-slate-900/90 border border-slate-200/80 dark:border-slate-800 shadow-xl shadow-slate-200/60 dark:shadow-none p-6 sm:p-8",
+        className
+      )}
+      {...props}
+    >
+      <div className="mb-6">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/50 border border-blue-200/60 dark:border-blue-800/60 text-[11px] font-bold tracking-wider text-blue-600 dark:text-blue-400 uppercase mb-3">
+              <ShieldCheck size={13} className="text-emerald-500" />
+              Customer Portal Access
+          </div>
+          <h2 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-slate-100 tracking-tight">Welcome Back</h2>
+          <p className="text-slate-500 dark:text-slate-400 text-sm mt-1.5 leading-relaxed">
+              Sign in to access your instant quotes, guaranteed e-tickets, and live GPS trip tracking.
+          </p>
       </div>
 
-      <form onSubmit={handleSubmit(onSubmit as any)} className="p-8 space-y-5">
+      <form onSubmit={handleSubmit(onSubmit as any)} className="space-y-4">
         {authError && (
             <div className="p-3.5 bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/20 rounded-xl flex items-center gap-3 text-sm text-red-600 dark:text-red-400 font-medium animate-in fade-in slide-in-from-top-2">
                 <ShieldCheck size={16} className="text-red-500 dark:text-red-400 shrink-0" />
@@ -389,7 +409,7 @@ export function LoginForm({
         <div className="space-y-1.5">
             <div className="flex items-center justify-between ml-1">
                 <label htmlFor="password" className="text-sm font-medium text-slate-700 dark:text-slate-300">Password</label>
-                <Link href="/reset-password" className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors">
+                <Link href={`/reset-password${authQuerySuffix}`} className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 transition-colors">
                     Forgot password?
                 </Link>
             </div>
@@ -453,9 +473,9 @@ export function LoginForm({
         </button>
       </form>
 
-      <div className="text-center text-sm text-slate-500 dark:text-slate-400">
+      <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800/80 text-center text-sm text-slate-500 dark:text-slate-400">
           Don&apos;t have an account?{" "}
-          <Link href="/register" className="font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-500 transition-colors">
+          <Link href={`/register${authQuerySuffix}`} className="font-bold text-blue-600 dark:text-blue-400 hover:text-blue-500 hover:underline underline-offset-4 transition-colors">
               Create an account
           </Link>
       </div>

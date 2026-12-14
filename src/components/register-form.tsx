@@ -95,6 +95,13 @@ export function RegisterForm({
   const [otpCode, setOtpCode] = useState('')
   const [newResetPassword, setNewResetPassword] = useState('')
   const [showResetPassword, setShowResetPassword] = useState(false)
+  const [searchSuffix, setSearchSuffix] = useState('')
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.search) {
+      setSearchSuffix(window.location.search)
+    }
+  }, [])
 
   useEffect(() => {
     setMode(initialMode)
@@ -1092,13 +1099,22 @@ export function RegisterForm({
             {mode === 'register' && (
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
                 Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchToMode('login')}
-                  className="font-bold text-blue-600 dark:text-blue-400 hover:underline underline-offset-4 cursor-pointer"
-                >
-                  Sign In
-                </button>
+                {embedded ? (
+                  <button
+                    type="button"
+                    onClick={() => switchToMode('login')}
+                    className="font-bold text-blue-600 dark:text-blue-400 hover:underline underline-offset-4 cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                ) : (
+                  <Link
+                    href={`/login${searchSuffix}`}
+                    className="font-bold text-blue-600 dark:text-blue-400 hover:underline underline-offset-4"
+                  >
+                    Sign In
+                  </Link>
+                )}
                 {' • '}
                 <button
                   type="button"
