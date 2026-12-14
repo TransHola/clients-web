@@ -152,6 +152,7 @@ function dispatchAirlineBookingEmailClient(params: {
   email?: string;
   passengerName?: string;
   passengerPhone?: string;
+  bookingId?: string;
   bookingRef?: string;
   accountUserId?: string;
   option: any;
@@ -172,9 +173,10 @@ function dispatchAirlineBookingEmailClient(params: {
 
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 2900);
+  const bd = params.bookingDetails || {};
   const countryCode = String(
-    params.bookingDetails?.countryCode ||
-    params.bookingDetails?.pickup?.countryCode ||
+    bd.countryCode ||
+    bd.pickup?.countryCode ||
     'GLOBAL'
   ).toUpperCase();
 
@@ -184,34 +186,89 @@ function dispatchAirlineBookingEmailClient(params: {
       : `TRN-${String(params.bookingRef).substring(0, 8).toUpperCase()}`)
     : `TH-BK-${Math.floor(10000 + Math.random() * 90000)}`;
 
+  const sched = resolveTripSchedule(bd);
+  const rawDistNum = Number(bd.routeDistanceKm ?? bd.distance ?? 0);
+  const rawDurNum = Number(bd.routeDuration ?? bd.duration ?? 0);
+  const durationSeconds =
+    rawDurNum > 60 ? Math.round(rawDurNum) : rawDurNum > 0 ? Math.round(rawDurNum * 3600) : undefined;
+  const formattedDurMins =
+    durationSeconds && durationSeconds > 0
+      ? Math.floor(durationSeconds / 3600) > 0
+        ? `${Math.floor(durationSeconds / 3600)}h ${Math.round((durationSeconds % 3600) / 60)}m`
+        : `${Math.max(1, Math.round(durationSeconds / 60))} min`
+      : undefined;
+
+  const extractCoord = (raw: any): { lat: number; lon: number } | null => {
+    const c = raw?.coordinate || raw;
+    const lat = Number(c?.lat ?? c?.latitude);
+    const lon = Number(c?.lon ?? c?.lng ?? c?.longitude);
+    if (Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0)) {
+      return { lat, lon };
+    }
+    return null;
+  };
+
+  const pickupCoord = extractCoord(bd.pickup || bd.pickupLoc);
+  const dropoffCoord = extractCoord(bd.dropoff || bd.dropoffLoc);
+  const rawStops = Array.isArray(bd.stops)
+    ? bd.stops
+    : Array.isArray(bd.multiDayStore?.[0]?.stops)
+    ? bd.multiDayStore[0].stops
+    : [];
+  const normalizedStops = rawStops
+    .map((s: any) => {
+      const addr = String(s?.address || s?.value || s?.loc?.address || s?.name || '').trim();
+      const sc = extractCoord(s?.coord || s?.loc || s);
+      const waitMin = Number(s?.stopDurationMin ?? s?.waitMin ?? 15);
+      return {
+        address: addr,
+        waitMin,
+        waitText: `${waitMin} min`,
+        lat: sc?.lat,
+        lon: sc?.lon,
+      };
+    })
+    .filter((s: any) => s.address.length > 0);
+
+  const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://client.transhola.com';
+  const directTripTarget = encodeURIComponent(params.bookingId || refClean);
+  const directTripUrl = `${originBase}/trips/${directTripTarget}?ref=${encodeURIComponent(refClean)}`;
+
   fetch(`${SUPERADMIN_EMAIL_BASE_URL}/api/booking-email`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     signal: ctrl.signal,
     body: JSON.stringify({
       emails: Array.from(recipients),
+      bookingId: params.bookingId,
       bookingRef: refClean,
-      quoteRef: params.bookingDetails?.quotation_ref || '',
+      quoteRef: bd.quotation_ref || '',
       clientAction: 'booking',
       isAccountLoggedIn: true,
       accountUserId: params.accountUserId,
       countryCode,
-      city: params.bookingDetails?.city || '',
-      tripType: params.bookingDetails?.tripType || 'Charter Service',
-      passengers: Number(params.bookingDetails?.passengers || params.option?.totalSeats || 1),
-      dateStr: formatDateHuman(params.bookingDetails?.startDate || params.bookingDetails?.date || params.bookingDetails?.pickupDate) || 'Scheduled Date',
-      rawDate: params.bookingDetails?.startDate || params.bookingDetails?.date || '',
-      startTime: formatTimeAmPm(params.bookingDetails?.startTime || params.bookingDetails?.time) || '9:00 AM',
-      pickup: resolveAddressText(params.bookingDetails?.pickup, 'Origin Hub'),
-      dropoff: resolveAddressText(params.bookingDetails?.dropoff, 'Destination Hub'),
-      distanceText: params.bookingDetails?.routeDistanceKm
-        ? `${params.bookingDetails.routeDistanceKm} km`
-        : String(params.bookingDetails?.distance || '—'),
-      durationText: String(params.bookingDetails?.duration || params.option?.eta || '—'),
+      city: bd.city || '',
+      tripType: bd.tripType || 'Charter Service',
+      passengers: Number(bd.passengers || params.option?.totalSeats || 1),
+      dateStr: sched.hasDate ? sched.displayDate : (formatDateHuman(bd.startDate || bd.date || bd.pickupDate) || 'Scheduled Date'),
+      rawDate: sched.dateIso || bd.startDate || bd.date || '',
+      startTime: sched.startTimeAmPm || formatTimeAmPm(bd.startTime || bd.time) || '9:00 AM',
+      endTime: sched.finishTimeAmPm || undefined,
+      pickup: resolveAddressText(bd.pickup, 'Origin Hub'),
+      pickupWaitMin: Number(bd.pickupWaitMin || 0),
+      pickupCoord,
+      dropoff: resolveAddressText(bd.dropoff, 'Destination Hub'),
+      dropoffCoord,
+      stops: normalizedStops,
+      distanceKm: rawDistNum > 0 ? Math.round(rawDistNum * 10) / 10 : undefined,
+      distanceText: rawDistNum > 0 ? `${(Math.round(rawDistNum * 10) / 10).toFixed(1)} km` : undefined,
+      durationSeconds,
+      durationText: formattedDurMins || String(params.option?.eta || ''),
       currency: params.currency || 'EUR',
-      fleetTitle: params.option?.label || 'Executive Charter Fleet',
-      totalSeats: Number(params.option?.totalSeats || params.bookingDetails?.passengers || 14),
-      totalLuggage: Number(params.option?.totalLuggage || params.bookingDetails?.passengers || 14),
+      fleetTitle: params.option?.label || params.option?.title || 'Executive Charter Fleet',
+      vehiclesSummary: params.option?.vehiclesSummary || params.option?.label || params.option?.title,
+      totalSeats: Number(params.option?.totalSeats || bd.passengers || 14),
+      totalLuggage: Number(params.option?.totalLuggage || bd.passengers || 14),
       totalPrice: Number(params.option?.price || 0),
       baseCharterFare: params.option?.baseCharterFare,
       deadheadCost: params.option?.deadheadCost,
@@ -230,7 +287,8 @@ function dispatchAirlineBookingEmailClient(params: {
       passengerPhone: params.passengerPhone || '',
       isThirdParty: Boolean(params.isThirdParty),
       billingEntity: params.thirdPartyInfo?.company || undefined,
-      clientPortalUrl: typeof window !== 'undefined' ? `${window.location.origin}/bookings` : 'https://client.transhola.com/bookings'
+      manageBookingUrl: directTripUrl,
+      clientPortalUrl: directTripUrl
     })
   })
     .catch((err) => console.warn('[Airline Booking E-Ticket] Non-blocking dispatch warning:', err))
@@ -1945,6 +2003,7 @@ async function executeFinalBookingWithLegalConsent(params: {
     passengerPhone:
       authUser?.phone || params.thirdPartyInfo?.phone || bd?.thirdPartyInfo?.phone,
     accountUserId: authUser?.id,
+    bookingId: confirmedBookingId,
     bookingRef: confirmedBookingRef,
     option: params.option,
     bookingDetails: bd,

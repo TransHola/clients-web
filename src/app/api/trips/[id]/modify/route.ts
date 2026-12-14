@@ -326,9 +326,9 @@ export async function POST(
     }
 
     const currentStatus = String(booking.status || "confirmed").toLowerCase()
-    if (["completed", "cancelled", "no_show", "in_progress"].includes(currentStatus)) {
+    if (["completed", "cancelled", "canceled", "no_show", "in_progress", "en_route", "arrived"].includes(currentStatus)) {
       return NextResponse.json(
-        { error: `Cannot edit a trip whose status is '${currentStatus}'.` },
+        { error: `Self-service trip updates are locked because this reservation is '${currentStatus.replace(/_/g, " ")}'.` },
         { status: 400 }
       )
     }
@@ -359,6 +359,16 @@ export async function POST(
       : []
 
     const oldStartIso = booking.scheduled_at || booking.pickup_date || booking.start_time || new Date().toISOString()
+    const oldStartMs = new Date(oldStartIso).getTime()
+    if (Number.isFinite(oldStartMs) && oldStartMs < Date.now() - 15 * 60_000) {
+      return NextResponse.json(
+        {
+          error:
+            "Self-service trip editing is closed because the scheduled departure window has already elapsed. Please contact 24/7 Dispatch Support via Live Chat or VoIP.",
+        },
+        { status: 400 }
+      )
+    }
     const oldEndIso =
       booking.end_time ||
       new Date(new Date(oldStartIso).getTime() + 4 * 3600_000).toISOString()

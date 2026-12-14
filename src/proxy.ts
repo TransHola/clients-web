@@ -43,6 +43,23 @@ export async function proxy(request: NextRequest) {
   )
   const user = resolved?.user || null
 
+  // Legacy & direct email confirmation links (/?booking_ref=TRN-XXXXXX) -> redirect straight to /trips/TRN-XXXXXX
+  const emailBookingRef = request.nextUrl.searchParams.get('booking_ref')?.trim()
+  if (pathname === '/' && emailBookingRef) {
+    const tripPath = `/trips/${encodeURIComponent(emailBookingRef)}?ref=${encodeURIComponent(emailBookingRef)}`
+    const url = request.nextUrl.clone()
+    if (!user) {
+      url.pathname = '/login'
+      url.search = ''
+      url.searchParams.set('redirect', tripPath)
+      return NextResponse.redirect(url)
+    }
+    url.pathname = `/trips/${encodeURIComponent(emailBookingRef)}`
+    url.search = ''
+    url.searchParams.set('ref', emailBookingRef)
+    return NextResponse.redirect(url)
+  }
+
   const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))
 
   // If unauthenticated and visiting a non-public route (including root /), redirect cleanly to /login

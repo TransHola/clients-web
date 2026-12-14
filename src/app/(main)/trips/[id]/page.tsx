@@ -247,8 +247,45 @@ export default function BookingDetailsProfile() {
    const [hasUnread, setHasUnread] = useState(false);
    const [voipTriggerCount, setVoipTriggerCount] = useState(0);
    const [isEditTripOpen, setIsEditTripOpen] = useState(false);
+   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+   const [isCancellingTrip, setIsCancellingTrip] = useState(false);
    const [modificationHistory, setModificationHistory] = useState<any[]>([]);
    const autoEditHandledRef = useRef(false);
+
+   const isCancelledTrip = bookingStatus === "cancelled" || bookingStatus === "canceled";
+   const isCompletedTrip = bookingStatus === "completed";
+   const isActiveInMotion = ["en_route", "arrived", "in_progress", "delayed", "on_hold"].includes(bookingStatus);
+   const isMissedOrNoShow =
+      !isCompletedTrip && !isCancelledTrip && !isActiveInMotion && (isMissed || bookingStatus === "no_show");
+   const isEligibleForUpdates =
+      !isCompletedTrip && !isCancelledTrip && !isActiveInMotion && !isMissedOrNoShow;
+
+   const handleConfirmCancelTrip = async () => {
+      if (!booking?.id || isCancellingTrip) return;
+      setIsCancellingTrip(true);
+      try {
+         const { data: { session } } = await supabase.auth.getSession();
+         const headers: Record<string, string> = { "Content-Type": "application/json" };
+         if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
+         const res = await fetch("/api/client-records", {
+            method: "PATCH",
+            credentials: "include",
+            headers,
+            body: JSON.stringify({
+               bookingId: booking.id,
+               bookingRef: booking.ref,
+               action: "cancel",
+            }),
+         });
+         if (res.ok) {
+            setBookingStatus("cancelled");
+            setIsCancelModalOpen(false);
+            fetchBooking();
+         }
+      } catch {} finally {
+         setIsCancellingTrip(false);
+      }
+   };
 
    const handleContextResolved = ({
       currentUser,
@@ -316,8 +353,17 @@ export default function BookingDetailsProfile() {
       let data: any = null
       try {
          const isUuid = /^[0-9a-f-]{36}$/i.test(decodedId)
+         const urlRefParam = (searchParams?.get('ref') || (!isUuid ? decodedId : '') || '').trim().toUpperCase()
          const savedQuoteRefs = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('transhola_recent_quote_refs') || '[]') : []
-         const savedBookRefs = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('transhola_recent_booking_refs') || '[]') : []
+         const savedBookRefs: string[] = typeof window !== 'undefined' ? JSON.parse(localStorage.getItem('transhola_recent_booking_refs') || '[]') : []
+         if (urlRefParam && !savedBookRefs.includes(urlRefParam)) {
+            savedBookRefs.unshift(urlRefParam)
+            if (typeof window !== 'undefined') {
+               try {
+                  localStorage.setItem('transhola_recent_booking_refs', JSON.stringify(savedBookRefs.slice(0, 15)))
+               } catch {}
+            }
+         }
          const allRefs = [...savedBookRefs, ...savedQuoteRefs].join(',')
          const queryUrl = isUuid
             ? `/api/client-records?id=${encodeURIComponent(decodedId)}${allRefs ? `&refs=${encodeURIComponent(allRefs)}` : ''}`
@@ -569,12 +615,12 @@ export default function BookingDetailsProfile() {
          booking &&
          !autoEditHandledRef.current &&
          searchParams?.get("edit") === "1" &&
-         !["completed", "cancelled", "no_show", "in_progress"].includes(bookingStatus)
+         isEligibleForUpdates
       ) {
          autoEditHandledRef.current = true;
          setIsEditTripOpen(true);
       }
-   }, [booking, bookingStatus, searchParams]);
+   }, [booking, isEligibleForUpdates, searchParams]);
 
    useClientRealtime(
       ["bookings", "booking_legs", "booking_stops", "dispatch_pings", "vehicles", "drivers"],
@@ -706,23 +752,40 @@ export default function BookingDetailsProfile() {
                               <span className="text-3xl font-black text-foreground tracking-tight">
                                  {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(booking.price)}
                               </span>
-                              <span className="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full">
-                                 Paid in Full
+                              <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${
+                                 isCancelledTrip
+                                    ? "text-rose-700 bg-rose-50 border-rose-200 dark:text-rose-400 dark:bg-rose-950/40 dark:border-rose-800"
+                                    : isMissedOrNoShow
+                                    ? "text-amber-700 bg-amber-50 border-amber-200 dark:text-amber-400 dark:bg-amber-950/40 dark:border-amber-800"
+                                    : "text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800"
+                              }`}>
+                                 {isCancelledTrip ? "Cancelled" : isCompletedTrip ? "Completed • Paid" : isMissedOrNoShow ? "Schedule Elapsed" : "Paid in Full"}
                               </span>
                            </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                           {!["completed", "cancelled", "no_show", "in_progress"].includes(bookingStatus) && (
-                              <Button
-                                 variant="outline"
-                                 size="sm"
-                                 onClick={() => setIsEditTripOpen(true)}
-                                 className="rounded-xl font-black text-xs gap-1.5 h-9 border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-400 hover:bg-blue-600 hover:text-white hover:border-blue-600 cursor-pointer transition-all"
-                              >
-                                 <Pencil className="h-3.5 w-3.5" />
-                                 <span>Edit Trip</span>
-                              </Button>
+                           {isEligibleForUpdates && (
+                              <>
+                                 <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setIsEditTripOpen(true)}
+                                    className="rounded-xl font-black text-xs gap-1.5 h-9 border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-400 hover:bg-blue-600 hover:text-white hover:border-blue-600 cursor-pointer transition-all"
+                                 >
+                                    <Pencil className="h-3.5 w-3.5" />
+                                    <span>Edit Trip</span>
+                                 </Button>
+                                 <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setIsCancelModalOpen(true)}
+                                    className="rounded-xl font-bold text-xs gap-1.5 h-9 border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer transition-all"
+                                 >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span>Cancel Trip</span>
+                                 </Button>
+                              </>
                            )}
                            <Button
                               variant="outline"
@@ -764,6 +827,149 @@ export default function BookingDetailsProfile() {
                               <span>Live Trip Chat</span>
                            </Button>
                         </div>
+                     </div>
+                  </div>
+
+                  {/* Dynamic Lifecycle Eligibility & Manage Booking Scenario Banner */}
+                  <div className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                     isCancelledTrip
+                        ? "bg-rose-50/80 border-rose-200 text-rose-900"
+                        : isMissedOrNoShow
+                        ? "bg-amber-50/90 border-amber-200 text-amber-950"
+                        : isCompletedTrip
+                        ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                        : isActiveInMotion
+                        ? "bg-indigo-50/80 border-indigo-200 text-indigo-950"
+                        : "bg-blue-50/70 border-blue-200/80 text-slate-900"
+                  }`}>
+                     <div className="flex items-start sm:items-center gap-3">
+                        <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${
+                           isCancelledTrip
+                              ? "bg-rose-600 text-white"
+                              : isMissedOrNoShow
+                              ? "bg-amber-500 text-white"
+                              : isCompletedTrip
+                              ? "bg-emerald-600 text-white"
+                              : isActiveInMotion
+                              ? "bg-indigo-600 text-white"
+                              : "bg-blue-600 text-white"
+                        }`}>
+                           {isCancelledTrip || isMissedOrNoShow ? (
+                              <AlertTriangle className="h-4 w-4" />
+                           ) : isCompletedTrip ? (
+                              <CheckCircle2 className="h-4 w-4" />
+                           ) : isActiveInMotion ? (
+                              <Navigation className="h-4 w-4" />
+                           ) : (
+                              <Pencil className="h-4 w-4" />
+                           )}
+                        </div>
+                        <div className="text-xs leading-relaxed">
+                           {isCancelledTrip ? (
+                              <>
+                                 <p className="font-black">Reservation Cancelled — Trip Modifications Locked</p>
+                                 <p className="text-[11px] opacity-85">This booking has been cancelled and cannot be edited. You can review the full audit log or book a new trip.</p>
+                              </>
+                           ) : isMissedOrNoShow ? (
+                              <>
+                                 <p className="font-black">Scheduled Pickup Window Elapsed — Self-Service Edits Locked</p>
+                                 <p className="text-[11px] opacity-85">Because the scheduled pickup time has passed without trip completion, online itinerary changes are closed. Contact 24/7 Dispatch Support or book a replacement transfer.</p>
+                              </>
+                           ) : isCompletedTrip ? (
+                              <>
+                                 <p className="font-black">Trip Completed — Post-Trip Actions Available</p>
+                                 <p className="text-[11px] opacity-85">Itinerary edits are closed. You can print your official itinerary receipt, rate your service, or submit a Lost &amp; Found inquiry.</p>
+                              </>
+                           ) : isActiveInMotion ? (
+                              <>
+                                 <p className="font-black">Live Service Active — Coordinate Directly with Dispatch</p>
+                                 <p className="text-[11px] opacity-85">Your fleet/chauffeur is active for this reservation, so self-service route &amp; fare edits are locked. Use Live Tracking or Live Chat &amp; VoIP for instant assistance.</p>
+                              </>
+                           ) : (
+                              <>
+                                 <p className="font-black">Upcoming Reservation — Eligible for Self-Service Updates</p>
+                                 <p className="text-[11px] opacity-80">Update pickup, intermediate stops, destination, schedule, or passenger count with instant fare recalculation and full audit history.</p>
+                              </>
+                           )}
+                        </div>
+                     </div>
+
+                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {isEligibleForUpdates && (
+                           <Button
+                              size="sm"
+                              onClick={() => setIsEditTripOpen(true)}
+                              className="h-8 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
+                           >
+                              <Pencil className="h-3.5 w-3.5" /> Modify Itinerary
+                           </Button>
+                        )}
+                        {isActiveInMotion && (
+                           <Button
+                              size="sm"
+                              onClick={() => setActiveTab("operations")}
+                              className="h-8 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
+                           >
+                              <Activity className="h-3.5 w-3.5" /> Open Live Tracking
+                           </Button>
+                        )}
+                        {isMissedOrNoShow && (
+                           <>
+                              <Button
+                                 size="sm"
+                                 onClick={() => setActiveTab("client_comm")}
+                                 className="h-8 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
+                              >
+                                 <MessageSquare className="h-3.5 w-3.5" /> Contact Dispatch
+                              </Button>
+                              <Button
+                                 size="sm"
+                                 variant="outline"
+                                 onClick={() => router.push("/?intent=booking")}
+                                 className="h-8 rounded-xl bg-white text-amber-900 border-amber-300 hover:bg-amber-100 text-xs font-bold cursor-pointer"
+                              >
+                                 Rebook Trip
+                              </Button>
+                           </>
+                        )}
+                        {isCompletedTrip && (
+                           <>
+                              <Button
+                                 size="sm"
+                                 onClick={() => setActiveTab("reviews")}
+                                 className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
+                              >
+                                 <Star className="h-3.5 w-3.5" /> Rate Service
+                              </Button>
+                              <Button
+                                 size="sm"
+                                 variant="outline"
+                                 onClick={() => router.push("/?intent=booking")}
+                                 className="h-8 rounded-xl bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-100 text-xs font-bold cursor-pointer"
+                              >
+                                 Book Again
+                              </Button>
+                           </>
+                        )}
+                        {isCancelledTrip && (
+                           <>
+                              <Button
+                                 size="sm"
+                                 variant="outline"
+                                 onClick={() => setActiveTab("history")}
+                                 className="h-8 rounded-xl bg-white text-rose-900 border-rose-300 hover:bg-rose-100 text-xs font-bold gap-1.5 cursor-pointer"
+                              >
+                                 <History className="h-3.5 w-3.5" /> Audit Log
+                              </Button>
+                              <Button
+                                 size="sm"
+                                 onClick={() => router.push("/?intent=booking")}
+                                 className="h-8 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                              >
+                                 Book New Trip
+                              </Button>
+                           </>
+                        )}
                      </div>
                   </div>
 
@@ -1700,7 +1906,7 @@ export default function BookingDetailsProfile() {
                                  Immutable chronological record of every itinerary modification, fare adjustment, and operational status update for Trip #{booking.ref}.
                               </CardDescription>
                            </div>
-                           {!["completed", "cancelled", "no_show", "in_progress"].includes(bookingStatus) && (
+                           {isEligibleForUpdates && (
                               <Button
                                  size="sm"
                                  onClick={() => setIsEditTripOpen(true)}
@@ -1932,6 +2138,43 @@ export default function BookingDetailsProfile() {
                   fetchBooking();
                }}
             />
+         )}
+
+         {/* Direct Trip Cancellation Confirmation Modal */}
+         {booking && isCancelModalOpen && (
+            <div className="fixed inset-0 z-[10030] flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+                  <div className="w-12 h-12 rounded-full bg-rose-100 border-4 border-rose-50 flex items-center justify-center mx-auto">
+                     <AlertTriangle className="w-6 h-6 text-rose-600" />
+                  </div>
+                  <div className="text-center space-y-1.5">
+                     <h3 className="text-lg font-black text-slate-900">Cancel Trip #{booking.ref}?</h3>
+                     <p className="text-xs text-slate-500 leading-relaxed">
+                        Cancelling this reservation will release your assigned fleet and record the cancellation in your permanent audit log. Policy terms apply based on remaining hours before departure.
+                     </p>
+                  </div>
+                  <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+                     <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setIsCancelModalOpen(false)}
+                        disabled={isCancellingTrip}
+                        className="rounded-xl font-bold text-xs cursor-pointer"
+                     >
+                        Keep Reservation
+                     </Button>
+                     <Button
+                        type="button"
+                        onClick={handleConfirmCancelTrip}
+                        disabled={isCancellingTrip}
+                        className="rounded-xl font-bold text-xs bg-rose-600 hover:bg-rose-700 text-white gap-1.5 cursor-pointer"
+                     >
+                        {isCancellingTrip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                        Confirm Cancellation
+                     </Button>
+                  </div>
+               </div>
+            </div>
          )}
 
          {/* Quick Jump to Force-Mounted Live Trip Chat & VoIP Tab (Never spawns duplicate WebRTC rooms) */}
