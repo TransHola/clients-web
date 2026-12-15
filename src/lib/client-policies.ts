@@ -127,14 +127,8 @@ export interface ClientNoShowPolicyConfig {
 export interface OperatorViolationTier {
     id: string
     enabled: boolean
-    /** Dynamically synthesized by Smart AI Naming Agent from live tier config */
+    /** Dynamically synthesized by Smart AI Naming Agent from live severity & penalty config */
     name: string
-
-    /** Frequency / Repeat Offense Tier Matching */
-    frequencyEnabled: boolean
-    minOccurrences: number
-    maxOccurrences: number | null
-    windowDays: number
 
     /** Penalty Fee & Operator/Platform Split */
     feeEnabled: boolean
@@ -444,21 +438,30 @@ export function synthesizeNoShowTierName(
 }
 
 /**
- * Smart AI Policy Naming Agent — Operator-Reported Violation Escalation Tier
+ * Smart AI Policy Naming Agent — Operator-Reported Violation Severity Tier
+ * (No Frequency Window — structured strictly by Severity Tier, Financial Penalty, Refund Void, and Account Action)
  */
 export function synthesizeViolationTierName(
     tier: OperatorViolationTier,
-    currencySymbol = "$"
+    currencySymbol = "$",
+    tierIndex = 0,
+    totalTiers = 1
 ): string {
     const sym = currencySymbol || "$"
-    const freqPart =
-        summarizeFrequencyCompact(
-            tier.frequencyEnabled,
-            tier.minOccurrences,
-            tier.maxOccurrences,
-            tier.windowDays,
-            "Offense"
-        ) || "Any Confirmed Offense"
+    const severityPart =
+        totalTiers <= 1
+            ? "Standard Severity"
+            : totalTiers === 2
+                ? tierIndex === 0
+                    ? "Minor / Standard Severity"
+                    : "Severe / Escalated Severity"
+                : tierIndex === 0
+                    ? "Minor Severity"
+                    : tierIndex === 1
+                        ? "Moderate Severity"
+                        : tierIndex === 2
+                            ? "Severe Severity"
+                            : `Critical Level ${tierIndex + 1}`
 
     const feePart =
         tier.feeEnabled && Number(tier.feeAmount) > 0
@@ -472,7 +475,7 @@ export function synthesizeViolationTierName(
         tier.suspensionDays
     )
 
-    return [freqPart, "—", feePart, forfeitPart, govPart].filter(Boolean).join(" ")
+    return [severityPart, "—", feePart, forfeitPart, govPart].filter(Boolean).join(" ")
 }
 
 /**
@@ -549,22 +552,40 @@ export function synchronizeAllPolicyTierNames(
     })
 
     const namedViolationCats = (policies.operatorReportedViolationsPolicy.categories || []).map(
-        (cat) => ({
-            ...cat,
-            tiers: (cat.tiers || []).map((t) => {
-                const actionsEnabled =
-                    t.actionsEnabled ?? (Array.isArray(t.actions) && t.actions.length > 0)
-                const normalized: OperatorViolationTier = {
-                    ...t,
-                    actionsEnabled,
-                    actions: actionsEnabled ? t.actions || [] : [],
-                }
-                return {
-                    ...normalized,
-                    name: synthesizeViolationTierName(normalized, currencySymbol),
-                }
-            }),
-        })
+        (cat) => {
+            const totalTiers = (cat.tiers || []).length
+            return {
+                ...cat,
+                requireEvidence: cat.requireEvidence ?? true,
+                tiers: (cat.tiers || []).map((t: any, idx: number) => {
+                    const actionsEnabled =
+                        t.actionsEnabled ?? (Array.isArray(t.actions) && t.actions.length > 0)
+                    const normalized: OperatorViolationTier = {
+                        id: t.id,
+                        enabled: t.enabled !== false,
+                        name: "",
+                        feeEnabled: Boolean(t.feeEnabled),
+                        feeType: t.feeType === "percentage" ? "percentage" : "flat",
+                        feeAmount: Number(t.feeAmount || 0),
+                        payoutSplit: t.payoutSplit || {
+                            enabled: false,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 0,
+                            platformShareType: "flat",
+                            platformShareAmount: 0,
+                        },
+                        forfeitTripRefundOrCredit: Boolean(t.forfeitTripRefundOrCredit),
+                        actionsEnabled,
+                        actions: actionsEnabled ? t.actions || [] : [],
+                        suspensionDays: Number(t.suspensionDays || 7),
+                    }
+                    return {
+                        ...normalized,
+                        name: synthesizeViolationTierName(normalized, currencySymbol, idx, totalTiers),
+                    }
+                }),
+            }
+        }
     )
 
     return {
@@ -917,10 +938,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-damage-t1",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 1,
-                        maxOccurrences: 1,
-                        windowDays: 180,
                         feeEnabled: true,
                         feeType: "flat",
                         feeAmount: 150,
@@ -940,10 +957,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-damage-t2",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 2,
-                        maxOccurrences: null,
-                        windowDays: 180,
                         feeEnabled: true,
                         feeType: "flat",
                         feeAmount: 350,
@@ -973,10 +986,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-smoke-t1",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 1,
-                        maxOccurrences: 1,
-                        windowDays: 180,
                         feeEnabled: true,
                         feeType: "flat",
                         feeAmount: 200,
@@ -996,10 +1005,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-smoke-t2",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 2,
-                        maxOccurrences: null,
-                        windowDays: 180,
                         feeEnabled: true,
                         feeType: "flat",
                         feeAmount: 300,
@@ -1029,10 +1034,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-clean-t1",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 1,
-                        maxOccurrences: 1,
-                        windowDays: 180,
                         feeEnabled: true,
                         feeType: "flat",
                         feeAmount: 100,
@@ -1052,10 +1053,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-clean-t2",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 2,
-                        maxOccurrences: null,
-                        windowDays: 180,
                         feeEnabled: true,
                         feeType: "flat",
                         feeAmount: 250,
@@ -1078,17 +1075,13 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                 enabled: true,
                 name: "Unruly or Unsafe Passenger Conduct",
                 description: "Harassment, safety interference, or refusal to follow chauffeur safety directives.",
-                requireEvidence: false,
+                requireEvidence: true,
                 resolutionMode: "manual_review",
                 tiers: [
                     {
                         id: "orv-conduct-t1",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 1,
-                        maxOccurrences: 1,
-                        windowDays: 365,
                         feeEnabled: false,
                         feeType: "flat",
                         feeAmount: 0,
@@ -1108,10 +1101,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-conduct-t2",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 2,
-                        maxOccurrences: 2,
-                        windowDays: 365,
                         feeEnabled: false,
                         feeType: "flat",
                         feeAmount: 0,
@@ -1131,10 +1120,6 @@ const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
                         id: "orv-conduct-t3",
                         enabled: true,
                         name: "",
-                        frequencyEnabled: true,
-                        minOccurrences: 3,
-                        maxOccurrences: null,
-                        windowDays: 365,
                         feeEnabled: false,
                         feeType: "flat",
                         feeAmount: 0,
@@ -1383,10 +1368,6 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                             id: `${v.id || idx}-t1`,
                             enabled: true,
                             name: "",
-                            frequencyEnabled: true,
-                            minOccurrences: 1,
-                            maxOccurrences: 1,
-                            windowDays: Number(v.timeframeDays || 180),
                             feeEnabled: hasFee,
                             feeType,
                             feeAmount: feeAmt,
@@ -1406,10 +1387,6 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                             id: `${v.id || idx}-t2`,
                             enabled: true,
                             name: "",
-                            frequencyEnabled: true,
-                            minOccurrences: 2,
-                            maxOccurrences: null,
-                            windowDays: Number(v.timeframeDays || 180),
                             feeEnabled: hasFee,
                             feeType,
                             feeAmount: hasFee ? Math.round(feeAmt * 1.5) : 0,
