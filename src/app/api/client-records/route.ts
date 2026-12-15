@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { resolveVerifiedUserFromCookiesOrHeader } from '@/lib/auth/clientSession'
 import { resolveBookingLifecycleState } from '@/lib/schedule-utils'
+import {
+  previewBookingPolicyOutcome,
+  applyClientCreditAndGovernanceLedger,
+} from '@/lib/client-policy-settlement'
 
 export const dynamic = 'force-dynamic'
 
@@ -256,7 +260,7 @@ export async function PATCH(request: NextRequest) {
     const adminClient = createAdminClient()
     const { data: existing } = await (adminClient as any)
       .from('bookings')
-      .select('id, customer_id, user_id, booking_ref')
+      .select('*')
       .eq('id', bookingId)
       .maybeSingle()
 
@@ -274,11 +278,44 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
+    const { outcome } = await previewBookingPolicyOutcome({
+      adminClient,
+      booking: existing,
+      eventType: 'cancellation',
+    })
+
+    if (outcome.blockedByCutoff) {
+      return NextResponse.json(
+        { error: outcome.cutoffMessage || 'Cancellation blocked by pickup cutoff window', settlement: outcome },
+        { status: 409 }
+      )
+    }
+
+    const nowIso = new Date().toISOString()
+    const ownerId = existing.user_id || existing.customer_id || userId || null
+    const { creditVoucherId } = await applyClientCreditAndGovernanceLedger({
+      adminClient,
+      ownerId,
+      booking: existing,
+      outcome,
+    })
+
+    const nextDetails = {
+      ...((existing.booking_details as any) || {}),
+      policySettlement: {
+        ...outcome,
+        creditVoucherId,
+        settledAt: nowIso,
+        reason: String(body?.reason || 'Client-initiated cancellation'),
+      },
+    }
+
     const { error: updErr } = await (adminClient as any)
       .from('bookings')
       .update({
         status: 'cancelled',
-        cancelled_at: new Date().toISOString(),
+        cancelled_at: nowIso,
+        booking_details: nextDetails,
       })
       .eq('id', bookingId)
 
@@ -286,7 +323,32 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: updErr.message }, { status: 500 })
     }
 
-    return NextResponse.json({ success: true }, { status: 200 })
+    try {
+      const actorName =
+        resolved?.user?.user_metadata?.full_name ||
+        resolved?.user?.email ||
+        existing.booking_details?.passengerName ||
+        'Client'
+      await (adminClient as any).from('audit_logs').insert({
+        user_id: userId || null,
+        actor: actorName,
+        actor_name: actorName,
+        platform: 'Client Portal',
+        action: 'CLIENT_TRIP_CANCELLED_WITH_POLICY',
+        entity_type: 'booking',
+        entity_id: existing.id,
+        target_id: existing.id,
+        detail: `${outcome.matchedTierName} • ${outcome.summaryDetail}`,
+        metadata: {
+          booking_id: existing.id,
+          booking_ref: existing.booking_ref,
+          actor_role: 'Client',
+          policy_settlement: nextDetails.policySettlement,
+        },
+      })
+    } catch {}
+
+    return NextResponse.json({ success: true, settlement: nextDetails.policySettlement }, { status: 200 })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Failed to update booking' }, { status: 500 })
   }

@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/server"
 import { resolveVerifiedUserFromCookiesOrHeader } from "@/lib/auth/clientSession"
+import {
+  previewBookingPolicyOutcome,
+  applyClientCreditAndGovernanceLedger,
+} from "@/lib/client-policy-settlement"
 
 export const dynamic = "force-dynamic"
 
@@ -140,6 +144,25 @@ export async function POST(
           dbPatch.cancelled_at = booking.cancelled_at || nowIso
           if (patch.releaseOperatorOnCancel) {
             dbPatch.assigned_operator_id = null
+          }
+          if (nextStatus === "no_show") {
+            const { outcome } = await previewBookingPolicyOutcome({
+              adminClient: admin,
+              booking,
+              eventType: "no_show",
+            })
+            const { creditVoucherId } = await applyClientCreditAndGovernanceLedger({
+              adminClient: admin,
+              ownerId: booking.user_id || booking.customer_id || resolved.user.id || null,
+              booking,
+              outcome,
+            })
+            nextDetails.policySettlement = {
+              ...outcome,
+              creditVoucherId,
+              settledAt: nowIso,
+              reason: "Confirmed Client No-Show Policy Settlement",
+            }
           }
         }
       }

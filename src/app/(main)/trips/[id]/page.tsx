@@ -249,6 +249,10 @@ export default function BookingDetailsProfile() {
    const [isEditTripOpen, setIsEditTripOpen] = useState(false);
    const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
    const [isCancellingTrip, setIsCancellingTrip] = useState(false);
+   const [cancelPolicyPreview, setCancelPolicyPreview] = useState<any | null>(null);
+   const [isLoadingCancelPreview, setIsLoadingCancelPreview] = useState(false);
+   const [cancelErrorMsg, setCancelErrorMsg] = useState<string | null>(null);
+   const [policySettlement, setPolicySettlement] = useState<any | null>(null);
    const [modificationHistory, setModificationHistory] = useState<any[]>([]);
    const [operatorChangeRequests, setOperatorChangeRequests] = useState<any[]>([]);
    const [decidingReqId, setDecidingReqId] = useState<string | null>(null);
@@ -288,9 +292,35 @@ export default function BookingDetailsProfile() {
    const isEligibleForUpdates =
       !isCompletedTrip && !isCancelledTrip && !isActiveInMotion && !isMissedOrNoShow;
 
+   useEffect(() => {
+      if (!booking?.id) return;
+      let active = true;
+      (async () => {
+         if (isCancelModalOpen) setIsLoadingCancelPreview(true);
+         try {
+            const { data: { session } } = await supabase.auth.getSession();
+            const headers: Record<string, string> = {};
+            if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
+            const res = await fetch(`/api/trips/${encodeURIComponent(booking.id)}/policy-preview`, {
+               credentials: "include",
+               headers,
+            });
+            if (res.ok && active) {
+               const json = await res.json();
+               setCancelPolicyPreview(json?.cancellationPreview || null);
+               if (json?.existingSettlement) setPolicySettlement(json.existingSettlement);
+            }
+         } catch {} finally {
+            if (active) setIsLoadingCancelPreview(false);
+         }
+      })();
+      return () => { active = false; };
+   }, [booking?.id, isCancelModalOpen, bookingStatus]);
+
    const handleConfirmCancelTrip = async () => {
       if (!booking?.id || isCancellingTrip) return;
       setIsCancellingTrip(true);
+      setCancelErrorMsg(null);
       try {
          const { data: { session } } = await supabase.auth.getSession();
          const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -305,10 +335,14 @@ export default function BookingDetailsProfile() {
                action: "cancel",
             }),
          });
+         const payload = await res.json().catch(() => ({}));
          if (res.ok) {
+            if (payload?.settlement) setPolicySettlement(payload.settlement);
             setBookingStatus("cancelled");
             setIsCancelModalOpen(false);
             fetchBooking();
+         } else {
+            setCancelErrorMsg(payload?.error || "Unable to cancel trip under current policy window.");
          }
       } catch { } finally {
          setIsCancellingTrip(false);
@@ -903,12 +937,28 @@ export default function BookingDetailsProfile() {
                            {isCancelledTrip ? (
                               <>
                                  <p className="font-black">Reservation Cancelled — Trip Modifications Locked</p>
-                                 <p className="text-[11px] opacity-85">This booking has been cancelled and cannot be edited. You can review the full audit log or book a new trip.</p>
+                                 <p className="text-[11px] opacity-85">
+                                    {policySettlement?.summaryDetail ||
+                                       "This booking has been cancelled and cannot be edited. You can review the full audit log or book a new trip."}
+                                    {policySettlement?.creditExpiresAt && (
+                                       <span className="font-bold block mt-0.5">
+                                          Credit Voucher {policySettlement.creditVoucherId ? `#${policySettlement.creditVoucherId} • ` : ""}
+                                          Valid until {new Date(policySettlement.creditExpiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
+                                       </span>
+                                    )}
+                                 </p>
                               </>
                            ) : isMissedOrNoShow ? (
                               <>
-                                 <p className="font-black">Scheduled Pickup Window Elapsed — Self-Service Edits Locked</p>
-                                 <p className="text-[11px] opacity-85">Because the scheduled pickup time has passed without trip completion, online itinerary changes are closed. Contact 24/7 Dispatch Support or book a replacement transfer.</p>
+                                 <p className="font-black">
+                                    {bookingStatus === "no_show"
+                                       ? `No-Show Policy Applied — ${policySettlement?.summaryHeadline || "Self-Service Edits Locked"}`
+                                       : "Scheduled Pickup Window Elapsed — Self-Service Edits Locked"}
+                                 </p>
+                                 <p className="text-[11px] opacity-85">
+                                    {policySettlement?.summaryDetail ||
+                                       "Because the scheduled pickup time has passed without trip completion, online itinerary changes are closed. Contact 24/7 Dispatch Support or book a replacement transfer."}
+                                 </p>
                               </>
                            ) : isCompletedTrip ? (
                               <>
@@ -2306,24 +2356,75 @@ export default function BookingDetailsProfile() {
             />
          )}
 
-         {/* Direct Trip Cancellation Confirmation Modal */}
+         {/* Direct Trip Cancellation Confirmation Modal with Live Country Policy Evaluation */}
          {booking && isCancelModalOpen && (
             <div className="fixed inset-0 z-[10030] flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-6 space-y-4">
+               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-6 space-y-4">
                   <div className="w-12 h-12 rounded-full bg-rose-100 border-4 border-rose-50 flex items-center justify-center mx-auto">
                      <AlertTriangle className="w-6 h-6 text-rose-600" />
                   </div>
                   <div className="text-center space-y-1.5">
                      <h3 className="text-lg font-black text-slate-900">Cancel Trip #{booking.ref}?</h3>
                      <p className="text-xs text-slate-500 leading-relaxed">
-                        Cancelling this reservation will release your assigned fleet and record the cancellation in your permanent audit log. Policy terms apply based on remaining hours before departure.
+                        Cancelling this reservation will release your assigned fleet and record the settlement in your Job Audit Log according to your active Cancellation Policy.
                      </p>
                   </div>
+
+                  {isLoadingCancelPreview ? (
+                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 flex items-center justify-center gap-2">
+                        <Loader2 className="w-4 h-4 animate-spin" /> Evaluating live cancellation policy tier...
+                     </div>
+                  ) : cancelPolicyPreview ? (
+                     <div className={`p-4 rounded-xl border space-y-2.5 text-xs ${
+                        cancelPolicyPreview.blockedByCutoff
+                           ? "bg-rose-50 border-rose-200 text-rose-900"
+                           : cancelPolicyPreview.creditOnly
+                              ? "bg-indigo-50/70 border-indigo-200 text-indigo-950"
+                              : cancelPolicyPreview.refundAllowed
+                                 ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                                 : "bg-amber-50/80 border-amber-200 text-amber-950"
+                     }`}>
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                           <span className="font-black text-sm">{cancelPolicyPreview.summaryHeadline}</span>
+                           <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white/80 border">
+                              Cancellation #{cancelPolicyPreview.occurrenceNumber} in {cancelPolicyPreview.windowDays}d
+                           </span>
+                        </div>
+                        <p className="text-[11px] leading-relaxed opacity-90">{cancelPolicyPreview.summaryDetail}</p>
+                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-black/10 text-[11px]">
+                           <div>
+                              <span className="text-[10px] uppercase font-bold opacity-65 block">Refund</span>
+                              <span className="font-black">{cancelPolicyPreview.refundAllowed && !cancelPolicyPreview.creditOnly ? "Yes" : "No"}</span>
+                           </div>
+                           <div>
+                              <span className="text-[10px] uppercase font-bold opacity-65 block">Credit Only</span>
+                              <span className="font-black">{cancelPolicyPreview.creditOnly ? "Yes" : "No"}</span>
+                           </div>
+                           <div>
+                              <span className="text-[10px] uppercase font-bold opacity-65 block">Credit Expiry</span>
+                              <span className="font-black">
+                                 {cancelPolicyPreview.creditOnly
+                                    ? cancelPolicyPreview.creditExpiresAt
+                                       ? new Date(cancelPolicyPreview.creditExpiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+                                       : "Never Expires"
+                                    : "N/A"}
+                              </span>
+                           </div>
+                        </div>
+                     </div>
+                  ) : null}
+
+                  {cancelErrorMsg && (
+                     <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+                        {cancelErrorMsg}
+                     </div>
+                  )}
+
                   <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
                      <Button
                         type="button"
                         variant="outline"
-                        onClick={() => setIsCancelModalOpen(false)}
+                        onClick={() => { setIsCancelModalOpen(false); setCancelErrorMsg(null); }}
                         disabled={isCancellingTrip}
                         className="rounded-xl font-bold text-xs cursor-pointer"
                      >
@@ -2332,7 +2433,7 @@ export default function BookingDetailsProfile() {
                      <Button
                         type="button"
                         onClick={handleConfirmCancelTrip}
-                        disabled={isCancellingTrip}
+                        disabled={isCancellingTrip || Boolean(cancelPolicyPreview?.blockedByCutoff)}
                         className="rounded-xl font-bold text-xs bg-rose-600 hover:bg-rose-700 text-white gap-1.5 cursor-pointer"
                      >
                         {isCancellingTrip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
