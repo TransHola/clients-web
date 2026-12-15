@@ -1,5 +1,6 @@
 /**
- * Unified Client Policies Schema, Legacy Auto-Migrator & Deterministic Runtime Evaluator
+ * Unified Client Policies Schema, Smart AI Dynamic Tier-Naming Agent,
+ * Legacy Auto-Migrator & Deterministic Runtime Evaluator.
  *
  * Powers:
  * 1. SuperAdmin Per-Country Client Governance (`Clients › Policies`)
@@ -30,8 +31,9 @@ export interface PolicyPayoutSplit {
 export interface ClientCancellationTier {
     id: string
     enabled: boolean
+    /** Dynamically synthesized by Smart AI Naming Agent from live tier config */
     name: string
-    /** Window threshold before scheduled trip start */
+    /** Minimum notice threshold before scheduled trip start (0 = last-minute window below smallest upper tier) */
     thresholdValue: number
     thresholdUnit: PolicyDurationUnit
 
@@ -57,7 +59,8 @@ export interface ClientCancellationTier {
     creditExpirationValue: number
     creditExpirationUnit: CreditExpiryUnit
 
-    /** Governance / Account Actions */
+    /** Governance / Account Actions (Turn On / Off per tier) */
+    actionsEnabled: boolean
     actions: ClientGovernanceActionType[]
     escalationEnabled: boolean
     warningsBeforeEscalation: number
@@ -78,6 +81,7 @@ export interface ClientCancellationPolicyConfig {
 export interface ClientNoShowTier {
     id: string
     enabled: boolean
+    /** Dynamically synthesized by Smart AI Naming Agent from live tier config */
     name: string
 
     /** Frequency tier matching (e.g., 1st No-Show, 2nd No-Show, 3+ No-Shows within windowDays) */
@@ -101,7 +105,8 @@ export interface ClientNoShowTier {
     creditExpirationValue: number
     creditExpirationUnit: CreditExpiryUnit
 
-    /** Governance / Account Actions */
+    /** Governance / Account Actions (Turn On / Off per tier) */
+    actionsEnabled: boolean
     actions: ClientGovernanceActionType[]
     escalationEnabled: boolean
     warningsBeforeEscalation: number
@@ -122,6 +127,7 @@ export interface ClientNoShowPolicyConfig {
 export interface OperatorViolationTier {
     id: string
     enabled: boolean
+    /** Dynamically synthesized by Smart AI Naming Agent from live tier config */
     name: string
 
     /** Frequency / Repeat Offense Tier Matching */
@@ -139,7 +145,8 @@ export interface OperatorViolationTier {
     /** Void any pending trip refund or booking credit on confirmed violation */
     forfeitTripRefundOrCredit: boolean
 
-    /** Governance / Account Actions */
+    /** Governance / Account Actions (Turn On / Off per tier) */
+    actionsEnabled: boolean
     actions: ClientGovernanceActionType[]
     suspensionDays: number
 }
@@ -169,6 +176,7 @@ export interface OperatorReportedViolationsPolicyConfig {
 export interface ClientPunctualityTier {
     id: string
     enabled: boolean
+    /** Dynamically synthesized by Smart AI Naming Agent from live tier config */
     name: string
     minutesLate: number
     frequencyEnabled: boolean
@@ -179,6 +187,7 @@ export interface ClientPunctualityTier {
     feeAmount: number
     payoutSplit: PolicyPayoutSplit
     scoreImpact: number
+    actionsEnabled: boolean
     actions: ClientGovernanceActionType[]
     suspensionDays: number
 }
@@ -199,572 +208,970 @@ export interface UnifiedClientPoliciesConfig {
     operatorReportedViolationsPolicy: OperatorReportedViolationsPolicyConfig
 }
 
-// ─── ENTERPRISE DEFAULTS ──────────────────────────────────────────────────────
-
-export const DEFAULT_CLIENT_CANCELLATION_POLICY: ClientCancellationPolicyConfig = {
-    enabled: true,
-    cutoffEnabled: false,
-    cutoffMinutesBeforeStart: 15,
-    defaultFrequencyWindowDays: 30,
-    tiers: [
-        {
-            id: "cancel-tier-1",
-            enabled: true,
-            name: "Standard Early Notice (≥ 24h)",
-            thresholdValue: 24,
-            thresholdUnit: "hours",
-            frequencyEnabled: true,
-            minOccurrences: 1,
-            maxOccurrences: 2,
-            windowDays: 30,
-            feeEnabled: false,
-            feeType: "flat",
-            feeAmount: 0,
-            payoutSplit: {
-                enabled: false,
-                operatorShareType: "percentage",
-                operatorShareAmount: 80,
-                platformShareType: "percentage",
-                platformShareAmount: 20,
-            },
-            refundAllowed: true,
-            refundPercentage: 100,
-            creditOnly: false,
-            creditPercentage: 100,
-            creditExpirationEnabled: true,
-            creditExpirationValue: 90,
-            creditExpirationUnit: "days",
-            actions: [],
-            escalationEnabled: false,
-            warningsBeforeEscalation: 3,
-            escalationAction: "temporary_suspension",
-            suspensionDays: 7,
-        },
-        {
-            id: "cancel-tier-1-freq",
-            enabled: true,
-            name: "Frequent Early Canceller (≥ 24h • 3+ in 30d)",
-            thresholdValue: 24,
-            thresholdUnit: "hours",
-            frequencyEnabled: true,
-            minOccurrences: 3,
-            maxOccurrences: null,
-            windowDays: 30,
-            feeEnabled: false,
-            feeType: "flat",
-            feeAmount: 0,
-            payoutSplit: {
-                enabled: false,
-                operatorShareType: "percentage",
-                operatorShareAmount: 80,
-                platformShareType: "percentage",
-                platformShareAmount: 20,
-            },
-            refundAllowed: false,
-            refundPercentage: 0,
-            creditOnly: true,
-            creditPercentage: 100,
-            creditExpirationEnabled: true,
-            creditExpirationValue: 90,
-            creditExpirationUnit: "days",
-            actions: ["warning"],
-            escalationEnabled: true,
-            warningsBeforeEscalation: 3,
-            escalationAction: "temporary_suspension",
-            suspensionDays: 7,
-        },
-        {
-            id: "cancel-tier-2",
-            enabled: true,
-            name: "Moderate Notice (12h – 24h)",
-            thresholdValue: 12,
-            thresholdUnit: "hours",
-            frequencyEnabled: false,
-            minOccurrences: 1,
-            maxOccurrences: null,
-            windowDays: 30,
-            feeEnabled: true,
-            feeType: "flat",
-            feeAmount: 50,
-            payoutSplit: {
-                enabled: true,
-                operatorShareType: "flat",
-                operatorShareAmount: 40,
-                platformShareType: "flat",
-                platformShareAmount: 10,
-            },
-            refundAllowed: false,
-            refundPercentage: 0,
-            creditOnly: true,
-            creditPercentage: 100,
-            creditExpirationEnabled: true,
-            creditExpirationValue: 90,
-            creditExpirationUnit: "days",
-            actions: ["warning"],
-            escalationEnabled: true,
-            warningsBeforeEscalation: 3,
-            escalationAction: "temporary_suspension",
-            suspensionDays: 7,
-        },
-        {
-            id: "cancel-tier-3",
-            enabled: true,
-            name: "Last-Minute Window (< 2h)",
-            thresholdValue: 2,
-            thresholdUnit: "hours",
-            frequencyEnabled: false,
-            minOccurrences: 1,
-            maxOccurrences: null,
-            windowDays: 30,
-            feeEnabled: true,
-            feeType: "percentage",
-            feeAmount: 100,
-            payoutSplit: {
-                enabled: true,
-                operatorShareType: "percentage",
-                operatorShareAmount: 80,
-                platformShareType: "percentage",
-                platformShareAmount: 20,
-            },
-            refundAllowed: false,
-            refundPercentage: 0,
-            creditOnly: false,
-            creditPercentage: 0,
-            creditExpirationEnabled: true,
-            creditExpirationValue: 60,
-            creditExpirationUnit: "days",
-            actions: ["warning"],
-            escalationEnabled: true,
-            warningsBeforeEscalation: 2,
-            escalationAction: "temporary_suspension",
-            suspensionDays: 7,
-        },
-    ],
-}
-
-export const DEFAULT_CLIENT_NO_SHOW_POLICY: ClientNoShowPolicyConfig = {
-    enabled: true,
-    graceWaitMinutes: 15,
-    requireGpsVerification: true,
-    detectionEvents: [
-        "Passenger Unreachable",
-        "No Curbside Check-In",
-        "Wait Window Elapsed",
-        "Chauffeur Verified On-Site GPS",
-    ],
-    tiers: [
-        {
-            id: "noshow-tier-1",
-            enabled: true,
-            name: "Tier 1 — First No-Show (1st in 90 Days)",
-            frequencyEnabled: true,
-            minOccurrences: 1,
-            maxOccurrences: 1,
-            windowDays: 90,
-            feeEnabled: true,
-            feeType: "percentage",
-            feeAmount: 50,
-            payoutSplit: {
-                enabled: true,
-                operatorShareType: "percentage",
-                operatorShareAmount: 80,
-                platformShareType: "percentage",
-                platformShareAmount: 20,
-            },
-            refundAllowed: false,
-            refundPercentage: 0,
-            creditOnly: true,
-            creditPercentage: 100,
-            creditExpirationEnabled: true,
-            creditExpirationValue: 60,
-            creditExpirationUnit: "days",
-            actions: ["warning"],
-            escalationEnabled: false,
-            warningsBeforeEscalation: 2,
-            escalationAction: "temporary_suspension",
-            suspensionDays: 7,
-        },
-        {
-            id: "noshow-tier-2",
-            enabled: true,
-            name: "Tier 2 — Repeat No-Show (2nd in 90 Days)",
-            frequencyEnabled: true,
-            minOccurrences: 2,
-            maxOccurrences: 2,
-            windowDays: 90,
-            feeEnabled: true,
-            feeType: "percentage",
-            feeAmount: 100,
-            payoutSplit: {
-                enabled: true,
-                operatorShareType: "percentage",
-                operatorShareAmount: 80,
-                platformShareType: "percentage",
-                platformShareAmount: 20,
-            },
-            refundAllowed: false,
-            refundPercentage: 0,
-            creditOnly: false,
-            creditPercentage: 0,
-            creditExpirationEnabled: true,
-            creditExpirationValue: 30,
-            creditExpirationUnit: "days",
-            actions: ["warning", "temporary_suspension"],
-            escalationEnabled: false,
-            warningsBeforeEscalation: 2,
-            escalationAction: "temporary_suspension",
-            suspensionDays: 7,
-        },
-        {
-            id: "noshow-tier-3",
-            enabled: true,
-            name: "Tier 3 — Habitual No-Show (3+ in 90 Days)",
-            frequencyEnabled: true,
-            minOccurrences: 3,
-            maxOccurrences: null,
-            windowDays: 90,
-            feeEnabled: true,
-            feeType: "percentage",
-            feeAmount: 100,
-            payoutSplit: {
-                enabled: true,
-                operatorShareType: "percentage",
-                operatorShareAmount: 80,
-                platformShareType: "percentage",
-                platformShareAmount: 20,
-            },
-            refundAllowed: false,
-            refundPercentage: 0,
-            creditOnly: false,
-            creditPercentage: 0,
-            creditExpirationEnabled: false,
-            creditExpirationValue: 30,
-            creditExpirationUnit: "days",
-            actions: ["temporary_suspension"],
-            escalationEnabled: false,
-            warningsBeforeEscalation: 3,
-            escalationAction: "permanent_ban",
-            suspensionDays: 30,
-        },
-    ],
-}
-
-export const DEFAULT_OPERATOR_REPORTED_VIOLATIONS_POLICY: OperatorReportedViolationsPolicyConfig = {
-    enabled: true,
-    reportingWindowHours: 24,
-    requireEvidenceByDefault: true,
-    appealsEnabled: true,
-    appealWindowDays: 7,
-    holdChargeDuringReview: true,
-    categories: [
-        {
-            id: "orv-cat-damage",
-            enabled: true,
-            name: "Vehicle Damage",
-            description: "Interior or exterior physical vehicle damage caused by passengers during service.",
-            requireEvidence: true,
-            resolutionMode: "manual_review",
-            tiers: [
-                {
-                    id: "orv-damage-t1",
-                    enabled: true,
-                    name: "Tier 1 — 1st Offense / Minor Damage",
-                    frequencyEnabled: true,
-                    minOccurrences: 1,
-                    maxOccurrences: 1,
-                    windowDays: 180,
-                    feeEnabled: true,
-                    feeType: "flat",
-                    feeAmount: 150,
-                    payoutSplit: {
-                        enabled: true,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 150,
-                        platformShareType: "flat",
-                        platformShareAmount: 0,
-                    },
-                    forfeitTripRefundOrCredit: true,
-                    actions: ["warning"],
-                    suspensionDays: 7,
-                },
-                {
-                    id: "orv-damage-t2",
-                    enabled: true,
-                    name: "Tier 2 — Repeat / Severe Damage (2+ in 180d)",
-                    frequencyEnabled: true,
-                    minOccurrences: 2,
-                    maxOccurrences: null,
-                    windowDays: 180,
-                    feeEnabled: true,
-                    feeType: "flat",
-                    feeAmount: 350,
-                    payoutSplit: {
-                        enabled: true,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 325,
-                        platformShareType: "flat",
-                        platformShareAmount: 25,
-                    },
-                    forfeitTripRefundOrCredit: true,
-                    actions: ["temporary_suspension"],
-                    suspensionDays: 14,
-                },
-            ],
-        },
-        {
-            id: "orv-cat-smoking",
-            enabled: true,
-            name: "Smoking / Vaping in Vehicle",
-            description: "Unauthorized smoking or vaping inside a non-smoking charter or chauffeur cabin.",
-            requireEvidence: true,
-            resolutionMode: "auto_resolve",
-            tiers: [
-                {
-                    id: "orv-smoke-t1",
-                    enabled: true,
-                    name: "Tier 1 — 1st Offense Sanitization Fee",
-                    frequencyEnabled: true,
-                    minOccurrences: 1,
-                    maxOccurrences: 1,
-                    windowDays: 180,
-                    feeEnabled: true,
-                    feeType: "flat",
-                    feeAmount: 200,
-                    payoutSplit: {
-                        enabled: true,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 180,
-                        platformShareType: "flat",
-                        platformShareAmount: 20,
-                    },
-                    forfeitTripRefundOrCredit: false,
-                    actions: ["warning"],
-                    suspensionDays: 7,
-                },
-                {
-                    id: "orv-smoke-t2",
-                    enabled: true,
-                    name: "Tier 2 — Repeat Offense (2+ in 180d)",
-                    frequencyEnabled: true,
-                    minOccurrences: 2,
-                    maxOccurrences: null,
-                    windowDays: 180,
-                    feeEnabled: true,
-                    feeType: "flat",
-                    feeAmount: 300,
-                    payoutSplit: {
-                        enabled: true,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 270,
-                        platformShareType: "flat",
-                        platformShareAmount: 30,
-                    },
-                    forfeitTripRefundOrCredit: true,
-                    actions: ["temporary_suspension"],
-                    suspensionDays: 14,
-                },
-            ],
-        },
-        {
-            id: "orv-cat-cleaning",
-            enabled: true,
-            name: "Excessive Cleaning / Severe Mess",
-            description: "Spills, trashing, or biohazard contamination requiring commercial deep-cleaning.",
-            requireEvidence: true,
-            resolutionMode: "manual_review",
-            tiers: [
-                {
-                    id: "orv-clean-t1",
-                    enabled: true,
-                    name: "Tier 1 — Standard Deep-Clean Fee",
-                    frequencyEnabled: true,
-                    minOccurrences: 1,
-                    maxOccurrences: 1,
-                    windowDays: 180,
-                    feeEnabled: true,
-                    feeType: "flat",
-                    feeAmount: 100,
-                    payoutSplit: {
-                        enabled: true,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 85,
-                        platformShareType: "flat",
-                        platformShareAmount: 15,
-                    },
-                    forfeitTripRefundOrCredit: false,
-                    actions: ["warning"],
-                    suspensionDays: 7,
-                },
-                {
-                    id: "orv-clean-t2",
-                    enabled: true,
-                    name: "Tier 2 — Repeat Biohazard / Cabin Downtime (2+)",
-                    frequencyEnabled: true,
-                    minOccurrences: 2,
-                    maxOccurrences: null,
-                    windowDays: 180,
-                    feeEnabled: true,
-                    feeType: "flat",
-                    feeAmount: 250,
-                    payoutSplit: {
-                        enabled: true,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 220,
-                        platformShareType: "flat",
-                        platformShareAmount: 30,
-                    },
-                    forfeitTripRefundOrCredit: true,
-                    actions: ["temporary_suspension"],
-                    suspensionDays: 7,
-                },
-            ],
-        },
-        {
-            id: "orv-cat-conduct",
-            enabled: true,
-            name: "Unruly or Unsafe Passenger Conduct",
-            description: "Harassment, safety interference, or refusal to follow chauffeur safety directives.",
-            requireEvidence: false,
-            resolutionMode: "manual_review",
-            tiers: [
-                {
-                    id: "orv-conduct-t1",
-                    enabled: true,
-                    name: "Tier 1 — Formal Safety Warning",
-                    frequencyEnabled: true,
-                    minOccurrences: 1,
-                    maxOccurrences: 1,
-                    windowDays: 365,
-                    feeEnabled: false,
-                    feeType: "flat",
-                    feeAmount: 0,
-                    payoutSplit: {
-                        enabled: false,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 0,
-                        platformShareType: "flat",
-                        platformShareAmount: 0,
-                    },
-                    forfeitTripRefundOrCredit: false,
-                    actions: ["warning"],
-                    suspensionDays: 7,
-                },
-                {
-                    id: "orv-conduct-t2",
-                    enabled: true,
-                    name: "Tier 2 — Repeat Misconduct Suspension (2nd Offense)",
-                    frequencyEnabled: true,
-                    minOccurrences: 2,
-                    maxOccurrences: 2,
-                    windowDays: 365,
-                    feeEnabled: false,
-                    feeType: "flat",
-                    feeAmount: 0,
-                    payoutSplit: {
-                        enabled: false,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 0,
-                        platformShareType: "flat",
-                        platformShareAmount: 0,
-                    },
-                    forfeitTripRefundOrCredit: true,
-                    actions: ["temporary_suspension"],
-                    suspensionDays: 30,
-                },
-                {
-                    id: "orv-conduct-t3",
-                    enabled: true,
-                    name: "Tier 3 — Severe / Habitual Safety Ban (3+)",
-                    frequencyEnabled: true,
-                    minOccurrences: 3,
-                    maxOccurrences: null,
-                    windowDays: 365,
-                    feeEnabled: false,
-                    feeType: "flat",
-                    feeAmount: 0,
-                    payoutSplit: {
-                        enabled: false,
-                        operatorShareType: "flat",
-                        operatorShareAmount: 0,
-                        platformShareType: "flat",
-                        platformShareAmount: 0,
-                    },
-                    forfeitTripRefundOrCredit: true,
-                    actions: ["permanent_ban"],
-                    suspensionDays: 0,
-                },
-            ],
-        },
-    ],
-}
-
-export const DEFAULT_CLIENT_PUNCTUALITY_POLICY: ClientPunctualityPolicyConfig = {
-    enabled: true,
-    gracePeriodMinutes: 10,
-    tiers: [
-        {
-            id: "punct-tier-1",
-            enabled: true,
-            name: "Tier 1 — Delayed Boarding (> 15 mins)",
-            minutesLate: 15,
-            frequencyEnabled: false,
-            minOccurrences: 1,
-            windowDays: 30,
-            feeEnabled: false,
-            feeType: "flat",
-            feeAmount: 0,
-            payoutSplit: {
-                enabled: false,
-                operatorShareType: "percentage",
-                operatorShareAmount: 80,
-                platformShareType: "percentage",
-                platformShareAmount: 20,
-            },
-            scoreImpact: 1,
-            actions: ["warning"],
-            suspensionDays: 7,
-        },
-        {
-            id: "punct-tier-2",
-            enabled: true,
-            name: "Tier 2 — Extended Hold Fee (> 30 mins)",
-            minutesLate: 30,
-            frequencyEnabled: false,
-            minOccurrences: 1,
-            windowDays: 30,
-            feeEnabled: true,
-            feeType: "flat",
-            feeAmount: 25,
-            payoutSplit: {
-                enabled: true,
-                operatorShareType: "flat",
-                operatorShareAmount: 20,
-                platformShareType: "flat",
-                platformShareAmount: 5,
-            },
-            scoreImpact: 3,
-            actions: ["warning"],
-            suspensionDays: 7,
-        },
-    ],
-}
-
-export const DEFAULT_UNIFIED_CLIENT_POLICIES: UnifiedClientPoliciesConfig = {
-    version: 2,
-    cancellationPolicy: DEFAULT_CLIENT_CANCELLATION_POLICY,
-    noShowPolicy: DEFAULT_CLIENT_NO_SHOW_POLICY,
-    punctualityPolicy: DEFAULT_CLIENT_PUNCTUALITY_POLICY,
-    operatorReportedViolationsPolicy: DEFAULT_OPERATOR_REPORTED_VIOLATIONS_POLICY,
-}
-
-// ─── HELPERS & LEGACY AUTO-MIGRATOR ───────────────────────────────────────────
+// ─── DURATION & SMART AI TIER-NAMING AGENT ────────────────────────────────────
 
 export function durationToMinutes(value: number, unit: PolicyDurationUnit = "hours"): number {
-    const v = Number(value) || 0
+    const v = Math.max(0, Number(value) || 0)
     if (unit === "days") return v * 24 * 60
     if (unit === "hours") return v * 60
     return v
 }
+
+export function formatCompactMinutes(mins: number): string {
+    const m = Math.max(0, Math.round(Number(mins) || 0))
+    if (m === 0) return "0m"
+    if (m % (24 * 60) === 0) return `${m / (24 * 60)}d`
+    if (m % 60 === 0) return `${m / 60}h`
+    return `${m}m`
+}
+
+export function formatCompactDuration(value: number, unit: PolicyDurationUnit = "hours"): string {
+    const v = Math.max(0, Number(value) || 0)
+    if (unit === "days") return `${v}d`
+    if (unit === "hours") return `${v}h`
+    return `${v}m`
+}
+
+function ordinal(n: number): string {
+    const v = Math.abs(Math.round(n))
+    const mod100 = v % 100
+    if (mod100 >= 11 && mod100 <= 13) return `${v}th`
+    switch (v % 10) {
+        case 1:
+            return `${v}st`
+        case 2:
+            return `${v}nd`
+        case 3:
+            return `${v}rd`
+        default:
+            return `${v}th`
+    }
+}
+
+function summarizeFrequencyCompact(
+    enabled: boolean,
+    minOccurrences: number,
+    maxOccurrences: number | null,
+    windowDays: number,
+    noun?: string
+): string | null {
+    if (!enabled) return noun ? `All ${noun}` : null
+    const min = Math.max(1, Number(minOccurrences) || 1)
+    const win = Math.max(1, Number(windowDays) || 30)
+    const max =
+        maxOccurrences !== null && maxOccurrences !== undefined && Number(maxOccurrences) >= min
+            ? Number(maxOccurrences)
+            : null
+
+    if (max !== null) {
+        if (min === max) {
+            return noun ? `${ordinal(min)} ${noun} in ${win}d` : `${ordinal(min)} in ${win}d`
+        }
+        return noun
+            ? `${ordinal(min)}–${ordinal(max)} ${noun} in ${win}d`
+            : `${ordinal(min)}–${ordinal(max)} in ${win}d`
+    }
+    return noun ? `Repeat ${noun} (${min}+ in ${win}d)` : `Repeat ${min}+ in ${win}d`
+}
+
+function summarizeSettlementAndFeeCompact(params: {
+    feeEnabled: boolean
+    feeType: FeeCalculationType
+    feeAmount: number
+    refundAllowed: boolean
+    refundPercentage: number
+    creditOnly: boolean
+    creditPercentage: number
+    creditExpirationEnabled: boolean
+    creditExpirationValue: number
+    creditExpirationUnit: CreditExpiryUnit
+    currencySymbol: string
+}): string {
+    const sym = params.currencySymbol || "$"
+    const hasFee = Boolean(params.feeEnabled && Number(params.feeAmount) > 0)
+    const feeAmt = Number(params.feeAmount || 0)
+    const is100PctFee = hasFee && params.feeType === "percentage" && feeAmt >= 100
+
+    if (is100PctFee && !params.refundAllowed && !params.creditOnly) {
+        return "Non-Refundable (100% Fee)"
+    }
+
+    const feeLabel = hasFee
+        ? `${params.feeType === "percentage" ? `${feeAmt}%` : `${sym}${feeAmt}`} Fee`
+        : null
+
+    let settlementLabel = "Non-Refundable"
+    if (params.creditOnly) {
+        const pct = Number(params.creditPercentage ?? 100)
+        const expLabel = params.creditExpirationEnabled
+            ? `${params.creditExpirationValue}${params.creditExpirationUnit === "months" ? "mo" : "d"} Exp`
+            : "No Exp"
+        settlementLabel = `${pct < 100 ? `${pct}% ` : ""}Credit Only (${expLabel})`
+    } else if (params.refundAllowed) {
+        const pct = Number(params.refundPercentage ?? 100)
+        settlementLabel = !hasFee && pct >= 100 ? "Full Refund" : `${pct}% Refund`
+    }
+
+    return feeLabel ? `${feeLabel} → ${settlementLabel}` : settlementLabel
+}
+
+function summarizeGovernanceActionsCompact(
+    actionsEnabled: boolean | undefined,
+    actions: ClientGovernanceActionType[] | undefined,
+    suspensionDays?: number
+): string | null {
+    const active = actionsEnabled !== false && Array.isArray(actions) && actions.length > 0
+    if (!active) return null
+    if (actions!.includes("permanent_ban")) return "+ Permanent Ban"
+    if (actions!.includes("temporary_suspension")) {
+        return `+ ${Math.max(1, Number(suspensionDays) || 7)}d Suspension`
+    }
+    if (actions!.includes("warning")) return "+ Warning"
+    return null
+}
+
+/**
+ * Computes the exact human-readable time window for a Cancellation Tier relative to sibling tiers.
+ */
+export function describeCancellationTierWindow(
+    tier: Pick<ClientCancellationTier, "thresholdValue" | "thresholdUnit" | "enabled">,
+    allTiers: Pick<ClientCancellationTier, "thresholdValue" | "thresholdUnit" | "enabled">[]
+): string {
+    const pool = allTiers.filter((t) => t.enabled !== false)
+    const effectivePool = pool.length > 0 ? pool : allTiers
+    const distinctDesc = Array.from(
+        new Set(effectivePool.map((t) => durationToMinutes(t.thresholdValue, t.thresholdUnit)))
+    ).sort((a, b) => b - a)
+
+    const myMins = durationToMinutes(tier.thresholdValue, tier.thresholdUnit)
+    const idx = distinctDesc.indexOf(myMins)
+
+    if (distinctDesc.length <= 1) {
+        return myMins > 0 ? `≥ ${formatCompactDuration(tier.thresholdValue, tier.thresholdUnit)} Notice` : "All Cancellations"
+    }
+
+    if (idx <= 0) {
+        return `≥ ${formatCompactDuration(tier.thresholdValue, tier.thresholdUnit)} Notice`
+    }
+
+    const upperMins = distinctDesc[idx - 1]
+    const isSmallestBucket = idx === distinctDesc.length - 1
+
+    if (myMins === 0) {
+        return `< ${formatCompactMinutes(upperMins)} Last-Minute`
+    }
+
+    if (isSmallestBucket) {
+        return `< ${formatCompactMinutes(upperMins)} Notice`
+    }
+
+    return `${formatCompactDuration(tier.thresholdValue, tier.thresholdUnit)}–${formatCompactMinutes(upperMins)} Notice`
+}
+
+/**
+ * Smart AI Policy Naming Agent — Cancellation Tier
+ * Deterministically synthesizes an always-accurate, conflict-free tier name from live config.
+ */
+export function synthesizeCancellationTierName(
+    tier: ClientCancellationTier,
+    allTiers: ClientCancellationTier[],
+    currencySymbol = "$"
+): string {
+    const windowPart = describeCancellationTierWindow(tier, allTiers)
+    const freqPart = summarizeFrequencyCompact(
+        tier.frequencyEnabled,
+        tier.minOccurrences,
+        tier.maxOccurrences,
+        tier.windowDays
+    )
+    const settlementPart = summarizeSettlementAndFeeCompact({
+        feeEnabled: tier.feeEnabled,
+        feeType: tier.feeType,
+        feeAmount: tier.feeAmount,
+        refundAllowed: tier.refundAllowed,
+        refundPercentage: tier.refundPercentage,
+        creditOnly: tier.creditOnly,
+        creditPercentage: tier.creditPercentage,
+        creditExpirationEnabled: tier.creditExpirationEnabled,
+        creditExpirationValue: tier.creditExpirationValue,
+        creditExpirationUnit: tier.creditExpirationUnit,
+        currencySymbol,
+    })
+    const govPart = summarizeGovernanceActionsCompact(
+        tier.actionsEnabled,
+        tier.actions,
+        tier.suspensionDays
+    )
+
+    const left = freqPart ? `${windowPart} (${freqPart})` : windowPart
+    return [left, "—", settlementPart, govPart].filter(Boolean).join(" ")
+}
+
+/**
+ * Smart AI Policy Naming Agent — No-Show Tier
+ */
+export function synthesizeNoShowTierName(
+    tier: ClientNoShowTier,
+    currencySymbol = "$"
+): string {
+    const freqPart =
+        summarizeFrequencyCompact(
+            tier.frequencyEnabled,
+            tier.minOccurrences,
+            tier.maxOccurrences,
+            tier.windowDays,
+            "No-Show"
+        ) || "All No-Shows"
+    const settlementPart = summarizeSettlementAndFeeCompact({
+        feeEnabled: tier.feeEnabled,
+        feeType: tier.feeType,
+        feeAmount: tier.feeAmount,
+        refundAllowed: tier.refundAllowed,
+        refundPercentage: tier.refundPercentage,
+        creditOnly: tier.creditOnly,
+        creditPercentage: tier.creditPercentage,
+        creditExpirationEnabled: tier.creditExpirationEnabled,
+        creditExpirationValue: tier.creditExpirationValue,
+        creditExpirationUnit: tier.creditExpirationUnit,
+        currencySymbol,
+    })
+    const govPart = summarizeGovernanceActionsCompact(
+        tier.actionsEnabled,
+        tier.actions,
+        tier.suspensionDays
+    )
+    return [freqPart, "—", settlementPart, govPart].filter(Boolean).join(" ")
+}
+
+/**
+ * Smart AI Policy Naming Agent — Operator-Reported Violation Escalation Tier
+ */
+export function synthesizeViolationTierName(
+    tier: OperatorViolationTier,
+    currencySymbol = "$"
+): string {
+    const sym = currencySymbol || "$"
+    const freqPart =
+        summarizeFrequencyCompact(
+            tier.frequencyEnabled,
+            tier.minOccurrences,
+            tier.maxOccurrences,
+            tier.windowDays,
+            "Offense"
+        ) || "Any Confirmed Offense"
+
+    const feePart =
+        tier.feeEnabled && Number(tier.feeAmount) > 0
+            ? `${tier.feeType === "percentage" ? `${tier.feeAmount}%` : `${sym}${tier.feeAmount}`} Penalty`
+            : "No Financial Fee"
+
+    const forfeitPart = tier.forfeitTripRefundOrCredit ? "• Voids Refund/Credit" : null
+    const govPart = summarizeGovernanceActionsCompact(
+        tier.actionsEnabled,
+        tier.actions,
+        tier.suspensionDays
+    )
+
+    return [freqPart, "—", feePart, forfeitPart, govPart].filter(Boolean).join(" ")
+}
+
+/**
+ * Smart AI Policy Naming Agent — Punctuality & Tardiness Tier
+ */
+export function synthesizePunctualityTierName(
+    tier: ClientPunctualityTier,
+    currencySymbol = "$"
+): string {
+    const sym = currencySymbol || "$"
+    const minsPart = `> ${Math.max(1, Number(tier.minutesLate) || 15)}m Late`
+    const freqPart = tier.frequencyEnabled
+        ? `(${Math.max(1, Number(tier.minOccurrences) || 1)}+ in ${Math.max(1, Number(tier.windowDays) || 30)}d)`
+        : null
+    const feePart =
+        tier.feeEnabled && Number(tier.feeAmount) > 0
+            ? `${tier.feeType === "percentage" ? `${tier.feeAmount}%` : `${sym}${tier.feeAmount}`} Hold Fee`
+            : "Grace Warning"
+    const scorePart = Number(tier.scoreImpact) > 0 ? `• -${tier.scoreImpact} Score` : null
+    const govPart = summarizeGovernanceActionsCompact(
+        tier.actionsEnabled,
+        tier.actions,
+        tier.suspensionDays
+    )
+
+    return [minsPart, freqPart, "—", feePart, scorePart, govPart].filter(Boolean).join(" ")
+}
+
+/**
+ * Normalizes and synchronizes every tier's `name` across all 4 client policies
+ * so saved JSON, audit logs, and live client previews never hold stale titles.
+ */
+export function synchronizeAllPolicyTierNames(
+    policies: UnifiedClientPoliciesConfig,
+    currencySymbol = "$"
+): UnifiedClientPoliciesConfig {
+    const cancelTiers = (policies.cancellationPolicy.tiers || []).map((t) => ({
+        ...t,
+        actionsEnabled: t.actionsEnabled ?? (Array.isArray(t.actions) && t.actions.length > 0),
+        actions:
+            (t.actionsEnabled ?? (Array.isArray(t.actions) && t.actions.length > 0))
+                ? t.actions || []
+                : [],
+    }))
+    const namedCancelTiers = cancelTiers.map((t) => ({
+        ...t,
+        name: synthesizeCancellationTierName(t, cancelTiers, currencySymbol),
+    }))
+
+    const namedNoShowTiers = (policies.noShowPolicy.tiers || []).map((t) => {
+        const actionsEnabled = t.actionsEnabled ?? (Array.isArray(t.actions) && t.actions.length > 0)
+        const normalized: ClientNoShowTier = {
+            ...t,
+            actionsEnabled,
+            actions: actionsEnabled ? t.actions || [] : [],
+        }
+        return {
+            ...normalized,
+            name: synthesizeNoShowTierName(normalized, currencySymbol),
+        }
+    })
+
+    const namedPunctTiers = (policies.punctualityPolicy.tiers || []).map((t) => {
+        const actionsEnabled = t.actionsEnabled ?? (Array.isArray(t.actions) && t.actions.length > 0)
+        const normalized: ClientPunctualityTier = {
+            ...t,
+            actionsEnabled,
+            actions: actionsEnabled ? t.actions || [] : [],
+        }
+        return {
+            ...normalized,
+            name: synthesizePunctualityTierName(normalized, currencySymbol),
+        }
+    })
+
+    const namedViolationCats = (policies.operatorReportedViolationsPolicy.categories || []).map(
+        (cat) => ({
+            ...cat,
+            tiers: (cat.tiers || []).map((t) => {
+                const actionsEnabled =
+                    t.actionsEnabled ?? (Array.isArray(t.actions) && t.actions.length > 0)
+                const normalized: OperatorViolationTier = {
+                    ...t,
+                    actionsEnabled,
+                    actions: actionsEnabled ? t.actions || [] : [],
+                }
+                return {
+                    ...normalized,
+                    name: synthesizeViolationTierName(normalized, currencySymbol),
+                }
+            }),
+        })
+    )
+
+    return {
+        ...policies,
+        cancellationPolicy: {
+            ...policies.cancellationPolicy,
+            tiers: namedCancelTiers,
+        },
+        noShowPolicy: {
+            ...policies.noShowPolicy,
+            tiers: namedNoShowTiers,
+        },
+        punctualityPolicy: {
+            ...policies.punctualityPolicy,
+            tiers: namedPunctTiers,
+        },
+        operatorReportedViolationsPolicy: {
+            ...policies.operatorReportedViolationsPolicy,
+            categories: namedViolationCats,
+        },
+    }
+}
+
+// ─── ENTERPRISE DEFAULTS ──────────────────────────────────────────────────────
+
+const RAW_DEFAULT_POLICIES: UnifiedClientPoliciesConfig = {
+    version: 2,
+    cancellationPolicy: {
+        enabled: true,
+        cutoffEnabled: false,
+        cutoffMinutesBeforeStart: 15,
+        defaultFrequencyWindowDays: 30,
+        tiers: [
+            {
+                id: "cancel-tier-1",
+                enabled: true,
+                name: "",
+                thresholdValue: 24,
+                thresholdUnit: "hours",
+                frequencyEnabled: true,
+                minOccurrences: 1,
+                maxOccurrences: 2,
+                windowDays: 30,
+                feeEnabled: false,
+                feeType: "flat",
+                feeAmount: 0,
+                payoutSplit: {
+                    enabled: false,
+                    operatorShareType: "percentage",
+                    operatorShareAmount: 80,
+                    platformShareType: "percentage",
+                    platformShareAmount: 20,
+                },
+                refundAllowed: true,
+                refundPercentage: 100,
+                creditOnly: false,
+                creditPercentage: 100,
+                creditExpirationEnabled: true,
+                creditExpirationValue: 90,
+                creditExpirationUnit: "days",
+                actionsEnabled: false,
+                actions: [],
+                escalationEnabled: false,
+                warningsBeforeEscalation: 3,
+                escalationAction: "temporary_suspension",
+                suspensionDays: 7,
+            },
+            {
+                id: "cancel-tier-1-freq",
+                enabled: true,
+                name: "",
+                thresholdValue: 24,
+                thresholdUnit: "hours",
+                frequencyEnabled: true,
+                minOccurrences: 3,
+                maxOccurrences: null,
+                windowDays: 30,
+                feeEnabled: false,
+                feeType: "flat",
+                feeAmount: 0,
+                payoutSplit: {
+                    enabled: false,
+                    operatorShareType: "percentage",
+                    operatorShareAmount: 80,
+                    platformShareType: "percentage",
+                    platformShareAmount: 20,
+                },
+                refundAllowed: false,
+                refundPercentage: 0,
+                creditOnly: true,
+                creditPercentage: 100,
+                creditExpirationEnabled: true,
+                creditExpirationValue: 90,
+                creditExpirationUnit: "days",
+                actionsEnabled: true,
+                actions: ["warning"],
+                escalationEnabled: true,
+                warningsBeforeEscalation: 3,
+                escalationAction: "temporary_suspension",
+                suspensionDays: 7,
+            },
+            {
+                id: "cancel-tier-2",
+                enabled: true,
+                name: "",
+                thresholdValue: 2,
+                thresholdUnit: "hours",
+                frequencyEnabled: false,
+                minOccurrences: 1,
+                maxOccurrences: null,
+                windowDays: 30,
+                feeEnabled: true,
+                feeType: "flat",
+                feeAmount: 50,
+                payoutSplit: {
+                    enabled: true,
+                    operatorShareType: "flat",
+                    operatorShareAmount: 40,
+                    platformShareType: "flat",
+                    platformShareAmount: 10,
+                },
+                refundAllowed: false,
+                refundPercentage: 0,
+                creditOnly: true,
+                creditPercentage: 100,
+                creditExpirationEnabled: true,
+                creditExpirationValue: 90,
+                creditExpirationUnit: "days",
+                actionsEnabled: false,
+                actions: [],
+                escalationEnabled: false,
+                warningsBeforeEscalation: 3,
+                escalationAction: "temporary_suspension",
+                suspensionDays: 7,
+            },
+            {
+                id: "cancel-tier-3",
+                enabled: true,
+                name: "",
+                thresholdValue: 0,
+                thresholdUnit: "hours",
+                frequencyEnabled: false,
+                minOccurrences: 1,
+                maxOccurrences: null,
+                windowDays: 30,
+                feeEnabled: true,
+                feeType: "percentage",
+                feeAmount: 100,
+                payoutSplit: {
+                    enabled: true,
+                    operatorShareType: "percentage",
+                    operatorShareAmount: 80,
+                    platformShareType: "percentage",
+                    platformShareAmount: 20,
+                },
+                refundAllowed: false,
+                refundPercentage: 0,
+                creditOnly: false,
+                creditPercentage: 0,
+                creditExpirationEnabled: true,
+                creditExpirationValue: 60,
+                creditExpirationUnit: "days",
+                actionsEnabled: true,
+                actions: ["warning"],
+                escalationEnabled: true,
+                warningsBeforeEscalation: 2,
+                escalationAction: "temporary_suspension",
+                suspensionDays: 7,
+            },
+        ],
+    },
+    noShowPolicy: {
+        enabled: true,
+        graceWaitMinutes: 15,
+        requireGpsVerification: true,
+        detectionEvents: [
+            "Passenger Unreachable",
+            "No Curbside Check-In",
+            "Wait Window Elapsed",
+            "Chauffeur Verified On-Site GPS",
+        ],
+        tiers: [
+            {
+                id: "noshow-tier-1",
+                enabled: true,
+                name: "",
+                frequencyEnabled: true,
+                minOccurrences: 1,
+                maxOccurrences: 1,
+                windowDays: 90,
+                feeEnabled: true,
+                feeType: "percentage",
+                feeAmount: 50,
+                payoutSplit: {
+                    enabled: true,
+                    operatorShareType: "percentage",
+                    operatorShareAmount: 80,
+                    platformShareType: "percentage",
+                    platformShareAmount: 20,
+                },
+                refundAllowed: false,
+                refundPercentage: 0,
+                creditOnly: true,
+                creditPercentage: 100,
+                creditExpirationEnabled: true,
+                creditExpirationValue: 60,
+                creditExpirationUnit: "days",
+                actionsEnabled: true,
+                actions: ["warning"],
+                escalationEnabled: false,
+                warningsBeforeEscalation: 2,
+                escalationAction: "temporary_suspension",
+                suspensionDays: 7,
+            },
+            {
+                id: "noshow-tier-2",
+                enabled: true,
+                name: "",
+                frequencyEnabled: true,
+                minOccurrences: 2,
+                maxOccurrences: 2,
+                windowDays: 90,
+                feeEnabled: true,
+                feeType: "percentage",
+                feeAmount: 100,
+                payoutSplit: {
+                    enabled: true,
+                    operatorShareType: "percentage",
+                    operatorShareAmount: 80,
+                    platformShareType: "percentage",
+                    platformShareAmount: 20,
+                },
+                refundAllowed: false,
+                refundPercentage: 0,
+                creditOnly: false,
+                creditPercentage: 0,
+                creditExpirationEnabled: true,
+                creditExpirationValue: 30,
+                creditExpirationUnit: "days",
+                actionsEnabled: true,
+                actions: ["temporary_suspension"],
+                escalationEnabled: false,
+                warningsBeforeEscalation: 2,
+                escalationAction: "temporary_suspension",
+                suspensionDays: 7,
+            },
+            {
+                id: "noshow-tier-3",
+                enabled: true,
+                name: "",
+                frequencyEnabled: true,
+                minOccurrences: 3,
+                maxOccurrences: null,
+                windowDays: 90,
+                feeEnabled: true,
+                feeType: "percentage",
+                feeAmount: 100,
+                payoutSplit: {
+                    enabled: true,
+                    operatorShareType: "percentage",
+                    operatorShareAmount: 80,
+                    platformShareType: "percentage",
+                    platformShareAmount: 20,
+                },
+                refundAllowed: false,
+                refundPercentage: 0,
+                creditOnly: false,
+                creditPercentage: 0,
+                creditExpirationEnabled: false,
+                creditExpirationValue: 30,
+                creditExpirationUnit: "days",
+                actionsEnabled: true,
+                actions: ["temporary_suspension"],
+                escalationEnabled: false,
+                warningsBeforeEscalation: 3,
+                escalationAction: "permanent_ban",
+                suspensionDays: 30,
+            },
+        ],
+    },
+    punctualityPolicy: {
+        enabled: true,
+        gracePeriodMinutes: 10,
+        tiers: [
+            {
+                id: "punct-tier-1",
+                enabled: true,
+                name: "",
+                minutesLate: 15,
+                frequencyEnabled: false,
+                minOccurrences: 1,
+                windowDays: 30,
+                feeEnabled: false,
+                feeType: "flat",
+                feeAmount: 0,
+                payoutSplit: {
+                    enabled: false,
+                    operatorShareType: "percentage",
+                    operatorShareAmount: 80,
+                    platformShareType: "percentage",
+                    platformShareAmount: 20,
+                },
+                scoreImpact: 1,
+                actionsEnabled: false,
+                actions: [],
+                suspensionDays: 7,
+            },
+            {
+                id: "punct-tier-2",
+                enabled: true,
+                name: "",
+                minutesLate: 30,
+                frequencyEnabled: false,
+                minOccurrences: 1,
+                windowDays: 30,
+                feeEnabled: true,
+                feeType: "flat",
+                feeAmount: 25,
+                payoutSplit: {
+                    enabled: true,
+                    operatorShareType: "flat",
+                    operatorShareAmount: 20,
+                    platformShareType: "flat",
+                    platformShareAmount: 5,
+                },
+                scoreImpact: 3,
+                actionsEnabled: true,
+                actions: ["warning"],
+                suspensionDays: 7,
+            },
+        ],
+    },
+    operatorReportedViolationsPolicy: {
+        enabled: true,
+        reportingWindowHours: 24,
+        requireEvidenceByDefault: true,
+        appealsEnabled: true,
+        appealWindowDays: 7,
+        holdChargeDuringReview: true,
+        categories: [
+            {
+                id: "orv-cat-damage",
+                enabled: true,
+                name: "Vehicle Damage",
+                description: "Interior or exterior physical vehicle damage caused by passengers during service.",
+                requireEvidence: true,
+                resolutionMode: "manual_review",
+                tiers: [
+                    {
+                        id: "orv-damage-t1",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 1,
+                        maxOccurrences: 1,
+                        windowDays: 180,
+                        feeEnabled: true,
+                        feeType: "flat",
+                        feeAmount: 150,
+                        payoutSplit: {
+                            enabled: true,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 150,
+                            platformShareType: "flat",
+                            platformShareAmount: 0,
+                        },
+                        forfeitTripRefundOrCredit: true,
+                        actionsEnabled: true,
+                        actions: ["warning"],
+                        suspensionDays: 7,
+                    },
+                    {
+                        id: "orv-damage-t2",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 2,
+                        maxOccurrences: null,
+                        windowDays: 180,
+                        feeEnabled: true,
+                        feeType: "flat",
+                        feeAmount: 350,
+                        payoutSplit: {
+                            enabled: true,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 325,
+                            platformShareType: "flat",
+                            platformShareAmount: 25,
+                        },
+                        forfeitTripRefundOrCredit: true,
+                        actionsEnabled: true,
+                        actions: ["temporary_suspension"],
+                        suspensionDays: 14,
+                    },
+                ],
+            },
+            {
+                id: "orv-cat-smoking",
+                enabled: true,
+                name: "Smoking / Vaping in Vehicle",
+                description: "Unauthorized smoking or vaping inside a non-smoking charter or chauffeur cabin.",
+                requireEvidence: true,
+                resolutionMode: "auto_resolve",
+                tiers: [
+                    {
+                        id: "orv-smoke-t1",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 1,
+                        maxOccurrences: 1,
+                        windowDays: 180,
+                        feeEnabled: true,
+                        feeType: "flat",
+                        feeAmount: 200,
+                        payoutSplit: {
+                            enabled: true,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 180,
+                            platformShareType: "flat",
+                            platformShareAmount: 20,
+                        },
+                        forfeitTripRefundOrCredit: false,
+                        actionsEnabled: true,
+                        actions: ["warning"],
+                        suspensionDays: 7,
+                    },
+                    {
+                        id: "orv-smoke-t2",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 2,
+                        maxOccurrences: null,
+                        windowDays: 180,
+                        feeEnabled: true,
+                        feeType: "flat",
+                        feeAmount: 300,
+                        payoutSplit: {
+                            enabled: true,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 270,
+                            platformShareType: "flat",
+                            platformShareAmount: 30,
+                        },
+                        forfeitTripRefundOrCredit: true,
+                        actionsEnabled: true,
+                        actions: ["temporary_suspension"],
+                        suspensionDays: 14,
+                    },
+                ],
+            },
+            {
+                id: "orv-cat-cleaning",
+                enabled: true,
+                name: "Excessive Cleaning / Severe Mess",
+                description: "Spills, trashing, or biohazard contamination requiring commercial deep-cleaning.",
+                requireEvidence: true,
+                resolutionMode: "manual_review",
+                tiers: [
+                    {
+                        id: "orv-clean-t1",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 1,
+                        maxOccurrences: 1,
+                        windowDays: 180,
+                        feeEnabled: true,
+                        feeType: "flat",
+                        feeAmount: 100,
+                        payoutSplit: {
+                            enabled: true,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 85,
+                            platformShareType: "flat",
+                            platformShareAmount: 15,
+                        },
+                        forfeitTripRefundOrCredit: false,
+                        actionsEnabled: false,
+                        actions: [],
+                        suspensionDays: 7,
+                    },
+                    {
+                        id: "orv-clean-t2",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 2,
+                        maxOccurrences: null,
+                        windowDays: 180,
+                        feeEnabled: true,
+                        feeType: "flat",
+                        feeAmount: 250,
+                        payoutSplit: {
+                            enabled: true,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 220,
+                            platformShareType: "flat",
+                            platformShareAmount: 30,
+                        },
+                        forfeitTripRefundOrCredit: true,
+                        actionsEnabled: true,
+                        actions: ["temporary_suspension"],
+                        suspensionDays: 7,
+                    },
+                ],
+            },
+            {
+                id: "orv-cat-conduct",
+                enabled: true,
+                name: "Unruly or Unsafe Passenger Conduct",
+                description: "Harassment, safety interference, or refusal to follow chauffeur safety directives.",
+                requireEvidence: false,
+                resolutionMode: "manual_review",
+                tiers: [
+                    {
+                        id: "orv-conduct-t1",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 1,
+                        maxOccurrences: 1,
+                        windowDays: 365,
+                        feeEnabled: false,
+                        feeType: "flat",
+                        feeAmount: 0,
+                        payoutSplit: {
+                            enabled: false,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 0,
+                            platformShareType: "flat",
+                            platformShareAmount: 0,
+                        },
+                        forfeitTripRefundOrCredit: false,
+                        actionsEnabled: true,
+                        actions: ["warning"],
+                        suspensionDays: 7,
+                    },
+                    {
+                        id: "orv-conduct-t2",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 2,
+                        maxOccurrences: 2,
+                        windowDays: 365,
+                        feeEnabled: false,
+                        feeType: "flat",
+                        feeAmount: 0,
+                        payoutSplit: {
+                            enabled: false,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 0,
+                            platformShareType: "flat",
+                            platformShareAmount: 0,
+                        },
+                        forfeitTripRefundOrCredit: true,
+                        actionsEnabled: true,
+                        actions: ["temporary_suspension"],
+                        suspensionDays: 30,
+                    },
+                    {
+                        id: "orv-conduct-t3",
+                        enabled: true,
+                        name: "",
+                        frequencyEnabled: true,
+                        minOccurrences: 3,
+                        maxOccurrences: null,
+                        windowDays: 365,
+                        feeEnabled: false,
+                        feeType: "flat",
+                        feeAmount: 0,
+                        payoutSplit: {
+                            enabled: false,
+                            operatorShareType: "flat",
+                            operatorShareAmount: 0,
+                            platformShareType: "flat",
+                            platformShareAmount: 0,
+                        },
+                        forfeitTripRefundOrCredit: true,
+                        actionsEnabled: true,
+                        actions: ["permanent_ban"],
+                        suspensionDays: 0,
+                    },
+                ],
+            },
+        ],
+    },
+}
+
+export const DEFAULT_UNIFIED_CLIENT_POLICIES: UnifiedClientPoliciesConfig =
+    synchronizeAllPolicyTierNames(RAW_DEFAULT_POLICIES, "$")
+
+export const DEFAULT_CLIENT_CANCELLATION_POLICY: ClientCancellationPolicyConfig =
+    DEFAULT_UNIFIED_CLIENT_POLICIES.cancellationPolicy
+
+export const DEFAULT_CLIENT_NO_SHOW_POLICY: ClientNoShowPolicyConfig =
+    DEFAULT_UNIFIED_CLIENT_POLICIES.noShowPolicy
+
+export const DEFAULT_OPERATOR_REPORTED_VIOLATIONS_POLICY: OperatorReportedViolationsPolicyConfig =
+    DEFAULT_UNIFIED_CLIENT_POLICIES.operatorReportedViolationsPolicy
+
+export const DEFAULT_CLIENT_PUNCTUALITY_POLICY: ClientPunctualityPolicyConfig =
+    DEFAULT_UNIFIED_CLIENT_POLICIES.punctualityPolicy
+
+// ─── HELPERS & LEGACY AUTO-MIGRATOR ───────────────────────────────────────────
 
 export function computeCreditExpirationIso(
     enabled: boolean,
@@ -802,13 +1209,12 @@ export function formatFrequencyBadgeLabel(
 
 /**
  * Resolves UnifiedClientPoliciesConfig from a country_configurations.config JSON object,
- * seamlessly upgrading any legacy `consumerGovernance.categories[id="policy"]` or
- * standalone `cancellationLogic` / `noShowLogic` / `clientViolations` structures.
+ * seamlessly upgrading legacy structures and dynamically synthesizing accurate AI tier names.
  */
 export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): UnifiedClientPoliciesConfig {
     const cfg = rawCountryConfig || {}
+    const sym = cfg?.currencySymbol || "$"
 
-    // 1. Check direct v2 clientPolicies object first (or inside consumerGovernance.clientPolicies)
     const direct =
         cfg?.clientPolicies?.version === 2
             ? cfg.clientPolicies
@@ -817,40 +1223,42 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                 : null
 
     if (direct) {
-        return {
-            version: 2,
-            cancellationPolicy: {
-                ...DEFAULT_CLIENT_CANCELLATION_POLICY,
-                ...(direct.cancellationPolicy || {}),
-                tiers: Array.isArray(direct.cancellationPolicy?.tiers)
-                    ? direct.cancellationPolicy.tiers
-                    : DEFAULT_CLIENT_CANCELLATION_POLICY.tiers,
+        return synchronizeAllPolicyTierNames(
+            {
+                version: 2,
+                cancellationPolicy: {
+                    ...DEFAULT_CLIENT_CANCELLATION_POLICY,
+                    ...(direct.cancellationPolicy || {}),
+                    tiers: Array.isArray(direct.cancellationPolicy?.tiers)
+                        ? direct.cancellationPolicy.tiers
+                        : DEFAULT_CLIENT_CANCELLATION_POLICY.tiers,
+                },
+                noShowPolicy: {
+                    ...DEFAULT_CLIENT_NO_SHOW_POLICY,
+                    ...(direct.noShowPolicy || {}),
+                    tiers: Array.isArray(direct.noShowPolicy?.tiers)
+                        ? direct.noShowPolicy.tiers
+                        : DEFAULT_CLIENT_NO_SHOW_POLICY.tiers,
+                },
+                punctualityPolicy: {
+                    ...DEFAULT_CLIENT_PUNCTUALITY_POLICY,
+                    ...(direct.punctualityPolicy || {}),
+                    tiers: Array.isArray(direct.punctualityPolicy?.tiers)
+                        ? direct.punctualityPolicy.tiers
+                        : DEFAULT_CLIENT_PUNCTUALITY_POLICY.tiers,
+                },
+                operatorReportedViolationsPolicy: {
+                    ...DEFAULT_OPERATOR_REPORTED_VIOLATIONS_POLICY,
+                    ...(direct.operatorReportedViolationsPolicy || {}),
+                    categories: Array.isArray(direct.operatorReportedViolationsPolicy?.categories)
+                        ? direct.operatorReportedViolationsPolicy.categories
+                        : DEFAULT_OPERATOR_REPORTED_VIOLATIONS_POLICY.categories,
+                },
             },
-            noShowPolicy: {
-                ...DEFAULT_CLIENT_NO_SHOW_POLICY,
-                ...(direct.noShowPolicy || {}),
-                tiers: Array.isArray(direct.noShowPolicy?.tiers)
-                    ? direct.noShowPolicy.tiers
-                    : DEFAULT_CLIENT_NO_SHOW_POLICY.tiers,
-            },
-            punctualityPolicy: {
-                ...DEFAULT_CLIENT_PUNCTUALITY_POLICY,
-                ...(direct.punctualityPolicy || {}),
-                tiers: Array.isArray(direct.punctualityPolicy?.tiers)
-                    ? direct.punctualityPolicy.tiers
-                    : DEFAULT_CLIENT_PUNCTUALITY_POLICY.tiers,
-            },
-            operatorReportedViolationsPolicy: {
-                ...DEFAULT_OPERATOR_REPORTED_VIOLATIONS_POLICY,
-                ...(direct.operatorReportedViolationsPolicy || {}),
-                categories: Array.isArray(direct.operatorReportedViolationsPolicy?.categories)
-                    ? direct.operatorReportedViolationsPolicy.categories
-                    : DEFAULT_OPERATOR_REPORTED_VIOLATIONS_POLICY.categories,
-            },
-        }
+            sym
+        )
     }
 
-    // 2. Migrate from legacy consumerGovernance.categories[id="policy"] if present
     const consumerCats: any[] = cfg?.consumerGovernance?.categories || cfg?.consumer_governance?.categories || []
     const legacyPolicyCat = consumerCats.find((c: any) => c?.id === "policy")
     const legacySections: any[] = legacyPolicyCat?.sections || []
@@ -890,7 +1298,7 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                 return {
                     id: t.id || `migrated-ct-${idx + 1}`,
                     enabled: t.enabled !== false,
-                    name: t.name || `Tier ${idx + 1} (${t.thresholdValue || 0} ${t.thresholdUnit || "hours"})`,
+                    name: "",
                     thresholdValue: Number(t.thresholdValue ?? 24),
                     thresholdUnit: (t.thresholdUnit as PolicyDurationUnit) || "hours",
                     frequencyEnabled: Boolean(t.occurrenceThreshold && Number(t.occurrenceThreshold) > 1),
@@ -914,6 +1322,7 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                     creditExpirationEnabled: true,
                     creditExpirationValue: 90,
                     creditExpirationUnit: "days",
+                    actionsEnabled: govActions.length > 0,
                     actions: govActions,
                     escalationEnabled: Boolean(t.escalationThreshold),
                     warningsBeforeEscalation: Number(t.escalationThreshold || 3),
@@ -973,7 +1382,7 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                         {
                             id: `${v.id || idx}-t1`,
                             enabled: true,
-                            name: "Tier 1 — 1st Confirmed Offense",
+                            name: "",
                             frequencyEnabled: true,
                             minOccurrences: 1,
                             maxOccurrences: 1,
@@ -989,13 +1398,14 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                                 platformShareAmount: Number(v.payoutToPlatformAmount ?? 0),
                             },
                             forfeitTripRefundOrCredit: hasFee,
+                            actionsEnabled: baseAction.length > 0,
                             actions: baseAction,
                             suspensionDays: Number(v.suspensionDurationDays || 7),
                         },
                         {
                             id: `${v.id || idx}-t2`,
                             enabled: true,
-                            name: "Tier 2 — Repeat Offense (2+ Occurrences)",
+                            name: "",
                             frequencyEnabled: true,
                             minOccurrences: 2,
                             maxOccurrences: null,
@@ -1011,6 +1421,7 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
                                 platformShareAmount: Math.round(Number(v.payoutToPlatformAmount ?? 0) * 1.5),
                             },
                             forfeitTripRefundOrCredit: true,
+                            actionsEnabled: true,
                             actions: baseAction.includes("permanent_ban")
                                 ? ["permanent_ban"]
                                 : ["temporary_suspension"],
@@ -1022,13 +1433,16 @@ export function resolveClientPoliciesFromCountryConfig(rawCountryConfig: any): U
         }
     }
 
-    return {
-        version: 2,
-        cancellationPolicy: migratedCancellation,
-        noShowPolicy: migratedNoShow,
-        punctualityPolicy: migratedPunctuality,
-        operatorReportedViolationsPolicy: migratedViolations,
-    }
+    return synchronizeAllPolicyTierNames(
+        {
+            version: 2,
+            cancellationPolicy: migratedCancellation,
+            noShowPolicy: migratedNoShow,
+            punctualityPolicy: migratedPunctuality,
+            operatorReportedViolationsPolicy: migratedViolations,
+        },
+        sym
+    )
 }
 
 // ─── RUNTIME POLICY EVALUATION ENGINE ─────────────────────────────────────────
@@ -1251,13 +1665,13 @@ export function evaluateClientCancellationPolicy(params: {
         }
     }
 
-    // Group unique time thresholds descending (e.g., 24h -> 12h -> 2h)
+    // Group distinct thresholds descending (e.g., [1440 (24h), 120 (2h), 0 (0h)]):
+    // Zero-gap contiguous matching: largest threshold <= minutesBeforeStart, or smallest threshold if below all
     const sortedByTimeDesc = [...activeTiers].sort((a, b) => {
         const diff =
             durationToMinutes(b.thresholdValue, b.thresholdUnit) -
             durationToMinutes(a.thresholdValue, a.thresholdUnit)
         if (diff !== 0) return diff
-        // Prefer frequency-specific higher minOccurrences first when thresholds are equal
         return (b.frequencyEnabled ? b.minOccurrences : 0) - (a.frequencyEnabled ? a.minOccurrences : 0)
     })
 
@@ -1265,20 +1679,9 @@ export function evaluateClientCancellationPolicy(params: {
         new Set(sortedByTimeDesc.map((t) => durationToMinutes(t.thresholdValue, t.thresholdUnit)))
     ).sort((a, b) => b - a)
 
-    // Determine which time bucket applies:
-    // - If minutesBeforeStart >= largest threshold -> largest threshold bucket
-    // - Otherwise, smallest threshold bucket that is >= minutesBeforeStart, or the lowest threshold bucket if < all thresholds
-    let targetThresholdMins = distinctThresholdsDesc[distinctThresholdsDesc.length - 1]
-    if (params.minutesBeforeStart >= distinctThresholdsDesc[0]) {
-        targetThresholdMins = distinctThresholdsDesc[0]
-    } else {
-        for (let i = distinctThresholdsDesc.length - 1; i >= 0; i--) {
-            if (params.minutesBeforeStart < distinctThresholdsDesc[i]) {
-                targetThresholdMins = distinctThresholdsDesc[i]
-                break
-            }
-        }
-    }
+    const targetThresholdMins =
+        distinctThresholdsDesc.find((th) => params.minutesBeforeStart >= th) ??
+        distinctThresholdsDesc[distinctThresholdsDesc.length - 1]
 
     const bucketTiers = sortedByTimeDesc.filter(
         (t) => durationToMinutes(t.thresholdValue, t.thresholdUnit) === targetThresholdMins
@@ -1290,6 +1693,12 @@ export function evaluateClientCancellationPolicy(params: {
         ) ||
         bucketTiers.find((t) => !t.frequencyEnabled) ||
         bucketTiers[0]
+
+    const dynamicTierName = synthesizeCancellationTierName(
+        matchedTier,
+        activeTiers,
+        `${params.currency} `
+    )
 
     const settlement = calculateFeeAndSettlement({
         grossAmount: gross,
@@ -1330,13 +1739,16 @@ export function evaluateClientCancellationPolicy(params: {
                 : `Full refund of ${params.currency} ${settlement.refundIssued.toFixed(2)} will be issued to your original payment method.`
     }
 
+    const effectiveActions =
+        matchedTier.actionsEnabled !== false ? matchedTier.actions || [] : []
+
     return {
         policyEnabled: true,
         policyType: "cancellation",
         blockedByCutoff: false,
         cutoffMessage: null,
         matchedTierId: matchedTier.id,
-        matchedTierName: matchedTier.name,
+        matchedTierName: dynamicTierName,
         occurrenceNumber,
         windowDays: matchedTier.windowDays || policy.defaultFrequencyWindowDays || 30,
         grossTripAmount: gross,
@@ -1344,7 +1756,7 @@ export function evaluateClientCancellationPolicy(params: {
         refundAllowed: matchedTier.refundAllowed,
         creditOnly: matchedTier.creditOnly,
         creditExpirationEnabled: matchedTier.creditExpirationEnabled,
-        governanceActions: matchedTier.actions || [],
+        governanceActions: effectiveActions,
         suspensionDays: matchedTier.suspensionDays || 0,
         summaryHeadline,
         summaryDetail,
@@ -1429,6 +1841,8 @@ export function evaluateClientNoShowPolicy(params: {
         }
     }
 
+    const dynamicTierName = synthesizeNoShowTierName(matchedTier, `${params.currency} `)
+
     const settlement = calculateFeeAndSettlement({
         grossAmount: gross,
         feeEnabled: matchedTier.feeEnabled,
@@ -1457,13 +1871,16 @@ export function evaluateClientNoShowPolicy(params: {
             ? `Occurrence #${occurrenceNumber}: ${params.currency} ${settlement.feeCharged.toFixed(2)} no-show fee applied; ${params.currency} ${settlement.refundIssued.toFixed(2)} refunded.`
             : `Occurrence #${occurrenceNumber}: ${params.currency} ${settlement.feeCharged.toFixed(2)} no-show penalty applied (Refund: No • Credit: No).`
 
+    const effectiveActions =
+        matchedTier.actionsEnabled !== false ? matchedTier.actions || [] : []
+
     return {
         policyEnabled: true,
         policyType: "no_show",
         blockedByCutoff: false,
         cutoffMessage: null,
         matchedTierId: matchedTier.id,
-        matchedTierName: matchedTier.name,
+        matchedTierName: dynamicTierName,
         occurrenceNumber,
         windowDays: matchedTier.windowDays || 90,
         grossTripAmount: gross,
@@ -1471,7 +1888,7 @@ export function evaluateClientNoShowPolicy(params: {
         refundAllowed: matchedTier.refundAllowed,
         creditOnly: matchedTier.creditOnly,
         creditExpirationEnabled: matchedTier.creditExpirationEnabled,
-        governanceActions: matchedTier.actions || [],
+        governanceActions: effectiveActions,
         suspensionDays: matchedTier.suspensionDays || 0,
         summaryHeadline,
         summaryDetail,
