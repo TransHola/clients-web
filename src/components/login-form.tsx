@@ -24,6 +24,7 @@ import { useSearchParams } from "next/navigation"
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useForm } from 'react-hook-form'
 import { loginSchema, type LoginFormData } from '@transhola/ui'
+import { BotShieldBadge } from "@/components/security/bot-shield-badge"
 
 export function LoginForm({
   className,
@@ -33,6 +34,9 @@ export function LoginForm({
   const [loading, setLoading] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [infoMsg, setInfoMsg] = useState<string | null>(null)
+  const [botShieldToken, setBotShieldToken] = useState("")
+  const [botHoneypot, setBotHoneypot] = useState("")
+  const [shieldRefresh, setShieldRefresh] = useState(0)
 
   // 7-Digit Email Verification Challenge State
   const [challengeStep, setChallengeStep] = useState(false)
@@ -103,6 +107,8 @@ export function LoginForm({
       formData.append("email", data.email)
       formData.append("password", data.password)
       formData.append("rememberMe", data.rememberMe ? "true" : "false")
+      formData.append("botShieldToken", botShieldToken)
+      formData.append("website_url_confirm", botHoneypot)
 
       try {
           let result: any = null
@@ -117,6 +123,8 @@ export function LoginForm({
                       email: data.email,
                       password: data.password,
                       rememberMe: Boolean(data.rememberMe),
+                      botShieldToken,
+                      honeypot: botHoneypot,
                   })
               })
               result = await res.json()
@@ -138,6 +146,7 @@ export function LoginForm({
 
           if (result?.error) {
               setAuthError(result.error)
+              setShieldRefresh((n) => n + 1)
           } else if (result?.success) {
               const target = redirectTarget || result.redirectTo || '/'
               window.location.href = target
@@ -454,9 +463,18 @@ export function LoginForm({
             </label>
         </div>
 
+        <BotShieldBadge
+            action="login"
+            refreshTrigger={shieldRefresh}
+            onTokenChange={(tok, hp) => {
+                setBotShieldToken(tok)
+                setBotHoneypot(hp)
+            }}
+        />
+
         <button
             type="submit"
-            disabled={loading}
+            disabled={loading || !botShieldToken}
             className="w-full mt-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-medium text-sm py-3 px-4 rounded-xl shadow-lg shadow-blue-500/20 hover:shadow-blue-500/30 transition-all flex items-center justify-center gap-2 disabled:opacity-70 disabled:cursor-not-allowed group"
         >
             {loading ? (

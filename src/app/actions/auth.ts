@@ -32,6 +32,7 @@ import {
   verifyClientOtpCode,
   verifyClientTrustedDeviceCookie,
 } from '@/lib/security/loginOtpGuard'
+import { verifyBotShieldSubmission } from '@/lib/security/bot-shield'
 
 export async function login(formData: FormData) {
   const startTime = Date.now()
@@ -53,6 +54,22 @@ export async function login(formData: FormData) {
   const rawEmail = formData.get('email') as string
   const rawPassword = formData.get('password') as string
   const rememberMe = formData.get('rememberMe') !== 'false'
+  const botShieldToken = (formData.get('botShieldToken') as string) || ''
+  const honeypot = (formData.get('website_url_confirm') as string) || ''
+
+  // 0. Sovereign Anti-Bot & reCAPTCHA Shield Verification
+  const shield = await verifyBotShieldSubmission({
+    token: botShieldToken,
+    honeypot,
+    expectedAction: 'login',
+    clientIp,
+    rateLimitScope: 'client_login_action',
+    maxRequestsPerMinute: 12,
+  })
+  if (!shield.allowed) {
+    await enforceConstantTime(startTime, 250)
+    return { error: shield.error || 'Automated bot request blocked by security shield.' }
+  }
 
   // 1. Rigorous input validation & Hash-Flooding DoS mitigation
   const validation = validateAuthInputs(rawEmail, rawPassword)

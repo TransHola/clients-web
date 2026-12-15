@@ -38,6 +38,7 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react'
+import { BotShieldBadge } from '@/components/security/bot-shield-badge'
 
 export interface CentralizedClientAccountFormProps extends React.ComponentProps<'div'> {
   initialMode?: 'register' | 'login' | 'reset' | 'guest'
@@ -194,6 +195,12 @@ export function RegisterForm({
     setE164Phone(res.e164)
     if (errorMsg) setErrorMsg(null)
   }
+
+  const [botShieldToken, setBotShieldToken] = useState('')
+  const [botHoneypot, setBotHoneypot] = useState('')
+  const [shieldRefresh, setShieldRefresh] = useState(0)
+  const shieldAction =
+    mode === 'login' ? 'login' : mode === 'reset' ? 'forgot_password' : 'register'
 
   const filteredCountries = useMemo(() => {
     const q = countrySearch.trim().toLowerCase()
@@ -354,10 +361,13 @@ export function RegisterForm({
             entityName: accountType === 'entity' ? entityName.trim() : '',
             isCompany: accountType === 'entity',
             phone: e164Phone,
+            botShieldToken,
+            honeypot: botHoneypot,
           }),
         })
         const data = await res.json()
         if (!res.ok || data?.error) {
+          setShieldRefresh((n) => n + 1)
           const msg = String(data?.error || 'Unable to create account.')
           if (msg.toLowerCase().includes('already registered') || msg.toLowerCase().includes('already exists')) {
             setIsEmailAlreadyRegistered(true)
@@ -391,10 +401,16 @@ export function RegisterForm({
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail, password }),
+          body: JSON.stringify({
+            email: cleanEmail,
+            password,
+            botShieldToken,
+            honeypot: botHoneypot,
+          }),
         })
         const data = await res.json()
         if (!res.ok || data?.error) {
+          setShieldRefresh((n) => n + 1)
           setErrorMsg(data?.error || 'Invalid email or password.')
           return
         }
@@ -422,10 +438,16 @@ export function RegisterForm({
           const res = await fetch('/api/auth/forgot-password', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email: cleanEmail, countryCode: activeCountryRule.code }),
+            body: JSON.stringify({
+              email: cleanEmail,
+              countryCode: activeCountryRule.code,
+              botShieldToken,
+              honeypot: botHoneypot,
+            }),
           })
           const data = await res.json()
           if (!res.ok || data?.error) {
+            setShieldRefresh((n) => n + 1)
             setErrorMsg(data?.error || 'Unable to send recovery code.')
             return
           }
@@ -1059,10 +1081,25 @@ export function RegisterForm({
             )
           )}
 
+          {mode !== 'guest' && !(mode === 'reset' && resetStep === 'verify') && (
+            <BotShieldBadge
+              compact
+              action={shieldAction}
+              refreshTrigger={`${mode}-${shieldRefresh}`}
+              onTokenChange={(tok, hp) => {
+                setBotShieldToken(tok)
+                setBotHoneypot(hp)
+              }}
+            />
+          )}
+
           {/* PRIMARY SUBMIT BUTTON */}
           <Button
             type="submit"
-            disabled={pending}
+            disabled={
+              pending ||
+              (mode !== 'guest' && !(mode === 'reset' && resetStep === 'verify') && !botShieldToken)
+            }
             className="w-full h-11 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all duration-200 cursor-pointer"
           >
             {pending ? (

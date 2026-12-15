@@ -33,6 +33,7 @@ import {
   Download
 } from "lucide-react"
 import { LostFoundTracker } from "@/components/support/lost-found-tracker"
+import { BotShieldBadge } from "@/components/security/bot-shield-badge"
 import {
   CHAT_FILE_ACCEPT,
   encodeChatAttachmentMessage,
@@ -109,6 +110,9 @@ export default function SupportPage() {
   const [isSubmittingTicket, setIsSubmittingTicket] = React.useState(false)
   const [formError, setFormError] = React.useState<string | null>(null)
   const [successBanner, setSuccessBanner] = React.useState<string | null>(null)
+  const [botShieldToken, setBotShieldToken] = React.useState("")
+  const [botHoneypot, setBotHoneypot] = React.useState("")
+  const [shieldRefresh, setShieldRefresh] = React.useState(0)
 
   // My Tickets State
   const [tickets, setTickets] = React.useState<SupportTicket[]>([])
@@ -258,6 +262,21 @@ export default function SupportPage() {
 
     setIsSubmittingTicket(true)
     try {
+      const shieldRes = await fetch("/api/support/verify-submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "support_ticket",
+          botShieldToken,
+          honeypot: botHoneypot,
+        }),
+      })
+      const shieldJson = await shieldRes.json().catch(() => ({}))
+      if (!shieldRes.ok || !shieldJson?.ok) {
+        setShieldRefresh((n) => n + 1)
+        throw new Error(shieldJson?.error || "Security verification failed. Please submit again.")
+      }
+
       const supabase = createClient()
       const ticketNumber = `TKT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
       const customerName = currentUser?.user_metadata?.full_name || currentUser?.email?.split('@')[0] || "Client Passenger"
@@ -300,6 +319,7 @@ export default function SupportPage() {
       setSelectedTrip(null)
       setPriority("normal")
       setCategory("Complaint")
+      setShieldRefresh((n) => n + 1)
 
       // Refresh tickets and switch to view ticket thread
       await loadTickets()
@@ -737,6 +757,15 @@ export default function SupportPage() {
                   />
                 </div>
 
+                <BotShieldBadge
+                  action="support_ticket"
+                  refreshTrigger={shieldRefresh}
+                  onTokenChange={(tok, hp) => {
+                    setBotShieldToken(tok)
+                    setBotHoneypot(hp)
+                  }}
+                />
+
                 {/* Submit Button */}
                 <div className="flex items-center justify-between gap-3 pt-4 border-t">
                   <Button
@@ -749,7 +778,7 @@ export default function SupportPage() {
                   </Button>
                   <Button
                     type="submit"
-                    disabled={isSubmittingTicket}
+                    disabled={isSubmittingTicket || !botShieldToken}
                     className="h-11 px-6 rounded-xl font-black bg-blue-600 hover:bg-blue-700 text-white gap-2 text-xs shadow-sm cursor-pointer disabled:opacity-50"
                   >
                     {isSubmittingTicket ? (

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { createRecoveryBundle } from '@/lib/auth/passwordRecoveryToken'
+import { extractShieldClientIp, verifyBotShieldSubmission } from '@/lib/security/bot-shield'
 
 export const dynamic = 'force-dynamic'
 
@@ -26,7 +27,27 @@ export async function OPTIONS(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const origin = request.headers.get('origin')
   try {
+    const clientIp = extractShieldClientIp(request.headers)
     const body = await request.json()
+
+    const shield = await verifyBotShieldSubmission({
+      token: body?.botShieldToken,
+      honeypot: body?.honeypot,
+      expectedAction: 'forgot_password',
+      clientIp,
+      rateLimitScope: 'client_forgot_password',
+      maxRequestsPerMinute: 6,
+      requireToken: Boolean(body?.botShieldToken),
+    })
+    if (!shield.allowed) {
+      return withCors(
+        NextResponse.json(
+          { error: shield.error || 'Automated bot request blocked.' },
+          { status: shield.status || 403 }
+        ),
+        origin
+      )
+    }
     const email = String(body?.email || '').trim().toLowerCase()
     const countryCode = String(body?.countryCode || 'AE').trim().toUpperCase()
 

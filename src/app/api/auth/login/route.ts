@@ -29,6 +29,7 @@ import {
   recordPortalAuthAttempt,
   registerPortalSecuritySession,
 } from '@/lib/security/security-telemetry'
+import { verifyBotShieldSubmission } from '@/lib/security/bot-shield'
 
 function withCors(res: NextResponse, origin?: string | null) {
   const allowed =
@@ -67,7 +68,28 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const { email, password, rememberMe } = body || {}
+    const { email, password, rememberMe, botShieldToken, honeypot } = body || {}
+
+    // 0. Sovereign Anti-Bot & reCAPTCHA Shield Verification
+    const shield = await verifyBotShieldSubmission({
+      token: botShieldToken,
+      honeypot,
+      expectedAction: 'login',
+      clientIp,
+      rateLimitScope: 'client_login_api',
+      maxRequestsPerMinute: 12,
+      requireToken: true,
+    })
+    if (!shield.allowed) {
+      await enforceConstantTime(startTime, 250)
+      return withCors(
+        NextResponse.json(
+          { error: shield.error || 'Automated bot request blocked by security shield.' },
+          { status: shield.status || 403 }
+        ),
+        origin
+      )
+    }
 
     // 1. Rigorous input validation & Hash-Flooding DoS mitigation
     const validation = validateAuthInputs(email, password)

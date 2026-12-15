@@ -7,6 +7,7 @@ import {
   buildSessionCookieOptions,
   createClientSessionBundle,
 } from '@/lib/auth/clientSession'
+import { extractShieldClientIp, verifyBotShieldSubmission } from '@/lib/security/bot-shield'
 
 function withCors(res: NextResponse, origin?: string | null) {
   const allowed =
@@ -30,7 +31,27 @@ export async function POST(request: NextRequest) {
   const proto = request.headers.get('x-forwarded-proto') || 'https'
 
   try {
+    const clientIp = extractShieldClientIp(request.headers)
     const body = await request.json()
+
+    const shield = await verifyBotShieldSubmission({
+      token: body?.botShieldToken,
+      honeypot: body?.honeypot,
+      expectedAction: 'register',
+      clientIp,
+      rateLimitScope: 'client_register_api',
+      maxRequestsPerMinute: 8,
+      requireToken: true,
+    })
+    if (!shield.allowed) {
+      return withCors(
+        NextResponse.json(
+          { error: shield.error || 'Automated bot registration blocked by security verification.' },
+          { status: shield.status || 403 }
+        ),
+        origin
+      )
+    }
     const rawEmail = String(body?.email || '').trim().toLowerCase()
     const rawPassword = String(body?.password || '')
     const firstName = String(body?.firstName || body?.first_name || '').slice(0, 100).trim()

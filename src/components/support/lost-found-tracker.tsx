@@ -27,6 +27,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { BotShieldBadge } from "@/components/security/bot-shield-badge"
 
 export interface LostFoundItem {
   id: string
@@ -246,6 +247,10 @@ export function LostFoundTracker() {
   }, [bookings, tripSearch])
 
   // Handle reporting new lost item
+  const [botShieldToken, setBotShieldToken] = React.useState("")
+  const [botHoneypot, setBotHoneypot] = React.useState("")
+  const [shieldRefresh, setShieldRefresh] = React.useState(0)
+
   const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setSubmitError(null)
@@ -266,6 +271,21 @@ export function LostFoundTracker() {
 
     setIsSubmitting(true)
     try {
+      const shieldRes = await fetch("/api/support/verify-submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "support_lost_found",
+          botShieldToken,
+          honeypot: botHoneypot,
+        }),
+      })
+      const shieldJson = await shieldRes.json().catch(() => ({}))
+      if (!shieldRes.ok || !shieldJson?.ok) {
+        setShieldRefresh((n) => n + 1)
+        throw new Error(shieldJson?.error || "Security verification failed. Please submit again.")
+      }
+
       const supabase = createClient()
       const refNumber = `LF-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
 
@@ -624,6 +644,15 @@ export function LostFoundTracker() {
               </p>
             </div>
 
+            <BotShieldBadge
+              action="support_lost_found"
+              refreshTrigger={shieldRefresh}
+              onTokenChange={(tok, hp) => {
+                setBotShieldToken(tok)
+                setBotHoneypot(hp)
+              }}
+            />
+
             {/* Actions */}
             <div className="flex items-center justify-between gap-3 pt-4 border-t">
               <Button
@@ -636,7 +665,7 @@ export function LostFoundTracker() {
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting || !selectedTrip}
+                disabled={isSubmitting || !selectedTrip || !botShieldToken}
                 className="h-11 px-6 rounded-xl font-black bg-blue-600 hover:bg-blue-700 text-white gap-2 text-xs shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 {isSubmitting ? (
