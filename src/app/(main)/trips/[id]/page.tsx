@@ -859,6 +859,20 @@ export default function BookingDetailsProfile() {
    );
 
    const [bookingLogs, setBookingLogs] = useState<any[]>([])
+   const [isItineraryCollapsed, setIsItineraryCollapsed] = useState(false)
+
+   const splitCompactClientAddress = (rawAddr?: string | null): { headline: string; subline: string; full: string } => {
+      const full = String(rawAddr || "Unspecified Location").trim();
+      const parts = full.split(",").map((s) => s.trim()).filter(Boolean);
+      if (parts.length <= 1) return { headline: full, subline: "", full };
+      const firstIsShortCode = parts[0].length <= 12 && /^(building|bldg|gate|terminal|block|plot|\d+)\b/i.test(parts[0]);
+      const headlineCount = firstIsShortCode && parts.length >= 2 ? 2 : 1;
+      return {
+         headline: parts.slice(0, headlineCount).join(", "),
+         subline: parts.slice(headlineCount, headlineCount + 3).join(", "),
+         full,
+      };
+   };
 
    const handleSignContract = async (signatureData: { type: 'drawn' | 'typed', data: string, signerName: string }) => {
 
@@ -1453,15 +1467,15 @@ export default function BookingDetailsProfile() {
                            value="operations"
                            className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
                         >
-                           <Activity className="h-3.5 w-3.5 text-blue-500" />
-                           <span>Live Tracking</span>
+                           <Navigation className="h-3.5 w-3.5 text-blue-500" />
+                           <span>Journey</span>
                         </TabsTrigger>
                         <TabsTrigger
                            value="client_comm"
                            className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2 relative"
                         >
                            <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
-                           <span>Live Chat &amp; VoIP</span>
+                           <span>Communication</span>
                            {hasUnread && (
                               <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                            )}
@@ -1833,140 +1847,237 @@ export default function BookingDetailsProfile() {
                                     </div>
                                  </div>
 
-                                 {/* Luxury Waypoints Timeline */}
-                                 <div className="p-6 sm:p-7">
-                                    {isMultiDay && activeRouteData?.dateStr && (
-                                       <div className="mb-6 flex items-center justify-between pb-3 border-b border-border/60">
-                                          <h4 className="text-sm font-black text-foreground flex items-center gap-2">
-                                             <Calendar className="h-4 w-4 text-primary" />
-                                             <span>{activeRouteData.dateStr.replace(/^(Day \d+) • \1$/, "$1")}</span>
+                                 {/* Compact Multi-Stop Itinerary Rail */}
+                                 <div className="p-4 sm:p-5">
+                                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-border/60">
+                                       <div className="flex items-center gap-2">
+                                          <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground/90 flex items-center gap-1.5">
+                                             <Navigation className="h-3.5 w-3.5 text-primary" />
+                                             <span>
+                                                {isMultiDay && activeRouteData?.dateStr
+                                                   ? activeRouteData.dateStr.replace(/^(Day \d+) • \1$/, "$1")
+                                                   : "Scheduled Journey Stops"}
+                                             </span>
                                           </h4>
-                                          <span className="text-xs font-mono font-bold text-muted-foreground">
-                                             {activeStops.length} intermediate stops
+                                          <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground">
+                                             {activeStops.length + 2} Waypoints{activeStops.length > 0 ? ` (${activeStops.length} ${activeStops.length === 1 ? "Stop" : "Stops"})` : ""}
                                           </span>
                                        </div>
-                                    )}
-
-                                    <div className="relative border-l-2 border-border/70 ml-4 space-y-8 pb-2">
-                                       {/* Pickup Waypoint Node */}
-                                       <div className="relative pl-7 group">
-                                          <div className="absolute -left-[9px] top-1 h-4 w-4 rounded-full bg-background border-2 border-emerald-500 ring-4 ring-emerald-500/20 z-10" />
-                                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                                             <div className="space-y-1">
-                                                <div className="flex items-center gap-2">
-                                                   <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-md">
-                                                      Origin Departure
-                                                   </span>
-                                                   <a
-                                                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activePickupName)}`}
-                                                      target="_blank"
-                                                      rel="noopener noreferrer"
-                                                      className="text-[11px] text-muted-foreground hover:text-primary transition-colors flex items-center gap-0.5"
-                                                   >
-                                                      <span>Map</span>
-                                                      <ExternalLink className="h-3 w-3" />
-                                                   </a>
-                                                </div>
-                                                <h3 className="font-bold text-base text-foreground leading-tight">{activePickupName}</h3>
-                                             </div>
-                                             <div className="text-left sm:text-right bg-muted/40 p-3 rounded-2xl border border-border/60 shrink-0">
-                                                <div className="flex items-center sm:justify-end gap-1 text-[10px] font-black uppercase text-muted-foreground tracking-wider mb-0.5">
-                                                   <Calendar className="h-3 w-3" />
-                                                   <span>Scheduled Departure</span>
-                                                </div>
-                                                <p className="font-bold text-xs text-foreground">
-                                                   {new Date(booking.schedule.actualStart || booking.schedule.start).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
-                                                </p>
-                                                <p className="text-lg font-black text-primary tracking-tight">
-                                                   {new Date(booking.schedule.actualStart || booking.schedule.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                                </p>
-                                             </div>
-                                          </div>
-                                       </div>
-
-                                       {/* Intermediate Stop Nodes */}
-                                       {activeStops.map((stop: any, sIdx: number) => (
-                                          <div key={stop.id || sIdx} className="relative pl-7 group">
-                                             <div className="absolute -left-[9px] top-1 h-4 w-4 rounded-full bg-background border-2 border-indigo-500 z-10" />
-                                             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                                                <div className="space-y-1">
-                                                   <div className="flex items-center gap-2">
-                                                      <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-md">
-                                                         Stop {sIdx + 1}
-                                                      </span>
-                                                      <span className="text-[11px] font-medium text-muted-foreground">
-                                                         ⏱ Wait: {formatSmartWaitDuration(Number(stop.stopDurationMin ?? stop.waitMin ?? 15))}
-                                                      </span>
-                                                      <a
-                                                         href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name || stop.address)}`}
-                                                         target="_blank"
-                                                         rel="noopener noreferrer"
-                                                         className="text-[11px] text-muted-foreground hover:text-primary transition-colors flex items-center gap-0.5"
-                                                      >
-                                                         <span>Map</span>
-                                                         <ExternalLink className="h-3 w-3" />
-                                                      </a>
-                                                   </div>
-                                                   <h3 className="font-bold text-sm text-foreground leading-tight">{stop.name || stop.address}</h3>
-                                                </div>
-                                             </div>
-                                          </div>
-                                       ))}
-
-                                       {/* Destination Node */}
-                                       <div className="relative pl-7 group">
-                                          <div className="absolute -left-[9px] top-1 h-4 w-4 rounded-full bg-background border-2 border-primary ring-4 ring-primary/20 z-10" />
-                                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                                             <div className="space-y-1">
-                                                <div className="flex items-center gap-2">
-                                                   <span className="px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-primary bg-primary/10 border border-primary/20 rounded-md">
-                                                      Final Destination
-                                                   </span>
-                                                   <a
-                                                      href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeDropoffName)}`}
-                                                      target="_blank"
-                                                      rel="noopener noreferrer"
-                                                      className="text-[11px] text-muted-foreground hover:text-primary transition-colors flex items-center gap-0.5"
-                                                   >
-                                                      <span>Map</span>
-                                                      <ExternalLink className="h-3 w-3" />
-                                                   </a>
-                                                </div>
-                                                <h3 className="font-bold text-base text-foreground leading-tight">{activeDropoffName}</h3>
-                                             </div>
-                                             <div className="text-left sm:text-right bg-muted/40 p-3 rounded-2xl border border-border/60 shrink-0">
-                                                <div className="flex items-center sm:justify-end gap-1 text-[10px] font-black uppercase text-muted-foreground tracking-wider mb-0.5">
-                                                   <Calendar className="h-3 w-3" />
-                                                   <span>Estimated Arrival</span>
-                                                </div>
-                                                <p className="font-bold text-xs text-foreground">
-                                                   {new Date(booking.schedule.actualEnd || booking.schedule.end).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
-                                                </p>
-                                                <p className="text-lg font-black text-primary tracking-tight">
-                                                   {new Date(booking.schedule.actualEnd || booking.schedule.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                                </p>
-                                             </div>
-                                          </div>
-                                       </div>
+                                       {activeStops.length >= 2 && (
+                                          <button
+                                             type="button"
+                                             onClick={() => setIsItineraryCollapsed((prev) => !prev)}
+                                             className="text-[10.5px] font-bold px-2.5 py-1 rounded-lg border bg-background hover:bg-muted/50 text-foreground transition-colors cursor-pointer"
+                                          >
+                                             {isItineraryCollapsed ? `Show All ${activeStops.length + 2} Stops` : "Compact Endpoints"}
+                                          </button>
+                                       )}
                                     </div>
 
-                                    {/* Trip Estimations Bento Grid */}
-                                    <div className="mt-8 pt-6 border-t border-border/60">
-                                       <div className="grid grid-cols-3 gap-3">
-                                          <div className="bg-muted/30 border border-border/60 rounded-2xl p-3.5 flex flex-col items-center justify-center text-center">
-                                             <MapIcon className="h-4 w-4 text-primary mb-1" />
-                                             <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-0.5">Total Distance</p>
-                                             <p className="text-base font-black text-foreground">{booking.route.distance}</p>
+                                    {(() => {
+                                       const startIso = booking.schedule.actualStart || booking.schedule.start;
+                                       const endIso = booking.schedule.actualEnd || booking.schedule.end;
+                                       const sMs = new Date(startIso).getTime();
+                                       const eMs = new Date(endIso).getTime();
+                                       const spanMs = Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs ? eMs - sMs : 0;
+                                       const totalLegs = activeStops.length + 1;
+                                       const pParts = splitCompactClientAddress(activePickupName);
+                                       const dParts = splitCompactClientAddress(activeDropoffName);
+
+                                       return (
+                                          <div className="max-h-[370px] overflow-y-auto pr-1 divide-y divide-border/40">
+                                             {/* 1. Origin Pickup Row */}
+                                             <div
+                                                title={pParts.full}
+                                                className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-3 items-center py-2.5 px-2 rounded-xl hover:bg-muted/30 transition-colors"
+                                             >
+                                                <div className="sm:col-span-8 flex items-start gap-2.5 min-w-0">
+                                                   <div className="flex flex-col items-center shrink-0 pt-0.5">
+                                                      <span className="h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center bg-emerald-600 text-white ring-4 ring-emerald-500/20">
+                                                         1
+                                                      </span>
+                                                   </div>
+                                                   <div className="min-w-0 flex-1">
+                                                      <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                                         <span className="px-1.5 py-0.2 text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded">
+                                                            Pickup
+                                                         </span>
+                                                         <a
+                                                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activePickupName)}`}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="text-[10.5px] text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-0.5"
+                                                         >
+                                                            <span>Map</span>
+                                                            <ExternalLink className="h-2.5 w-2.5" />
+                                                         </a>
+                                                      </div>
+                                                      <p className="font-bold text-[12.5px] text-foreground leading-snug truncate">{pParts.headline}</p>
+                                                      {pParts.subline && (
+                                                         <p className="text-[11px] text-muted-foreground leading-tight truncate mt-0.5">{pParts.subline}</p>
+                                                      )}
+                                                   </div>
+                                                </div>
+                                                <div className="sm:col-span-4 flex sm:justify-end pl-7 sm:pl-0">
+                                                   <div className="inline-flex sm:flex-col sm:items-end items-center gap-2 sm:gap-0 px-2.5 py-1 rounded-lg bg-muted/30 border border-border/60">
+                                                      <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                                         Departure
+                                                      </span>
+                                                      <span className="text-[12.5px] font-mono font-extrabold text-primary tabular-nums leading-tight">
+                                                         {new Date(startIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                                      </span>
+                                                      <span className="text-[10px] font-medium text-muted-foreground leading-tight">
+                                                         {new Date(startIso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}
+                                                      </span>
+                                                   </div>
+                                                </div>
+                                             </div>
+
+                                             {/* Collapsed Stops Indicator or Full Intermediate Stops */}
+                                             {isItineraryCollapsed && activeStops.length > 0 ? (
+                                                <div className="py-2 pl-8">
+                                                   <button
+                                                      type="button"
+                                                      onClick={() => setIsItineraryCollapsed(false)}
+                                                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100/70 text-[11px] font-bold text-indigo-900 cursor-pointer transition-colors"
+                                                   >
+                                                      <span>+ {activeStops.length} intermediate {activeStops.length === 1 ? "stop" : "stops"} hidden</span>
+                                                      <span className="underline">Expand</span>
+                                                   </button>
+                                                </div>
+                                             ) : (
+                                                activeStops.map((stop: any, sIdx: number) => {
+                                                   const sParts = splitCompactClientAddress(stop.name || stop.address);
+                                                   const interpMs = spanMs > 0 ? sMs + Math.round((spanMs * (sIdx + 1)) / totalLegs) : NaN;
+                                                   const etaTimeStr = Number.isFinite(interpMs)
+                                                      ? `~${new Date(interpMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                                                      : "";
+                                                   return (
+                                                      <div
+                                                         key={stop.id || sIdx}
+                                                         title={sParts.full}
+                                                         className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-3 items-center py-2.5 px-2 rounded-xl hover:bg-muted/30 transition-colors"
+                                                      >
+                                                         <div className="sm:col-span-8 flex items-start gap-2.5 min-w-0">
+                                                            <div className="flex flex-col items-center shrink-0 pt-0.5">
+                                                               <span className="h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center bg-indigo-600 text-white ring-4 ring-indigo-500/15">
+                                                                  {sIdx + 2}
+                                                               </span>
+                                                            </div>
+                                                            <div className="min-w-0 flex-1">
+                                                               <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                                                  <span className="px-1.5 py-0.2 text-[9.5px] font-extrabold uppercase tracking-wider text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded">
+                                                                     Stop {sIdx + 1}
+                                                                  </span>
+                                                                  <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-slate-300 px-1.5 py-0.2 rounded">
+                                                                     ⏱ {formatSmartWaitDuration(Number(stop.stopDurationMin ?? stop.waitMin ?? 15))}
+                                                                  </span>
+                                                                  <a
+                                                                     href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name || stop.address)}`}
+                                                                     target="_blank"
+                                                                     rel="noopener noreferrer"
+                                                                     className="text-[10.5px] text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-0.5"
+                                                                  >
+                                                                     <span>Map</span>
+                                                                     <ExternalLink className="h-2.5 w-2.5" />
+                                                                  </a>
+                                                               </div>
+                                                               <p className="font-bold text-[12.5px] text-foreground leading-snug truncate">{sParts.headline}</p>
+                                                               {sParts.subline && (
+                                                                  <p className="text-[11px] text-muted-foreground leading-tight truncate mt-0.5">{sParts.subline}</p>
+                                                               )}
+                                                            </div>
+                                                         </div>
+                                                         <div className="sm:col-span-4 flex sm:justify-end pl-7 sm:pl-0">
+                                                            {etaTimeStr && (
+                                                               <div className="inline-flex sm:flex-col sm:items-end items-center gap-2 sm:gap-0 px-2.5 py-1 rounded-lg bg-muted/20 border border-border/50">
+                                                                  <span className="text-[9.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                                                                     Est. Stop
+                                                                  </span>
+                                                                  <span className="text-[12px] font-mono font-bold text-foreground tabular-nums leading-tight">
+                                                                     {etaTimeStr}
+                                                                  </span>
+                                                               </div>
+                                                            )}
+                                                         </div>
+                                                      </div>
+                                                   );
+                                                })
+                                             )}
+
+                                             {/* Final Destination Row */}
+                                             <div
+                                                title={dParts.full}
+                                                className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-3 items-center py-2.5 px-2 rounded-xl hover:bg-muted/30 transition-colors"
+                                             >
+                                                <div className="sm:col-span-8 flex items-start gap-2.5 min-w-0">
+                                                   <div className="flex flex-col items-center shrink-0 pt-0.5">
+                                                      <span className="h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center bg-primary text-primary-foreground ring-4 ring-primary/20">
+                                                         {activeStops.length + 2}
+                                                      </span>
+                                                   </div>
+                                                   <div className="min-w-0 flex-1">
+                                                      <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                                         <span className="px-1.5 py-0.2 text-[9.5px] font-extrabold uppercase tracking-wider text-primary bg-primary/10 border border-primary/20 rounded">
+                                                            Dropoff
+                                                         </span>
+                                                         <a
+                                                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(activeDropoffName)}`}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="text-[10.5px] text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-0.5"
+                                                         >
+                                                            <span>Map</span>
+                                                            <ExternalLink className="h-2.5 w-2.5" />
+                                                         </a>
+                                                      </div>
+                                                      <p className="font-bold text-[12.5px] text-foreground leading-snug truncate">{dParts.headline}</p>
+                                                      {dParts.subline && (
+                                                         <p className="text-[11px] text-muted-foreground leading-tight truncate mt-0.5">{dParts.subline}</p>
+                                                      )}
+                                                   </div>
+                                                </div>
+                                                <div className="sm:col-span-4 flex sm:justify-end pl-7 sm:pl-0">
+                                                   <div className="inline-flex sm:flex-col sm:items-end items-center gap-2 sm:gap-0 px-2.5 py-1 rounded-lg bg-muted/30 border border-border/60">
+                                                      <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                                         Arrival
+                                                      </span>
+                                                      <span className="text-[12.5px] font-mono font-extrabold text-primary tabular-nums leading-tight">
+                                                         {new Date(endIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                                      </span>
+                                                      <span className="text-[10px] font-medium text-muted-foreground leading-tight">
+                                                         {new Date(endIso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}
+                                                      </span>
+                                                   </div>
+                                                </div>
+                                             </div>
                                           </div>
-                                          <div className="bg-muted/30 border border-border/60 rounded-2xl p-3.5 flex flex-col items-center justify-center text-center">
-                                             <Timer className="h-4 w-4 text-blue-500 mb-1" />
-                                             <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-0.5">Driving Time</p>
-                                             <p className="text-base font-black text-foreground">{booking.route.duration}</p>
+                                       );
+                                    })()}
+
+                                    {/* Compact Trip Estimations Strip */}
+                                    <div className="mt-4 pt-3.5 border-t border-border/60">
+                                       <div className="grid grid-cols-3 gap-2.5">
+                                          <div className="bg-muted/30 border border-border/60 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                                             <div>
+                                                <p className="text-[9.5px] font-extrabold uppercase text-muted-foreground tracking-wider">Distance</p>
+                                                <p className="text-xs font-black text-foreground mt-0.5">{booking.route.distance}</p>
+                                             </div>
+                                             <MapIcon className="h-3.5 w-3.5 text-primary shrink-0" />
                                           </div>
-                                          <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/60 rounded-2xl p-3.5 flex flex-col items-center justify-center text-center">
-                                             <ShieldCheck className="h-4 w-4 text-emerald-600 mb-1" />
-                                             <p className="text-[10px] font-black uppercase text-emerald-700 dark:text-emerald-400 tracking-widest mb-0.5">Route Health</p>
-                                             <p className="text-base font-black text-emerald-700 dark:text-emerald-400">100% Optimal</p>
+                                          <div className="bg-muted/30 border border-border/60 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                                             <div>
+                                                <p className="text-[9.5px] font-extrabold uppercase text-muted-foreground tracking-wider">Driving Time</p>
+                                                <p className="text-xs font-black text-foreground mt-0.5">{booking.route.duration}</p>
+                                             </div>
+                                             <Timer className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                                          </div>
+                                          <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/60 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                                             <div>
+                                                <p className="text-[9.5px] font-extrabold uppercase text-emerald-700 dark:text-emerald-400 tracking-wider">Route Health</p>
+                                                <p className="text-xs font-black text-emerald-700 dark:text-emerald-400 mt-0.5">Optimal</p>
+                                             </div>
+                                             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                                           </div>
                                        </div>
                                     </div>
