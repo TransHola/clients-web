@@ -65,6 +65,7 @@ import { resolveTripSchedule, formatSmartWaitDuration } from "@/lib/schedule-uti
 import { TripLiveChatPanel } from "@/components/chat/TripLiveChatPanel"
 import { EditUpcomingTripDialog } from "@/components/trips/edit-upcoming-trip-dialog"
 import { ClientTripReviewCard } from "@/components/trips/client-trip-review-card"
+import { decodeClientResourceId } from "@/lib/security/url-taxonomy"
 
 import {
    DropdownMenu,
@@ -132,7 +133,7 @@ export default function BookingDetailsProfile() {
    const router = useRouter()
    const searchParams = useSearchParams()
 
-   const decodedId = (params.id as string)
+   const decodedId = decodeClientResourceId(params.id as string) || (params.id as string)
    const supabase = createClient()
 
    const [booking, setBooking] = useState<any>(null)

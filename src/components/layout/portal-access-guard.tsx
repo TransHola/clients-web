@@ -75,7 +75,7 @@ export function PortalAccessGuard({ children }: { children: React.ReactNode }) {
               </Button>
               <Button
                 variant="outline"
-                onClick={() => router.push('/profile')}
+                onClick={() => router.push('/account/profile')}
                 className="h-11 rounded-xl font-bold cursor-pointer"
               >
                 My Profile

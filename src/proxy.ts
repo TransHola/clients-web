@@ -1,5 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { resolveVerifiedUserFromCookiesOrHeader } from '@/lib/auth/clientSession'
+import {
+  encodeClientResourceId,
+  isMaliciousClientPath,
+  resolveClientUrl,
+  sanitizeClientRedirect,
+  SENSITIVE_QUERY_KEYS,
+} from '@/lib/security/url-taxonomy'
 
 // Public routes accessible without authentication
 const PUBLIC_PATHS = [
@@ -13,13 +20,29 @@ const PUBLIC_PATHS = [
   '/favicon.ico',
 ]
 
+function applyClientSecurityHeaders(response: NextResponse): NextResponse {
+  response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet')
+  response.headers.set('X-Frame-Options', 'DENY')
+  response.headers.set('X-Content-Type-Options', 'nosniff')
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(self)')
+  response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload')
+  return response
+}
+
 export async function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl
+  const { pathname, search } = request.nextUrl
   const ua = request.headers.get('user-agent') || ''
-  if (ua && /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|wpscan|acunetix|nessus|openvas/i.test(ua)) {
+  if (
+    (ua && /sqlmap|nikto|nmap|masscan|zgrab|nuclei|dirbuster|gobuster|wpscan|acunetix|nessus|openvas/i.test(ua)) ||
+    isMaliciousClientPath(pathname)
+  ) {
     return new NextResponse('Forbidden', {
       status: 403,
-      headers: { 'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet' },
+      headers: {
+        'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet',
+        'X-Content-Type-Options': 'nosniff',
+      },
     })
   }
 
@@ -37,67 +60,93 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
+  const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))
+
+  // Strip leaked secret query params on non-auth browser navigation URLs
+  if (!isPublic && (request.method === 'GET' || request.method === 'HEAD')) {
+    let stripped = false
+    const cleanUrl = request.nextUrl.clone()
+    for (const key of SENSITIVE_QUERY_KEYS) {
+      if (cleanUrl.searchParams.has(key)) {
+        cleanUrl.searchParams.delete(key)
+        stripped = true
+      }
+    }
+    if (stripped) {
+      return applyClientSecurityHeaders(NextResponse.redirect(cleanUrl, 307))
+    }
+  }
+
   const resolved = await resolveVerifiedUserFromCookiesOrHeader(
     request.cookies.getAll(),
     request.headers.get('authorization')
   )
   const user = resolved?.user || null
 
-  // Legacy & direct email confirmation links (/?booking_ref=TRN-XXXXXX) -> redirect straight to /trips/TRN-XXXXXX
+  // Legacy & direct email confirmation links (/?booking_ref=TRN-XXXXXX) -> redirect straight to /reservations/trips/...
   const emailBookingRef = request.nextUrl.searchParams.get('booking_ref')?.trim()
   if (pathname === '/' && emailBookingRef) {
-    const tripPath = `/trips/${encodeURIComponent(emailBookingRef)}?ref=${encodeURIComponent(emailBookingRef)}`
+    const publicId = encodeClientResourceId(emailBookingRef)
+    const tripPath = `/reservations/trips/${encodeURIComponent(publicId)}?ref=${encodeURIComponent(emailBookingRef)}`
     const url = request.nextUrl.clone()
     if (!user) {
       url.pathname = '/login'
       url.search = ''
       url.searchParams.set('redirect', tripPath)
-      return NextResponse.redirect(url)
+      return applyClientSecurityHeaders(NextResponse.redirect(url))
     }
-    url.pathname = `/trips/${encodeURIComponent(emailBookingRef)}`
+    url.pathname = `/reservations/trips/${encodeURIComponent(publicId)}`
     url.search = ''
     url.searchParams.set('ref', emailBookingRef)
-    return NextResponse.redirect(url)
+    return applyClientSecurityHeaders(NextResponse.redirect(url))
   }
-
-  const isPublic = PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + '/'))
 
   // If unauthenticated and visiting a non-public route (including root /), redirect cleanly to /login
   if (!user && !isPublic) {
     const url = request.nextUrl.clone()
     url.pathname = '/login'
-    if (pathname !== '/') {
-      url.searchParams.set('redirect', pathname + (request.nextUrl.search || ''))
-    } else if (request.nextUrl.search) {
-      url.searchParams.set('redirect', '/' + request.nextUrl.search)
-    }
-    return NextResponse.redirect(url)
-  }
-
-  // If genuinely authenticated with a verified customer session and visiting /login or /register, go to /
-  if (user && (pathname === '/login' || pathname === '/register')) {
-    const redirectParam = request.nextUrl.searchParams.get('redirect')
-    const url = request.nextUrl.clone()
-    if (redirectParam && redirectParam.startsWith('/') && !redirectParam.startsWith('//')) {
-      const parsed = new URL(redirectParam, 'https://client.transhola.com')
-      url.pathname = parsed.pathname
-      url.search = parsed.search
-      return NextResponse.redirect(url)
-    }
-    url.pathname = '/'
     url.search = ''
-    return NextResponse.redirect(url)
+    if (pathname !== '/') {
+      url.searchParams.set('redirect', sanitizeClientRedirect(pathname + (search || ''), '/'))
+    } else if (search) {
+      url.searchParams.set('redirect', sanitizeClientRedirect('/' + search, '/'))
+    }
+    return applyClientSecurityHeaders(NextResponse.redirect(url))
   }
 
-  const response = NextResponse.next({ request })
-  response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive, nosnippet')
-  response.headers.set('X-Frame-Options', 'DENY')
-  response.headers.set('X-Content-Type-Options', 'nosniff')
-  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
-  response.headers.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(self)')
-  response.headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload')
+  // If genuinely authenticated with a verified customer session and visiting /login or /register
+  if (user && (pathname === '/login' || pathname === '/register')) {
+    const safeTarget = sanitizeClientRedirect(request.nextUrl.searchParams.get('redirect'), '/')
+    return applyClientSecurityHeaders(NextResponse.redirect(new URL(safeTarget, request.url)))
+  }
 
-  return response
+  if (!isPublic) {
+    const routeRes = resolveClientUrl(pathname)
+    if (routeRes.action === 'reject') {
+      return new NextResponse('Invalid or tampered resource identifier', {
+        status: routeRes.status,
+        headers: {
+          'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      })
+    }
+    if (routeRes.action === 'redirect') {
+      if ((request.method === 'GET' || request.method === 'HEAD') && !request.headers.has('next-action')) {
+        const targetUrl = request.nextUrl.clone()
+        targetUrl.pathname = routeRes.canonicalPath
+        return applyClientSecurityHeaders(NextResponse.redirect(targetUrl, 307))
+      }
+      return applyClientSecurityHeaders(NextResponse.next({ request }))
+    }
+    if (routeRes.action === 'rewrite') {
+      const internalUrl = request.nextUrl.clone()
+      internalUrl.pathname = routeRes.internalPath
+      return applyClientSecurityHeaders(NextResponse.rewrite(internalUrl, { request }))
+    }
+  }
+
+  return applyClientSecurityHeaders(NextResponse.next({ request }))
 }
 
 export const config = {

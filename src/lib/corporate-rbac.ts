@@ -268,11 +268,11 @@ export function checkRoutePermission(
 
   const computeFirstAllowedHref = (): string => {
     if (has('portal.book_service')) return '/'
-    if (has('portal.quotations.view')) return '/quotations'
-    if (has('portal.bookings.manage')) return '/bookings'
-    if (has('portal.billing.view')) return '/billing'
-    if (has('portal.support.access')) return '/support'
-    return '/profile'
+    if (has('portal.quotations.view')) return '/reservations/quotations'
+    if (has('portal.bookings.manage')) return '/reservations/my-bookings'
+    if (has('portal.billing.view')) return '/account/billing'
+    if (has('portal.support.access')) return '/concierge/support'
+    return '/account/profile'
   }
 
   if (pathname === '/') {
@@ -283,7 +283,7 @@ export function checkRoutePermission(
         fallbackHref: computeFirstAllowedHref(),
       }
     }
-  } else if (pathname.startsWith('/quotations')) {
+  } else if (pathname.startsWith('/reservations/quotations') || pathname.startsWith('/quotations')) {
     if (!has('portal.quotations.view')) {
       return {
         allowed: false,
@@ -291,7 +291,13 @@ export function checkRoutePermission(
         fallbackHref: computeFirstAllowedHref(),
       }
     }
-  } else if (pathname.startsWith('/bookings') || pathname.startsWith('/trips')) {
+  } else if (
+    pathname.startsWith('/reservations/my-bookings') ||
+    pathname.startsWith('/reservations/trips') ||
+    pathname.startsWith('/reservations/confirmation') ||
+    pathname.startsWith('/bookings') ||
+    pathname.startsWith('/trips')
+  ) {
     if (!has('portal.bookings.manage')) {
       return {
         allowed: false,
@@ -299,7 +305,7 @@ export function checkRoutePermission(
         fallbackHref: computeFirstAllowedHref(),
       }
     }
-  } else if (pathname.startsWith('/billing')) {
+  } else if (pathname.startsWith('/account/billing') || pathname.startsWith('/billing')) {
     if (!has('portal.billing.view')) {
       return {
         allowed: false,
@@ -307,7 +313,7 @@ export function checkRoutePermission(
         fallbackHref: computeFirstAllowedHref(),
       }
     }
-  } else if (pathname.startsWith('/support')) {
+  } else if (pathname.startsWith('/concierge/support') || pathname.startsWith('/support')) {
     if (!has('portal.support.access')) {
       return {
         allowed: false,

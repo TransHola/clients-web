@@ -109,10 +109,10 @@ const PORTAL_NAV_LINKS: {
   permission: PortalPermissionId
 }[] = [
   { href: "/", label: "Book Service", icon: PlusCircle, permission: "portal.book_service" },
-  { href: "/quotations", label: "Quotations", icon: FileText, permission: "portal.quotations.view" },
-  { href: "/bookings", label: "My Bookings", icon: CalendarCheck, permission: "portal.bookings.manage" },
-  { href: "/billing", label: "Billing", icon: CreditCard, permission: "portal.billing.view" },
-  { href: "/support", label: "Support", icon: Headphones, permission: "portal.support.access" },
+  { href: "/reservations/quotations", label: "Quotations", icon: FileText, permission: "portal.quotations.view" },
+  { href: "/reservations/my-bookings", label: "My Bookings", icon: CalendarCheck, permission: "portal.bookings.manage" },
+  { href: "/account/billing", label: "Billing", icon: CreditCard, permission: "portal.billing.view" },
+  { href: "/concierge/support", label: "Support", icon: Headphones, permission: "portal.support.access" },
 ]
 
 export function ClientHeader() {
@@ -281,8 +281,11 @@ export function ClientHeader() {
                 const isActive =
                   link.href === "/"
                     ? pathname === "/"
-                    : link.href === "/bookings"
-                      ? pathname?.startsWith("/bookings") || pathname?.startsWith("/trips")
+                    : link.href === "/reservations/my-bookings"
+                      ? pathname?.startsWith("/reservations/my-bookings") ||
+                        pathname?.startsWith("/reservations/trips") ||
+                        pathname?.startsWith("/bookings") ||
+                        pathname?.startsWith("/trips")
                       : pathname?.startsWith(link.href)
                 return (
                   <Link
@@ -352,25 +355,25 @@ export function ClientHeader() {
                       </DropdownMenuItem>
                     )}
                     {effectiveAccess.permissions.includes("portal.quotations.view") && (
-                      <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/quotations")}>
+                      <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/reservations/quotations")}>
                         <FileText className="w-4 h-4 text-muted-foreground" /> Quotations
                       </DropdownMenuItem>
                     )}
                     {effectiveAccess.permissions.includes("portal.bookings.manage") && (
-                      <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/bookings")}>
+                      <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/reservations/my-bookings")}>
                         <CalendarCheck className="w-4 h-4 text-muted-foreground" /> My Bookings
                       </DropdownMenuItem>
                     )}
                     {effectiveAccess.permissions.includes("portal.billing.view") && (
-                      <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/billing")}>
+                      <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/account/billing")}>
                         <CreditCard className="w-4 h-4 text-muted-foreground" /> Billing & Invoices
                       </DropdownMenuItem>
                     )}
                     <DropdownMenuSeparator />
-                    <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/notifications")}>
+                    <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/account/notifications")}>
                       <Bell className="w-4 h-4 text-blue-600" /> Notification Center
                     </DropdownMenuItem>
-                    <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/profile")}>
+                    <DropdownMenuItem className="gap-2.5 cursor-pointer py-2 rounded-lg" onClick={() => router.push("/account/profile")}>
                       {effectiveAccess.isCorporate ? (
                         <Building2 className="w-4 h-4 text-muted-foreground" />
                       ) : (
@@ -381,7 +384,7 @@ export function ClientHeader() {
                     {effectiveAccess.isCorporate && (
                       <DropdownMenuItem
                         className="gap-2.5 cursor-pointer py-2 rounded-lg"
-                        onClick={() => router.push("/profile?tab=team")}
+                        onClick={() => router.push("/account/profile?tab=team")}
                       >
                         <Users className="w-4 h-4 text-indigo-600" />
                         {effectiveAccess.canManageTeam ? "Team & Access Control" : "Team & My Permissions"}
@@ -418,8 +421,11 @@ export function ClientHeader() {
             const isActive =
               link.href === "/"
                 ? pathname === "/"
-                : link.href === "/bookings"
-                  ? pathname?.startsWith("/bookings") || pathname?.startsWith("/trips")
+                : link.href === "/reservations/my-bookings"
+                  ? pathname?.startsWith("/reservations/my-bookings") ||
+                    pathname?.startsWith("/reservations/trips") ||
+                    pathname?.startsWith("/bookings") ||
+                    pathname?.startsWith("/trips")
                   : pathname?.startsWith(link.href)
             return (
               <Link
