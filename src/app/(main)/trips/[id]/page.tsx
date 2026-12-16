@@ -64,6 +64,7 @@ import { useClientRealtime } from "@/lib/realtime-client"
 import { resolveTripSchedule, formatSmartWaitDuration } from "@/lib/schedule-utils"
 import { TripLiveChatPanel } from "@/components/chat/TripLiveChatPanel"
 import { EditUpcomingTripDialog } from "@/components/trips/edit-upcoming-trip-dialog"
+import { ClientTripReviewCard } from "@/components/trips/client-trip-review-card"
 
 import {
    DropdownMenu,
@@ -157,6 +158,16 @@ export default function BookingDetailsProfile() {
       const interval = setInterval(checkMissed, 1000);
       return () => clearInterval(interval);
    }, [booking?.schedule?.start, bookingStatus]);
+
+   useEffect(() => {
+      if (bookingStatus !== "completed" || typeof window === "undefined") return;
+      if (
+         window.location.hash === "#trip-review" ||
+         searchParams?.get("tab") === "reviews"
+      ) {
+         setActiveTab("reviews");
+      }
+   }, [bookingStatus, searchParams]);
 
    const [assetAction, setAssetAction] = useState<{ type: "add" | "replace", resourceType: "vehicle" | "driver" } | null>(null)
    const [copiedRef, setCopiedRef] = useState(false);
@@ -1298,6 +1309,33 @@ export default function BookingDetailsProfile() {
 
                   {/* 3. REVAMPED OVERVIEW TAB */}
                   <TabsContent value="overview" className="mt-0 space-y-6">
+                     {bookingStatus === "completed" && (
+                        <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-background p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+                           <div className="flex items-center gap-3">
+                              <div className="h-10 w-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 shrink-0">
+                                 <Star className="h-5 w-5 fill-amber-400" />
+                              </div>
+                              <div>
+                                 <h4 className="text-sm font-black text-slate-900">
+                                    Trip #{booking.ref} Completed • Share Your 360° Chauffeur &amp; Vehicle Rating
+                                 </h4>
+                                 <p className="text-xs text-slate-600 mt-0.5">
+                                    Rate punctuality, chauffeur professionalism, driving safety, cabin cleanliness &amp; vehicle condition — and unlock your chauffeur&apos;s trip feedback.
+                                 </p>
+                              </div>
+                           </div>
+                           <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => setActiveTab("reviews")}
+                              className="rounded-xl font-black text-xs bg-amber-500 hover:bg-amber-600 text-slate-950 gap-1.5 cursor-pointer"
+                           >
+                              <Star className="h-3.5 w-3.5 fill-current" />
+                              Rate Trip Experience
+                              <ArrowRight className="h-3.5 w-3.5" />
+                           </Button>
+                        </div>
+                     )}
                      <div className="grid lg:grid-cols-12 gap-6">
                         {/* LEFT COLUMN: Specs, Status, Assigned Fleet (4 cols) */}
                         <div className="lg:col-span-4 space-y-6">
@@ -2323,16 +2361,17 @@ export default function BookingDetailsProfile() {
 
                   {/* 10. REVIEWS TAB */}
                   <TabsContent value="reviews" className="mt-6">
-                     <Card className="border-2 shadow-sm">
-                        <CardHeader className="bg-muted/30 border-b pb-4">
-                           <CardTitle className="flex items-center gap-2"><Star className="h-5 w-5 text-amber-500" /> Trip Service Feedback</CardTitle>
-                           <CardDescription className="pt-1">Verified post-trip rating for Trip #{booking.ref}.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="p-8 text-center space-y-2">
-                           <p className="text-sm font-bold text-foreground">No review submitted for Trip #{booking.ref} yet.</p>
-                           <p className="text-xs text-muted-foreground">Once submitted, your chauffeur and fleet rating will appear here.</p>
-                        </CardContent>
-                     </Card>
+                     <ClientTripReviewCard
+                        bookingId={booking.id}
+                        bookingRef={booking.ref}
+                        clientName={booking.customerName}
+                        driverName={
+                           primaryDriver
+                              ? `${primaryDriver.first_name || ""} ${primaryDriver.last_name || ""}`.trim()
+                              : undefined
+                        }
+                        vehicleName={primaryVehicle?.name || booking.vehicleType}
+                     />
                   </TabsContent>
                </Tabs>
 
