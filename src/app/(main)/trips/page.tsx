@@ -21,6 +21,11 @@ import { createClient } from "@/lib/supabase/client"
 import { useClientRealtime } from "@/lib/realtime-client"
 import { useRouter } from "next/navigation"
 import { resolveTripSchedule, resolveBookingLifecycleState } from "@/lib/schedule-utils"
+import {
+  CLIENT_CANCELLATION_REASONS,
+  resolveClientCancellationSubmission,
+  extractBookingCancellationReason,
+} from "@/lib/cancellation-reasons"
 
 type BusHolaTripTypeCode = "one-way" | "round-trip" | "shuttle"
 
@@ -147,6 +152,9 @@ export default function TripsPage() {
   const [viewMode, setViewMode] = React.useState<"grid" | "list">("list")
   const [cancellingId, setCancellingId] = React.useState<string | null>(null)
   const [isCancelling, setIsCancelling] = React.useState(false)
+  const [cancelReasonCode, setCancelReasonCode] = React.useState<string>("")
+  const [cancelOtherReason, setCancelOtherReason] = React.useState<string>("")
+  const [cancelModalError, setCancelModalError] = React.useState<string | null>(null)
   const [searchQuery, setSearchQuery] = React.useState("")
   const [brandFilter, setBrandFilter] = React.useState<"all" | "bushola" | "tourshola">("all")
   const [currentUser, setCurrentUser] = React.useState<any>(null)
@@ -155,7 +163,13 @@ export default function TripsPage() {
 
   const confirmCancellation = async () => {
     if (!cancellingId) return
+    const validation = resolveClientCancellationSubmission(cancelReasonCode, cancelOtherReason)
+    if (!validation.valid) {
+      setCancelModalError(validation.error || "Please select a cancellation reason.")
+      return
+    }
     setIsCancelling(true)
+    setCancelModalError(null)
     try {
       const targetBooking = bookings.find(b => b.id === cancellingId)
       const supabase = createClient()
@@ -171,13 +185,29 @@ export default function TripsPage() {
           bookingId: cancellingId,
           bookingRef: targetBooking?.ref,
           action: 'cancel',
+          reasonCode: validation.reasonCode,
+          reasonLabel: validation.reasonLabel,
+          customReason: validation.customReason,
+          reason: validation.finalReason,
         }),
       })
-      if (!res.ok) throw new Error('Failed to cancel booking')
-      setBookings(prev => prev.map(b => b.id === cancellingId ? { ...b, status: 'cancelled', cancellationReason: 'Cancelled by user' } : b))
+      const payload = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setCancelModalError(payload?.error || 'Failed to cancel booking.')
+        return
+      }
+      setBookings(prev =>
+        prev.map(b =>
+          b.id === cancellingId
+            ? { ...b, status: 'cancelled', canCancel: false, cancellationReason: validation.finalReason }
+            : b
+        )
+      )
       setCancellingId(null)
-    } catch (e) {
-      console.error("Cancellation failed", e)
+      setCancelReasonCode("")
+      setCancelOtherReason("")
+    } catch (e: any) {
+      setCancelModalError(e?.message || "Cancellation failed")
     } finally {
       setIsCancelling(false)
     }
@@ -292,7 +322,10 @@ export default function TripsPage() {
               name: b.operator.company_name || "Licensed Transport Partner",
               phone: b.operator.phone_number || "Contact Support",
             } : undefined,
-            cancellationReason: b.status === "cancelled" || b.cancelled_at ? "Cancelled by user" : undefined,
+            cancellationReason:
+              b.status === "cancelled" || b.status === "canceled" || b.cancelled_at
+                ? extractBookingCancellationReason(b) || "Cancelled by client"
+                : undefined,
             dbRow: dbScheduleMeta,
             rawDetails: b.booking_details
           }
@@ -497,30 +530,123 @@ export default function TripsPage() {
                 bookings={list}
                 viewMode={viewMode}
                 loading={loading}
-                onCancelClick={(id) => setCancellingId(id)}
+                onCancelClick={(id) => {
+                  setCancelReasonCode("")
+                  setCancelOtherReason("")
+                  setCancelModalError(null)
+                  setCancellingId(id)
+                }}
               />
             </TabsContent>
           )
         })}
       </Tabs>
 
-      {/* Cancellation Confirmation Modal */}
+      {/* Cancellation Confirmation Modal with Predefined + Custom Reasons */}
       {cancellingId && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 animate-in zoom-in-95 duration-200">
-            <div className="w-12 h-12 rounded-full bg-rose-100 border-4 border-rose-50 flex items-center justify-center mx-auto mb-4">
-              <AlertTriangle className="w-6 h-6 text-rose-600" />
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/45 backdrop-blur-sm p-4 animate-in fade-in duration-200 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full p-6 animate-in zoom-in-95 duration-200 space-y-4 my-auto max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-full bg-rose-100 border-4 border-rose-50 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-rose-600" />
+              </div>
+              <div>
+                <h3 className="text-lg font-black text-slate-900">
+                  Cancel Booking {bookings.find((b) => b.id === cancellingId)?.ref || ""}?
+                </h3>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Select a reason for cancelling so we can log your request and release the assigned fleet.
+                </p>
+              </div>
             </div>
-            <h3 className="text-xl font-black text-slate-900 text-center mb-2">Cancel Booking</h3>
-            <p className="text-sm text-slate-500 text-center mb-6 leading-relaxed">
-              Are you sure you want to cancel this booking? This action cannot be undone and cancellation fees may apply depending on your policy.
-            </p>
-            <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-100">
-              <Button variant="outline" className="px-5 font-bold rounded-xl" onClick={() => setCancellingId(null)} disabled={isCancelling}>
-                Cancel
+
+            <div className="space-y-2">
+              <label className="text-[11px] font-black uppercase tracking-wider text-slate-700 block">
+                Reason for Cancellation <span className="text-rose-600">*</span>
+              </label>
+              <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                {CLIENT_CANCELLATION_REASONS.map((item) => {
+                  const isSelected = cancelReasonCode === item.code
+                  return (
+                    <button
+                      key={item.code}
+                      type="button"
+                      onClick={() => {
+                        setCancelReasonCode(item.code)
+                        setCancelModalError(null)
+                      }}
+                      className={`text-left px-3.5 py-2.5 rounded-xl border transition-all flex items-start gap-3 cursor-pointer ${
+                        isSelected
+                          ? "border-rose-500 bg-rose-50/70 ring-1 ring-rose-500/30"
+                          : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                          isSelected ? "border-rose-600 bg-rose-600" : "border-slate-300 bg-white"
+                        }`}
+                      >
+                        {isSelected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className={`text-xs font-bold leading-snug ${isSelected ? "text-rose-950" : "text-slate-800"}`}>
+                          {item.label}
+                        </p>
+                        <p className="text-[10.5px] text-slate-500 leading-tight mt-0.5">{item.description}</p>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {cancelReasonCode === "other" && (
+                <div className="pt-1.5 space-y-1">
+                  <label className="text-[11px] font-black uppercase tracking-wider text-slate-700 block">
+                    Specify Your Reason <span className="text-rose-600">*</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={cancelOtherReason}
+                    onChange={(e) => {
+                      setCancelOtherReason(e.target.value)
+                      if (cancelModalError) setCancelModalError(null)
+                    }}
+                    placeholder="Please enter your reason for cancelling this trip..."
+                    className="w-full rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 px-3 py-2 text-xs text-slate-900 outline-none resize-none"
+                    autoFocus
+                  />
+                </div>
+              )}
+            </div>
+
+            {cancelModalError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700">
+                {cancelModalError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+              <Button
+                variant="outline"
+                className="px-4 font-bold rounded-xl text-xs cursor-pointer"
+                onClick={() => {
+                  setCancellingId(null)
+                  setCancelModalError(null)
+                }}
+                disabled={isCancelling}
+              >
+                Keep Booking
               </Button>
-              <Button className="px-6 font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center" onClick={confirmCancellation} disabled={isCancelling}>
-                {isCancelling ? <Loader2 className="w-4 h-4 animate-spin" /> : "Yes, Cancel Booking"}
+              <Button
+                className="px-5 font-bold rounded-xl text-xs bg-rose-600 hover:bg-rose-700 text-white flex items-center justify-center cursor-pointer disabled:opacity-50"
+                onClick={confirmCancellation}
+                disabled={
+                  isCancelling ||
+                  !cancelReasonCode ||
+                  (cancelReasonCode === "other" && cancelOtherReason.trim().length < 3)
+                }
+              >
+                {isCancelling ? <Loader2 className="w-4 h-4 animate-spin" /> : "Confirm Cancellation"}
               </Button>
             </div>
           </div>
@@ -745,6 +871,11 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
           {b.rawDetails?.isThirdParty && b.rawDetails?.thirdPartyInfo && (
             <p className="text-[10px] font-medium text-slate-500 truncate mb-1">
               For: {b.rawDetails.thirdPartyInfo.firstName} {b.rawDetails.thirdPartyInfo.lastName} {b.rawDetails.thirdPartyInfo.company ? `(${b.rawDetails.thirdPartyInfo.company})` : ''}
+            </p>
+          )}
+          {b.status === "cancelled" && b.cancellationReason && (
+            <p className="text-[10.5px] font-bold text-rose-700 bg-rose-50 border border-rose-200/80 px-2 py-0.5 rounded-md w-fit mt-1 truncate max-w-[270px]" title={b.cancellationReason}>
+              Reason: {b.cancellationReason}
             </p>
           )}
           <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500 font-bold uppercase tracking-wider flex-wrap">

@@ -66,6 +66,11 @@ import { TripLiveChatPanel } from "@/components/chat/TripLiveChatPanel"
 import { EditUpcomingTripDialog } from "@/components/trips/edit-upcoming-trip-dialog"
 import { ClientTripReviewCard } from "@/components/trips/client-trip-review-card"
 import { decodeClientResourceId } from "@/lib/security/url-taxonomy"
+import {
+   CLIENT_CANCELLATION_REASONS,
+   resolveClientCancellationSubmission,
+   extractBookingCancellationReason,
+} from "@/lib/cancellation-reasons"
 
 import {
    DropdownMenu,
@@ -261,6 +266,8 @@ export default function BookingDetailsProfile() {
    const [isEditTripOpen, setIsEditTripOpen] = useState(false);
    const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
    const [isCancellingTrip, setIsCancellingTrip] = useState(false);
+   const [selectedCancelReasonCode, setSelectedCancelReasonCode] = useState<string>("");
+   const [customCancelReasonText, setCustomCancelReasonText] = useState<string>("");
    const [cancelPolicyPreview, setCancelPolicyPreview] = useState<any | null>(null);
    const [isLoadingCancelPreview, setIsLoadingCancelPreview] = useState(false);
    const [cancelErrorMsg, setCancelErrorMsg] = useState<string | null>(null);
@@ -331,6 +338,14 @@ export default function BookingDetailsProfile() {
 
    const handleConfirmCancelTrip = async () => {
       if (!booking?.id || isCancellingTrip) return;
+      const reasonValidation = resolveClientCancellationSubmission(
+         selectedCancelReasonCode,
+         customCancelReasonText
+      );
+      if (!reasonValidation.valid) {
+         setCancelErrorMsg(reasonValidation.error || "Please select a cancellation reason.");
+         return;
+      }
       setIsCancellingTrip(true);
       setCancelErrorMsg(null);
       try {
@@ -345,6 +360,10 @@ export default function BookingDetailsProfile() {
                bookingId: booking.id,
                bookingRef: booking.ref,
                action: "cancel",
+               reasonCode: reasonValidation.reasonCode,
+               reasonLabel: reasonValidation.reasonLabel,
+               customReason: reasonValidation.customReason,
+               reason: reasonValidation.finalReason,
             }),
          });
          const payload = await res.json().catch(() => ({}));
@@ -352,6 +371,8 @@ export default function BookingDetailsProfile() {
             if (payload?.settlement) setPolicySettlement(payload.settlement);
             setBookingStatus("cancelled");
             setIsCancelModalOpen(false);
+            setSelectedCancelReasonCode("");
+            setCustomCancelReasonText("");
             fetchBooking();
          } else {
             setCancelErrorMsg(payload?.error || "Unable to cancel trip under current policy window.");
@@ -795,22 +816,32 @@ export default function BookingDetailsProfile() {
                                  </button>
                               </div>
 
-                              {/* Status Pill */}
+                              {/* Status Pill — Unmistakable Semantic Colors (Cancelled is Always Rose/Red, Never Green) */}
                               <div className="flex items-center gap-2">
                                  <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border shadow-2xs ${bookingStatus === 'completed'
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
-                                    : bookingStatus === 'cancelled' || bookingStatus === 'no_show'
-                                       ? 'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
-                                       : bookingStatus === 'in_progress'
-                                          ? 'bg-blue-50 text-blue-700 border-blue-200/80 dark:bg-blue-950/40 dark:text-blue-400 dark:border-blue-800'
-                                          : bookingStatus === 'en_route' || bookingStatus === 'arrived'
+                                    : bookingStatus === 'cancelled' || bookingStatus === 'canceled'
+                                       ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
+                                       : bookingStatus === 'no_show' || bookingStatus === 'delayed' || bookingStatus === 'on_hold'
+                                          ? 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800'
+                                          : bookingStatus === 'in_progress' || bookingStatus === 'en_route' || bookingStatus === 'arrived'
                                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800'
-                                             : bookingStatus === 'delayed' || bookingStatus === 'on_hold'
-                                                ? 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800'
-                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
+                                             : 'bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-950/40 dark:text-sky-400 dark:border-sky-800'
                                     }`}>
-                                    <span className={`h-2 w-2 rounded-full ${bookingStatus === 'cancelled' || bookingStatus === 'no_show' ? 'bg-rose-500' : bookingStatus === 'delayed' || bookingStatus === 'on_hold' ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500 animate-pulse'}`} />
-                                    {booking.customStatusLabel || bookingStatus.replace('_', ' ')}
+                                    <span className={`h-2 w-2 rounded-full ${
+                                       bookingStatus === 'cancelled' || bookingStatus === 'canceled'
+                                          ? 'bg-rose-600'
+                                          : bookingStatus === 'no_show' || bookingStatus === 'delayed' || bookingStatus === 'on_hold'
+                                             ? 'bg-amber-500 animate-pulse'
+                                             : bookingStatus === 'completed'
+                                                ? 'bg-emerald-500'
+                                                : bookingStatus === 'in_progress' || bookingStatus === 'en_route' || bookingStatus === 'arrived'
+                                                   ? 'bg-indigo-500 animate-pulse'
+                                                   : 'bg-sky-500'
+                                    }`} />
+                                    {isCancelledTrip
+                                       ? 'Cancelled'
+                                       : (booking.customStatusLabel || bookingStatus.replace(/_/g, ' '))}
                                  </span>
                               </div>
                            </div>
@@ -949,7 +980,12 @@ export default function BookingDetailsProfile() {
                            {isCancelledTrip ? (
                               <>
                                  <p className="font-black">Reservation Cancelled — Trip Modifications Locked</p>
-                                 <p className="text-[11px] opacity-85">
+                                 {(extractBookingCancellationReason(booking?.rawDetails) || policySettlement?.reason) && (
+                                    <p className="text-[11px] font-bold text-rose-800 mt-0.5">
+                                       Cancellation Reason: &ldquo;{extractBookingCancellationReason(booking?.rawDetails) || policySettlement?.reason}&rdquo;
+                                    </p>
+                                 )}
+                                 <p className="text-[11px] opacity-85 mt-0.5">
                                     {policySettlement?.summaryDetail ||
                                        "This booking has been cancelled and cannot be edited. You can review the full audit log or book a new trip."}
                                     {policySettlement?.creditExpiresAt && (
@@ -2396,26 +2432,97 @@ export default function BookingDetailsProfile() {
             />
          )}
 
-         {/* Direct Trip Cancellation Confirmation Modal with Live Country Policy Evaluation */}
+         {/* Direct Trip Cancellation Confirmation Modal with Predefined + Custom Reasons & Live Policy Evaluation */}
          {booking && isCancelModalOpen && (
-            <div className="fixed inset-0 z-[10030] flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4 animate-in fade-in duration-200">
-               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-6 space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-rose-100 border-4 border-rose-50 flex items-center justify-center mx-auto">
-                     <AlertTriangle className="w-6 h-6 text-rose-600" />
+            <div className="fixed inset-0 z-[10030] flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4 animate-in fade-in duration-200 overflow-y-auto">
+               <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-xl w-full p-6 space-y-4 my-auto max-h-[92vh] overflow-y-auto">
+                  <div className="flex items-start justify-between gap-3">
+                     <div className="flex items-center gap-3">
+                        <div className="w-11 h-11 rounded-full bg-rose-100 border-4 border-rose-50 flex items-center justify-center shrink-0">
+                           <AlertTriangle className="w-5 h-5 text-rose-600" />
+                        </div>
+                        <div>
+                           <h3 className="text-lg font-black text-slate-900">Cancel Trip #{booking.ref}?</h3>
+                           <p className="text-xs text-slate-500 leading-relaxed">
+                              Please select why you are cancelling so we can log your request accurately and release the assigned fleet.
+                           </p>
+                        </div>
+                     </div>
+                     <button
+                        type="button"
+                        onClick={() => { setIsCancelModalOpen(false); setCancelErrorMsg(null); }}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                     >
+                        <X className="w-4 h-4" />
+                     </button>
                   </div>
-                  <div className="text-center space-y-1.5">
-                     <h3 className="text-lg font-black text-slate-900">Cancel Trip #{booking.ref}?</h3>
-                     <p className="text-xs text-slate-500 leading-relaxed">
-                        Cancelling this reservation will release your assigned fleet and record the settlement in your Job Audit Log according to your active Cancellation Policy.
-                     </p>
+
+                  {/* Predefined Cancellation Reasons + "Other" Custom Input */}
+                  <div className="space-y-2">
+                     <label className="text-[11px] font-black uppercase tracking-wider text-slate-700 block">
+                        Reason for Cancellation <span className="text-rose-600">*</span>
+                     </label>
+                     <div className="grid grid-cols-1 gap-1.5 max-h-56 overflow-y-auto pr-1">
+                        {CLIENT_CANCELLATION_REASONS.map((item) => {
+                           const isSelected = selectedCancelReasonCode === item.code;
+                           return (
+                              <button
+                                 key={item.code}
+                                 type="button"
+                                 onClick={() => {
+                                    setSelectedCancelReasonCode(item.code);
+                                    setCancelErrorMsg(null);
+                                 }}
+                                 className={`text-left px-3.5 py-2.5 rounded-xl border transition-all flex items-start gap-3 cursor-pointer ${
+                                    isSelected
+                                       ? "border-rose-500 bg-rose-50/70 ring-1 ring-rose-500/30"
+                                       : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                                 }`}
+                              >
+                                 <span className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                    isSelected ? "border-rose-600 bg-rose-600" : "border-slate-300 bg-white"
+                                 }`}>
+                                    {isSelected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                                 </span>
+                                 <div className="min-w-0 flex-1">
+                                    <p className={`text-xs font-bold leading-snug ${isSelected ? "text-rose-950" : "text-slate-800"}`}>
+                                       {item.label}
+                                    </p>
+                                    <p className="text-[10.5px] text-slate-500 leading-tight mt-0.5">
+                                       {item.description}
+                                    </p>
+                                 </div>
+                              </button>
+                           );
+                        })}
+                     </div>
+
+                     {selectedCancelReasonCode === "other" && (
+                        <div className="pt-1.5 space-y-1 animate-in fade-in slide-in-from-top-1 duration-150">
+                           <label className="text-[11px] font-black uppercase tracking-wider text-slate-700 block">
+                              Specify Your Reason <span className="text-rose-600">*</span>
+                           </label>
+                           <textarea
+                              rows={3}
+                              value={customCancelReasonText}
+                              onChange={(e) => {
+                                 setCustomCancelReasonText(e.target.value);
+                                 if (cancelErrorMsg) setCancelErrorMsg(null);
+                              }}
+                              placeholder="Please enter your reason for cancelling this trip..."
+                              className="w-full rounded-xl border border-slate-300 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 px-3 py-2 text-xs text-slate-900 outline-none resize-none"
+                              autoFocus
+                           />
+                        </div>
+                     )}
                   </div>
 
                   {isLoadingCancelPreview ? (
-                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 flex items-center justify-center gap-2">
+                     <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-500 flex items-center justify-center gap-2">
                         <Loader2 className="w-4 h-4 animate-spin" /> Evaluating live cancellation policy tier...
                      </div>
                   ) : cancelPolicyPreview ? (
-                     <div className={`p-4 rounded-xl border space-y-2.5 text-xs ${
+                     <div className={`p-3.5 rounded-xl border space-y-2 text-xs ${
                         cancelPolicyPreview.blockedByCutoff
                            ? "bg-rose-50 border-rose-200 text-rose-900"
                            : cancelPolicyPreview.creditOnly
@@ -2464,7 +2571,10 @@ export default function BookingDetailsProfile() {
                      <Button
                         type="button"
                         variant="outline"
-                        onClick={() => { setIsCancelModalOpen(false); setCancelErrorMsg(null); }}
+                        onClick={() => {
+                           setIsCancelModalOpen(false);
+                           setCancelErrorMsg(null);
+                        }}
                         disabled={isCancellingTrip}
                         className="rounded-xl font-bold text-xs cursor-pointer"
                      >
@@ -2473,8 +2583,13 @@ export default function BookingDetailsProfile() {
                      <Button
                         type="button"
                         onClick={handleConfirmCancelTrip}
-                        disabled={isCancellingTrip || Boolean(cancelPolicyPreview?.blockedByCutoff)}
-                        className="rounded-xl font-bold text-xs bg-rose-600 hover:bg-rose-700 text-white gap-1.5 cursor-pointer"
+                        disabled={
+                           isCancellingTrip ||
+                           Boolean(cancelPolicyPreview?.blockedByCutoff) ||
+                           !selectedCancelReasonCode ||
+                           (selectedCancelReasonCode === "other" && customCancelReasonText.trim().length < 3)
+                        }
+                        className="rounded-xl font-bold text-xs bg-rose-600 hover:bg-rose-700 text-white gap-1.5 cursor-pointer disabled:opacity-50"
                      >
                         {isCancellingTrip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
                         Confirm Cancellation

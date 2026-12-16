@@ -278,6 +278,27 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
+    const currentStatus = String(existing.status || '').toLowerCase()
+    if (currentStatus === 'cancelled' || currentStatus === 'canceled') {
+      return NextResponse.json({ error: 'This trip is already cancelled.' }, { status: 409 })
+    }
+    if (currentStatus === 'completed' || currentStatus === 'in_progress') {
+      return NextResponse.json(
+        { error: `Cannot cancel a trip that is already ${currentStatus.replace('_', ' ')}.` },
+        { status: 409 }
+      )
+    }
+
+    const rawReason = String(body?.reason || '').trim()
+    const reasonCode = String(body?.reasonCode || '').trim()
+    const customReason = body?.customReason ? String(body.customReason).trim() : null
+    if (!rawReason || (reasonCode === 'other' && (!customReason || customReason.length < 3))) {
+      return NextResponse.json(
+        { error: 'Please select or enter a valid reason to cancel this trip.' },
+        { status: 400 }
+      )
+    }
+
     const { outcome } = await previewBookingPolicyOutcome({
       adminClient,
       booking: existing,
@@ -292,6 +313,13 @@ export async function PATCH(request: NextRequest) {
     }
 
     const nowIso = new Date().toISOString()
+    const actorName =
+      resolved?.user?.user_metadata?.full_name ||
+      resolved?.user?.email ||
+      existing.booking_details?.passengerName ||
+      existing.booking_details?.contact?.firstName ||
+      'Client'
+
     const ownerId = existing.user_id || existing.customer_id || userId || null
     const { creditVoucherId } = await applyClientCreditAndGovernanceLedger({
       adminClient,
@@ -300,13 +328,42 @@ export async function PATCH(request: NextRequest) {
       outcome,
     })
 
+    const prevDetails = ((existing.booking_details as any) || {})
+    const supersededOperatorRequests = Array.isArray(prevDetails.operatorChangeRequests)
+      ? prevDetails.operatorChangeRequests.map((req: any) =>
+          req?.state === 'pending'
+            ? {
+                ...req,
+                state: 'rejected',
+                decidedAt: nowIso,
+                decidedByName: actorName,
+                decidedByRole: 'Client (Trip Cancelled)',
+                decisionNote: `Automatically closed because client cancelled trip (${rawReason}).`,
+              }
+            : req
+        )
+      : undefined
+
     const nextDetails = {
-      ...((existing.booking_details as any) || {}),
+      ...prevDetails,
+      customStatusLabel: null,
+      customStatusCategory: null,
+      ...(supersededOperatorRequests ? { operatorChangeRequests: supersededOperatorRequests } : {}),
+      cancellationInfo: {
+        reason: rawReason,
+        reasonCode: reasonCode || 'predefined',
+        reasonLabel: String(body?.reasonLabel || rawReason),
+        customReason,
+        cancelledBy: 'client',
+        cancelledByName: actorName,
+        cancelledAt: nowIso,
+      },
       policySettlement: {
         ...outcome,
         creditVoucherId,
         settledAt: nowIso,
-        reason: String(body?.reason || 'Client-initiated cancellation'),
+        reason: rawReason,
+        reasonCode: reasonCode || 'predefined',
       },
     }
 
@@ -324,11 +381,6 @@ export async function PATCH(request: NextRequest) {
     }
 
     try {
-      const actorName =
-        resolved?.user?.user_metadata?.full_name ||
-        resolved?.user?.email ||
-        existing.booking_details?.passengerName ||
-        'Client'
       await (adminClient as any).from('audit_logs').insert({
         user_id: userId || null,
         actor: actorName,
@@ -338,17 +390,43 @@ export async function PATCH(request: NextRequest) {
         entity_type: 'booking',
         entity_id: existing.id,
         target_id: existing.id,
-        detail: `${outcome.matchedTierName} • ${outcome.summaryDetail}`,
+        detail: `Reason: ${rawReason} • ${outcome.matchedTierName} • ${outcome.summaryDetail}`,
         metadata: {
           booking_id: existing.id,
           booking_ref: existing.booking_ref,
           actor_role: 'Client',
+          cancellation_reason: rawReason,
+          cancellation_reason_code: reasonCode || 'predefined',
           policy_settlement: nextDetails.policySettlement,
         },
       })
+
+      if (existing.assigned_operator_id) {
+        await (adminClient as any).from('operator_notifications').insert({
+          operator_id: existing.assigned_operator_id,
+          operator_name: `Trip #${existing.booking_ref || existing.id}`,
+          type: 'booking_cancelled',
+          status: 'pending',
+          read: false,
+          payload: {
+            message: `Trip #${existing.booking_ref || ''} was cancelled by client (${actorName}). Reason: ${rawReason}`,
+            booking_id: existing.id,
+            booking_ref: existing.booking_ref,
+            cancellation_reason: rawReason,
+            action_url: `/bookings/${existing.id}`,
+          },
+        })
+      }
     } catch {}
 
-    return NextResponse.json({ success: true, settlement: nextDetails.policySettlement }, { status: 200 })
+    return NextResponse.json(
+      {
+        success: true,
+        settlement: nextDetails.policySettlement,
+        cancellationInfo: nextDetails.cancellationInfo,
+      },
+      { status: 200 }
+    )
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || 'Failed to update booking' }, { status: 500 })
   }
