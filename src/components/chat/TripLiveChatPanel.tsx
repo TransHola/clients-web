@@ -39,6 +39,14 @@ import {
   prepareChatAttachmentFile,
   type ChatAttachmentPayload,
 } from '@/lib/chat-attachments'
+import {
+  ChatEmojiPicker,
+  insertEmojiAtInputCursor,
+} from '@/components/chat/chat-emoji-picker'
+import {
+  initBackgroundSoundEngine,
+  playBackgroundSound,
+} from '@/lib/background-sound-engine'
 
 export type TripChannelMode = 'dispatch' | 'support'
 
@@ -292,6 +300,11 @@ export function TripLiveChatPanel({
   const [lightboxAttachment, setLightboxAttachment] = useState<ChatAttachmentPayload | null>(null)
   const [isDraggingFile, setIsDraggingFile] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const composerInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    initBackgroundSoundEngine()
+  }, [])
   const [isSocketConnected, setIsSocketConnected] = useState(false)
   const [isTyping, setIsTyping] = useState(false)
   const [otherUserTyping, setOtherUserTyping] = useState<string | null>(null)
@@ -789,6 +802,27 @@ export function TripLiveChatPanel({
                 (incoming.senderId && incoming.senderId === currentUser.id)
               const incomingText = incoming.text || incoming.message || ''
               const incomingTime = incoming.timestamp || incoming.created_at || new Date().toISOString()
+
+              if (!isSelf && !String(incomingText).includes('[VOIP_CALL]')) {
+                const cleanBody = String(incomingText).includes('[ATTACHMENT]')
+                  ? '📎 Sent a file / screenshot attachment'
+                  : String(incomingText).slice(0, 120)
+                const isSupportMsg =
+                  String(msgRoom).endsWith('-SUPPORT') || incomingPortal === 'superadmin'
+                const senderTitle = isSupportMsg
+                  ? 'TransHola Trip Support'
+                  : 'Trip Dispatch Desk'
+                playBackgroundSound('chat', {
+                  dedupeKey: `chat:${incoming.id || `${msgRoom}:${String(incomingText).slice(0, 24)}`}`,
+                  flashTitle: `New Message • Trip #${tripMeta.bookingRef || bookingId}`,
+                  desktopNotification: {
+                    title: `💬 ${senderTitle} • Trip #${tripMeta.bookingRef || bookingId}`,
+                    body: cleanBody,
+                    url: typeof window !== 'undefined' ? window.location.pathname : undefined,
+                    tag: `cl-trip-chat-${msgRoom}`,
+                  },
+                })
+              }
 
               // Update sibling channel summary & unread badge in 0ms without HTTP polling!
               if (msgRoom !== roomId) {
@@ -2017,7 +2051,20 @@ export function TripLiveChatPanel({
               <MapPin className="w-4 h-4" />
             </Button>
 
+            <ChatEmojiPicker
+              accent={isSupportMode ? 'blue' : 'emerald'}
+              onSelectEmoji={(emoji) =>
+                insertEmojiAtInputCursor(
+                  composerInputRef.current,
+                  inputMessage,
+                  emoji,
+                  setInputMessage
+                )
+              }
+            />
+
             <Input
+              ref={composerInputRef}
               type="text"
               value={inputMessage}
               onChange={handleInputChange}
@@ -2026,8 +2073,8 @@ export function TripLiveChatPanel({
                 pendingAttachment
                   ? 'Add an optional caption or press Send...'
                   : isSupportMode
-                  ? `Message TransHola 1-on-1 Support • Attach or paste files...`
-                  : `Message Chauffeur & Trip Dispatch • Attach or paste files...`
+                  ? `Message TransHola 1-on-1 Support • Emoji, attach, or paste files...`
+                  : `Message Chauffeur & Trip Dispatch • Emoji, attach, or paste files...`
               }
               className="flex-1 text-xs rounded-xl bg-background border-border/70 h-10 px-3.5"
             />

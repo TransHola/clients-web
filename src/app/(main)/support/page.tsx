@@ -38,6 +38,10 @@ import {
   ensureFreshBotShieldToken,
 } from "@/components/security/bot-shield-badge"
 import {
+  ChatEmojiPicker,
+  insertEmojiAtInputCursor,
+} from "@/components/chat/chat-emoji-picker"
+import {
   CHAT_FILE_ACCEPT,
   encodeChatAttachmentMessage,
   formatAttachmentSize,
@@ -126,6 +130,7 @@ export default function SupportPage() {
   const [messages, setMessages] = React.useState<TicketMessage[]>([])
   const [isLoadingMessages, setIsLoadingMessages] = React.useState(false)
   const [replyText, setReplyText] = React.useState("")
+  const replyTextareaRef = React.useRef<HTMLTextAreaElement | null>(null)
   const [isSendingReply, setIsSendingReply] = React.useState(false)
   const [replyAttachment, setReplyAttachment] = React.useState<ChatAttachmentPayload | null>(null)
   const [replyAttError, setReplyAttError] = React.useState<string | null>(null)
@@ -985,7 +990,20 @@ export default function SupportPage() {
                     >
                       <Paperclip className="w-4 h-4" />
                     </Button>
+                    <ChatEmojiPicker
+                      accent="blue"
+                      buttonClassName="h-11 w-11 border border-input bg-background"
+                      onSelectEmoji={(emoji) =>
+                        insertEmojiAtInputCursor(
+                          replyTextareaRef.current,
+                          replyText,
+                          emoji,
+                          setReplyText
+                        )
+                      }
+                    />
                     <textarea
+                      ref={replyTextareaRef}
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
                       placeholder={replyAttachment ? "Add an optional note or press Send..." : "Type your message to support desk..."}

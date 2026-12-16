@@ -4,6 +4,10 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
 import { useClientRealtime } from '@/lib/realtime-client'
+import {
+  initBackgroundSoundEngine,
+  playBackgroundSound,
+} from '@/lib/background-sound-engine'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import {
@@ -143,28 +147,29 @@ export function ClientNotificationsBell() {
 
   React.useEffect(() => {
     setMounted(true)
+    initBackgroundSoundEngine()
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
   }, [])
 
   const triggerLiveClientToast = React.useCallback((item: ClientNotificationItem) => {
-    playClientNotificationChime()
+    const cat = String(item.category || '').toLowerCase()
+    playBackgroundSound(cat === 'chat' || cat === 'support' ? 'chat' : 'alert', {
+      dedupeKey: `clnotif:${item.id}`,
+      flashTitle: item.title,
+      desktopNotification: {
+        title: item.title,
+        body: item.message,
+        url: item.action_url || '/notifications',
+        tag: `cl-notif-${item.id}`,
+      },
+    })
     setLiveToastItem(item)
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     toastTimerRef.current = setTimeout(() => {
       setLiveToastItem(null)
     }, 7500)
-    if (
-      typeof window !== 'undefined' &&
-      typeof Notification !== 'undefined' &&
-      document.visibilityState === 'hidden' &&
-      Notification.permission === 'granted'
-    ) {
-      try {
-        new Notification(item.title, { body: item.message })
-      } catch {}
-    }
   }, [])
 
   const fetchNotifications = React.useCallback(async (showSpinner = false) => {

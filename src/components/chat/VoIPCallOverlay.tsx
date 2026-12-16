@@ -17,6 +17,10 @@ import {
   ArrowLeftRight,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  startBackgroundRingLoop,
+  stopBackgroundRingLoop,
+} from '@/lib/background-sound-engine'
 
 export type CallState =
   | 'idle'
@@ -128,6 +132,7 @@ export function VoIPCallOverlay({
 
   useEffect(() => {
     const stopAllHoldAudio = () => {
+      stopBackgroundRingLoop()
       setIsVoiceGreetingPlaying(false)
       if (chordIntervalRef.current) {
         clearInterval(chordIntervalRef.current)
@@ -259,40 +264,10 @@ export function VoIPCallOverlay({
         }, 21000)
       } catch {}
     } else if (callState === 'incoming_ringing') {
-      try {
-        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext
-        if (AudioCtx) {
-          const ctx = new AudioCtx()
-          audioContextRef.current = ctx
-          if (ctx.state === 'suspended') {
-            ctx.resume().catch(() => {})
-          }
-          const playIncomingChime = () => {
-            if (!audioContextRef.current || audioContextRef.current.state === 'closed') return
-            const now = ctx.currentTime
-            const osc1 = ctx.createOscillator()
-            const osc2 = ctx.createOscillator()
-            const gain = ctx.createGain()
-            osc1.type = 'sine'
-            osc2.type = 'sine'
-            osc1.frequency.setValueAtTime(523.25, now)
-            osc2.frequency.setValueAtTime(659.25, now)
-            gain.gain.setValueAtTime(0.001, now)
-            gain.gain.exponentialRampToValueAtTime(0.095, now + 0.06)
-            gain.gain.setValueAtTime(0.095, now + 0.85)
-            gain.gain.exponentialRampToValueAtTime(0.001, now + 1.15)
-            osc1.connect(gain)
-            osc2.connect(gain)
-            gain.connect(ctx.destination)
-            osc1.start(now)
-            osc2.start(now)
-            osc1.stop(now + 1.2)
-            osc2.stop(now + 1.2)
-          }
-          playIncomingChime()
-          chordIntervalRef.current = setInterval(playIncomingChime, 2400)
-        }
-      } catch {}
+      startBackgroundRingLoop({
+        callerName: remotePartyName,
+        subtitle: remotePartySubtitle || remotePartyRole,
+      })
     } else {
       stopAllHoldAudio()
     }
