@@ -8,6 +8,10 @@ const CHAT_ENGINE_URL =
   process.env.CHAT_ENGINE_URL ||
   (process.env.KUBERNETES_SERVICE_HOST ? 'http://chat-engine:4080' : 'http://localhost:4080')
 
+const SUPERADMIN_AGENT_HOOK_URL =
+  process.env.SUPERADMIN_INTERNAL_URL ||
+  (process.env.KUBERNETES_SERVICE_HOST ? 'http://superadmin-service:80' : 'http://localhost:3005')
+
 export type ClientTripChannelKind = 'dispatch' | 'support'
 
 function normalizeChannelKind(raw?: string | null): ClientTripChannelKind {
@@ -347,6 +351,7 @@ export async function GET(request: NextRequest) {
         received_at: m.received_at,
         viewed_at: m.viewed_at,
         created_at: m.created_at,
+        metadata: m.metadata || null,
       }
     })
 
@@ -504,6 +509,22 @@ export async function POST(request: NextRequest) {
       }),
       signal: AbortSignal.timeout(1500),
     }).catch(() => {})
+
+    // Forward natural-language passenger reply to SuperAdmin Multi-Agent Supervisor for instant pickup confirmation / escalation
+    if (!cleanText.includes('[VOIP_CALL]')) {
+      fetch(`${SUPERADMIN_AGENT_HOOK_URL}/api/ai-agents/whatsapp-webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'chat_reply_hook',
+          bookingId: booking.id,
+          stakeholder: 'client',
+          senderName: currentUser.name,
+          messageText: cleanText,
+        }),
+        signal: AbortSignal.timeout(1800),
+      }).catch(() => {})
+    }
 
     return NextResponse.json({
       success: true,

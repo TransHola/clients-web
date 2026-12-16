@@ -1857,6 +1857,26 @@ export function TripLiveChatPanel({
                     )}
                   </div>
 
+                  {!isMe && Array.isArray((m as any).metadata?.quickReplies) && (m as any).metadata.quickReplies.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-2 px-1">
+                      {(m as any).metadata.quickReplies.map((qr: any, qIdx: number) => (
+                        <button
+                          key={qIdx}
+                          type="button"
+                          disabled={isSending}
+                          onClick={() => persistAndSendMessage(String(qr.replyText || qr.label))}
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer shadow-2xs ${
+                            qr.tone === 'amber'
+                              ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-700'
+                              : 'bg-emerald-50 hover:bg-emerald-600 hover:text-white text-emerald-700 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700'
+                          }`}
+                        >
+                          {qr.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
                   {isMe && (
                     <div className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground px-1">
                       {m.status === 'viewed' || Boolean(m.viewed_at) ? (
