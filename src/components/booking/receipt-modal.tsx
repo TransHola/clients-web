@@ -73,6 +73,15 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
       ? pricing.finalGrossTotal
       : rawTotal || pricing.finalGrossTotal
   const vehicleGross = pricing.vehicleGrossCost
+  const intermediateStopCharge = Math.max(
+    0,
+    Number(b.intermediateStopChargeGross ?? option.intermediateStopChargeGross ?? 0)
+  )
+  const baseVehicleCharterGross = Math.max(
+    0,
+    Math.round((vehicleGross - intermediateStopCharge) * 100) / 100
+  )
+  const originalBookingAmount = Number(b.originalBookingAmount ?? option.originalPrice ?? 0)
   const additionalLines = pricing.additionalServices
   const tax = pricing.combinedTaxAmount
   const netSubtotal = pricing.combinedNetSubtotal
@@ -207,10 +216,30 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
+                    {originalBookingAmount > 0 && Math.abs(total - originalBookingAmount) > 0.01 && (
+                      <tr className="bg-slate-50/60">
+                        <td className="py-3 px-6 text-xs font-semibold text-slate-500">
+                          Original Booking Amount (Prior to Itinerary Amendment {b.latestAmendmentRef || ""})
+                        </td>
+                        <td className="py-3 px-6 text-xs font-bold text-slate-600 text-right">
+                          {currency} {originalBookingAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                      </tr>
+                    )}
                     <tr>
                       <td className="py-4 px-6 text-sm font-semibold text-slate-800">Vehicle Cost ({exactVehicles})</td>
-                      <td className="py-4 px-6 text-sm font-bold text-slate-900 text-right">{currency} {vehicleGross.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                      <td className="py-4 px-6 text-sm font-bold text-slate-900 text-right">{currency} {baseVehicleCharterGross.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                     </tr>
+                    {intermediateStopCharge > 0 && (
+                      <tr>
+                        <td className="py-4 px-6 text-sm font-semibold text-amber-800">
+                          Intermediate Stops &amp; Waypoint Coverage ({Array.isArray(b.stops) ? b.stops.length : 1} stop)
+                        </td>
+                        <td className="py-4 px-6 text-sm font-bold text-amber-800 text-right">
+                          + {currency} {intermediateStopCharge.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                      </tr>
+                    )}
                     {additionalLines.map((svc) => (
                       <tr key={svc.rawAmenity}>
                         <td className="py-4 px-6 text-sm font-semibold text-blue-700">

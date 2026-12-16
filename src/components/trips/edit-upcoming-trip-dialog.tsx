@@ -306,7 +306,8 @@ export function EditUpcomingTripDialog({
   const [startDate, setStartDate] = useState<string>("")
   const [startTime, setStartTime] = useState<string>("09:00")
   const [endDate, setEndDate] = useState<string>("")
-  const [endTime, setEndTime] = useState<string>("17:00")
+  const [endTime, setEndTime] = useState<string>("10:30")
+  const [endScheduleEdited, setEndScheduleEdited] = useState<boolean>(false)
   const [pickupAddress, setPickupAddress] = useState<string>("")
   const [pickupCoord, setPickupCoord] = useState<CoordPair | null>(null)
   const [dropoffAddress, setDropoffAddress] = useState<string>("")
@@ -349,14 +350,24 @@ export function EditUpcomingTripDialog({
       rawDetails.startTime || rawDetails.time || rawDetails.pickupTime,
       "09:00"
     )
+    const explicitEndDate =
+      rawDetails.endDate ||
+      rawDetails.multiDayStore?.[0]?.dateStr ||
+      rawDetails.estFinishDate ||
+      initStartDate
+    const explicitEndTime =
+      rawDetails.endTime ||
+      rawDetails.multiDayStore?.[0]?.endTime ||
+      rawDetails.estFinishTime ||
+      undefined
     const initEndDate = toLocalDateInput(
       booking.schedule?.end || booking.schedule?.start,
-      rawDetails.endDate || initStartDate
+      explicitEndDate
     )
     const initEndTime = toLocalTimeInput(
       booking.schedule?.end,
-      rawDetails.endTime,
-      "17:00"
+      explicitEndTime,
+      "11:00"
     )
     const initPickup = booking.route?.pickup === "Unknown" ? "" : (booking.route?.pickup || "").trim()
     const initDropoff =
@@ -395,6 +406,7 @@ export function EditUpcomingTripDialog({
     setStartTime(initStartTime)
     setEndDate(initEndDate)
     setEndTime(initEndTime)
+    setEndScheduleEdited(false)
     setPickupAddress(initPickup)
     setPickupCoord(
       booking.route?.pickupLoc?.lat && booking.route?.pickupLoc?.lng
@@ -488,6 +500,7 @@ export function EditUpcomingTripDialog({
     }
     if (
       tripType !== "one-way" &&
+      endScheduleEdited &&
       (endDate !== baseline.endDate || endTime !== baseline.endTime)
     ) {
       list.push({
@@ -531,6 +544,7 @@ export function EditUpcomingTripDialog({
     startTime,
     endDate,
     endTime,
+    endScheduleEdited,
     passengers,
     tripType,
     notes,
@@ -559,6 +573,7 @@ export function EditUpcomingTripDialog({
             startTime,
             endDate: tripType !== "one-way" ? endDate || startDate : startDate,
             endTime: tripType !== "one-way" ? endTime : undefined,
+            endScheduleEdited,
             pickupAddress: pickupAddress.trim(),
             pickupCoord,
             dropoffAddress: dropoffAddress.trim(),
@@ -600,6 +615,7 @@ export function EditUpcomingTripDialog({
     startTime,
     endDate,
     endTime,
+    endScheduleEdited,
     pickupAddress,
     pickupCoord,
     dropoffAddress,
@@ -636,6 +652,7 @@ export function EditUpcomingTripDialog({
           startTime,
           endDate: tripType !== "one-way" ? endDate || startDate : startDate,
           endTime: tripType !== "one-way" ? endTime : undefined,
+          endScheduleEdited,
           pickupAddress: pickupAddress.trim(),
           pickupCoord,
           dropoffAddress: dropoffAddress.trim(),
@@ -807,44 +824,81 @@ export function EditUpcomingTripDialog({
             {/* Financial Settlement Summary */}
             <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
               <div className="flex items-center justify-between text-slate-600">
-                <span>Previous Booking Total</span>
+                <span>Original Booking Amount</span>
                 <span className="font-mono font-bold text-slate-900">
-                  {formatMoney(finCommitted.previousTotal ?? booking.price, currency)}
+                  {formatMoney(
+                    finCommitted.originalBookingAmount ?? finCommitted.previousTotal ?? booking.price,
+                    currency
+                  )}
                 </span>
               </div>
-              {Array.isArray(finCommitted.additionalServices) &&
-                finCommitted.additionalServices.length > 0 && (
-                  <>
-                    <div className="flex items-center justify-between text-slate-600">
-                      <span>Updated Vehicle Cost</span>
-                      <span className="font-mono font-bold text-slate-900">
-                        {formatMoney(finCommitted.vehicleCostAfter ?? 0, currency)}
-                      </span>
-                    </div>
-                    {finCommitted.additionalServices.map((svc: any, idx: number) => (
-                      <div key={idx} className="flex items-center justify-between text-blue-700">
-                        <span className="font-semibold">{svc.label}</span>
-                        <span className="font-mono font-bold">
-                          +{formatMoney(svc.grossAmount ?? 0, currency)}
-                        </span>
-                      </div>
-                    ))}
-                  </>
+              {Number(finCommitted.originalBookingAmount || 0) > 0 &&
+                Math.abs(
+                  Number(finCommitted.previousTotal || 0) - Number(finCommitted.originalBookingAmount || 0)
+                ) > 0.01 && (
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span>Previously Settled Total</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatMoney(finCommitted.previousTotal ?? booking.price, currency)}
+                    </span>
+                  </div>
                 )}
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Base Vehicle Charter ({sum.fleetLabel || "Reserved Fleet"})</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {formatMoney(
+                    finCommitted.baseVehicleCharterGross ??
+                      finCommitted.vehicleCostAfter ??
+                      finCommitted.newBaseFare ??
+                      booking.price,
+                    currency
+                  )}
+                </span>
+              </div>
+              {Number(finCommitted.intermediateStopChargeGross || 0) > 0 && (
+                <div className="flex items-center justify-between text-amber-800">
+                  <span className="font-semibold">
+                    Intermediate Stops &amp; Route Detour ({Array.isArray(sum.stops) ? sum.stops.length : 1} stop)
+                  </span>
+                  <span className="font-mono font-bold">
+                    +{formatMoney(finCommitted.intermediateStopChargeGross, currency)}
+                  </span>
+                </div>
+              )}
+              {Number(finCommitted.passengerChargeGross || 0) > 0 && (
+                <div className="flex items-center justify-between text-indigo-700">
+                  <span className="font-semibold">
+                    Additional Passenger / Capacity Adjustment ({sum.passengers || passengers} Pax)
+                  </span>
+                  <span className="font-mono font-bold">
+                    {finCommitted.passengerChargeGross > 0 ? "+" : ""}
+                    {formatMoney(finCommitted.passengerChargeGross, currency)}
+                  </span>
+                </div>
+              )}
+              {Array.isArray(finCommitted.additionalServices) &&
+                finCommitted.additionalServices.map((svc: any, idx: number) => (
+                  <div key={idx} className="flex items-center justify-between text-blue-700">
+                    <span className="font-semibold">{svc.label}</span>
+                    <span className="font-mono font-bold">
+                      +{formatMoney(svc.grossAmount ?? 0, currency)}
+                    </span>
+                  </div>
+                ))}
               <div className="flex items-center justify-between pt-2 border-t border-slate-200">
                 <span className="text-sm font-black text-slate-900">Revised Booking Total</span>
                 <span className="font-mono text-lg font-black text-emerald-700">
                   {formatMoney(finCommitted.newTotal ?? sum.newTotal ?? booking.price, currency)}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                <span>Net Adjustment</span>
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                <span>Incremental Payment Settlement (No Duplicate Charge)</span>
                 <span className="font-mono">
                   {delta > 0.01
-                    ? `+${formatMoney(delta, currency)} (Additional Charge Applied)`
+                    ? `+${formatMoney(delta, currency)} Charged (Delta Only)`
                     : delta < -0.01
-                      ? `-${formatMoney(Math.abs(delta), currency)} (Credited to Account)`
-                      : `${formatMoney(0, currency)} (No Extra Charge)`}
+                      ? `-${formatMoney(Math.abs(delta), currency)} Credited to Account`
+                      : `${formatMoney(0, currency)} (Already Settled in Full)`}
                 </span>
               </div>
             </div>
@@ -1032,7 +1086,10 @@ export function EditUpcomingTripDialog({
                         type="date"
                         min={startDate || minDate}
                         value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
+                        onChange={(e) => {
+                          setEndDate(e.target.value)
+                          setEndScheduleEdited(true)
+                        }}
                         className="h-10 text-xs font-bold rounded-xl border-slate-200"
                       />
                     </div>
@@ -1044,7 +1101,10 @@ export function EditUpcomingTripDialog({
                       <Input
                         type="time"
                         value={endTime}
-                        onChange={(e) => setEndTime(e.target.value)}
+                        onChange={(e) => {
+                          setEndTime(e.target.value)
+                          setEndScheduleEdited(true)
+                        }}
                         className="h-10 text-xs font-bold rounded-xl border-slate-200"
                       />
                     </div>
@@ -1228,21 +1288,76 @@ export function EditUpcomingTripDialog({
               {/* Line-by-line Fare Calculation */}
               <div className="space-y-2.5 text-xs">
                 <div className="flex items-center justify-between text-slate-600">
-                  <span className="font-medium">Original Booking Total</span>
+                  <span className="font-medium">Original Booking Amount</span>
                   <span className="font-mono font-bold text-slate-900">
-                    {formatMoney(fin?.previousTotal ?? booking.price, currency)}
+                    {formatMoney(
+                      fin?.originalBookingAmount ??
+                        booking.rawDetails?.originalBookingAmount ??
+                        fin?.previousTotal ??
+                        booking.price,
+                      currency
+                    )}
                   </span>
                 </div>
 
-                {Array.isArray(fin?.additionalServices) && fin.additionalServices.length > 0 ? (
-                  <>
+                {fin?.originalBookingAmount &&
+                  Math.abs(Number(fin.previousTotal || 0) - Number(fin.originalBookingAmount || 0)) >
+                    0.01 && (
                     <div className="flex items-center justify-between text-slate-600">
-                      <span className="font-medium">Recalculated Vehicle Cost</span>
+                      <span className="font-medium">Current Settled Booking Total</span>
                       <span className="font-mono font-bold text-slate-900">
-                        {formatMoney(fin.vehicleCostAfter ?? fin.newBaseFare ?? booking.price, currency)}
+                        {formatMoney(fin.previousTotal, currency)}
                       </span>
                     </div>
-                    {fin.additionalServices.map((svc: any, idx: number) => (
+                  )}
+
+                <div className="rounded-xl bg-slate-50/90 border border-slate-200/80 p-3 space-y-2">
+                  <div className="flex items-center justify-between text-slate-700">
+                    <span className="font-semibold">
+                      Base Vehicle Charter ({preview?.fleetSummary?.vehicleLabelAfter || "Reserved Fleet"})
+                    </span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatMoney(
+                        fin?.baseVehicleCharterGross ??
+                          fin?.vehicleCostAfter ??
+                          fin?.newBaseFare ??
+                          booking.price,
+                        currency
+                      )}
+                    </span>
+                  </div>
+
+                  {(Number(fin?.intermediateStopChargeGross || 0) > 0 || validFilledStops.length > 0) && (
+                    <div className="flex items-center justify-between text-amber-800">
+                      <span className="font-semibold">
+                        Intermediate Stops ({validFilledStops.length}{" "}
+                        {validFilledStops.length === 1 ? "stop" : "stops"} &middot;{" "}
+                        {validFilledStops.reduce((s, x) => s + Number(x.waitMin || 15), 0)}m wait)
+                      </span>
+                      <span className="font-mono font-bold">
+                        +{formatMoney(fin?.intermediateStopChargeGross ?? 0, currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  {(baseline && passengers !== baseline.passengers) ||
+                  Number(fin?.passengerChargeGross || 0) !== 0 ? (
+                    <div className="flex items-center justify-between text-indigo-700">
+                      <span className="font-semibold">
+                        Passengers ({baseline?.passengers ?? passengers} &rarr; {passengers} Pax)
+                      </span>
+                      <span className="font-mono font-bold">
+                        {Number(fin?.passengerChargeGross || 0) > 0.01
+                          ? `+${formatMoney(fin.passengerChargeGross, currency)}`
+                          : Number(fin?.passengerChargeGross || 0) < -0.01
+                            ? `-${formatMoney(Math.abs(fin.passengerChargeGross), currency)}`
+                            : `Included (${passengers}/${preview?.fleetSummary?.totalSeatsAfter || passengers} seats)`}
+                      </span>
+                    </div>
+                  ) : null}
+
+                  {Array.isArray(fin?.additionalServices) &&
+                    fin.additionalServices.map((svc: any, idx: number) => (
                       <div key={idx} className="flex items-center justify-between text-blue-700">
                         <span className="font-semibold">{svc.label}</span>
                         <span className="font-mono font-bold">
@@ -1250,15 +1365,7 @@ export function EditUpcomingTripDialog({
                         </span>
                       </div>
                     ))}
-                  </>
-                ) : (
-                  <div className="flex items-center justify-between text-slate-600">
-                    <span className="font-medium">Recalculated Trip Fare</span>
-                    <span className="font-mono font-bold text-slate-900">
-                      {formatMoney(fin?.newBaseFare ?? booking.price, currency)}
-                    </span>
-                  </div>
-                )}
+                </div>
 
                 {Boolean(fin?.isShortNotice && fin?.shortNoticeAmendmentFee > 0) && (
                   <div className="flex items-center justify-between text-amber-700 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-200">
@@ -1273,15 +1380,15 @@ export function EditUpcomingTripDialog({
                 )}
 
                 <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
-                  <span className="text-sm font-black text-slate-900">New Trip Total</span>
+                  <span className="text-sm font-black text-slate-900">Revised Booking Total</span>
                   <span className="text-xl font-black text-slate-950 tracking-tight font-mono">
                     {formatMoney(fin?.newTotal ?? booking.price, currency)}
                   </span>
                 </div>
 
-                {/* Net Fee Delta Pill */}
+                {/* Checkout & Payment Delta Settlement Box (Zero Duplicate Charge Guarantee) */}
                 <div
-                  className={`p-3 rounded-xl border flex items-center justify-between ${
+                  className={`p-3 rounded-xl border space-y-1.5 ${
                     feeDelta > 0.01
                       ? "bg-amber-50/90 border-amber-200 text-amber-900"
                       : feeDelta < -0.01
@@ -1289,20 +1396,28 @@ export function EditUpcomingTripDialog({
                         : "bg-slate-100/80 border-slate-200 text-slate-700"
                   }`}
                 >
-                  <span className="text-[11px] font-black uppercase tracking-wider">
-                    {feeDelta > 0.01
-                      ? "Additional Fee Due"
-                      : feeDelta < -0.01
-                        ? "Account Fare Credit"
-                        : "Fee Difference"}
-                  </span>
-                  <span className="font-mono text-sm font-black">
-                    {feeDelta > 0.01
-                      ? `+${formatMoney(feeDelta, currency)}`
-                      : feeDelta < -0.01
-                        ? `-${formatMoney(Math.abs(feeDelta), currency)}`
-                        : `${formatMoney(0, currency)} (No Change)`}
-                  </span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-black uppercase tracking-wider">
+                      {feeDelta > 0.01
+                        ? "Checkout Balance Due (Delta Only)"
+                        : feeDelta < -0.01
+                          ? "Account Fare Credit"
+                          : "Payment Difference"}
+                    </span>
+                    <span className="font-mono text-sm font-black">
+                      {feeDelta > 0.01
+                        ? `+${formatMoney(feeDelta, currency)}`
+                        : feeDelta < -0.01
+                          ? `-${formatMoney(Math.abs(feeDelta), currency)}`
+                          : `${formatMoney(0, currency)} (No Extra Charge)`}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[10.5px] opacity-85">
+                    <span>
+                      Already Paid: <strong>{formatMoney(fin?.previousTotal ?? booking.price, currency)}</strong>
+                    </span>
+                    <span className="font-bold">No Duplicate Charge</span>
+                  </div>
                 </div>
               </div>
             </div>

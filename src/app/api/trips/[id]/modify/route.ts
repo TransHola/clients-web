@@ -502,6 +502,20 @@ export async function GET(
       }
     })
 
+    const currentPrice = Number(booking.total_price ?? booking.price ?? 0)
+    const resolvedOriginalBookingAmount = (() => {
+      const explicitOrig = Number(details.originalBookingAmount || 0)
+      if (explicitOrig > 0) return Math.round(explicitOrig * 100) / 100
+      if (modHistory.length > 0) {
+        const earliest = modHistory[modHistory.length - 1]
+        const earliestPrev = Number(earliest?.previousTotal || 0)
+        if (earliestPrev > 0) return Math.round(earliestPrev * 100) / 100
+      }
+      const optOrig = Number(details.option?.originalPrice || 0)
+      if (optOrig > 0 && modHistory.length > 0) return Math.round(optOrig * 100) / 100
+      return Math.round(currentPrice * 100) / 100
+    })()
+
     return NextResponse.json({
       success: true,
       auditLogs: clientSafeLogs,
@@ -510,9 +524,12 @@ export async function GET(
         return safeMod
       }),
       operatorChangeRequests,
+      feeAdjustments: Array.isArray(details.feeAdjustments) ? details.feeAdjustments : [],
+      paymentLedger: Array.isArray(details.paymentLedger) ? details.paymentLedger : [],
+      originalBookingAmount: resolvedOriginalBookingAmount,
       createdAt: booking.created_at,
       currency: booking.currency || details.currency || "AED",
-      currentPrice: Number(booking.total_price ?? booking.price ?? 0),
+      currentPrice,
     })
   } catch (err: any) {
     return NextResponse.json({ error: err?.message || "Failed to load history" }, { status: 500 })
@@ -619,13 +636,28 @@ export async function POST(
       )
     }
 
+    // Resolve baseline end schedule from explicit itinerary fields first (never inflating short trips to a bogus +4h / 06:00 PM charter)
+    const explicitOldEndTime = String(
+      details.endTime ||
+        details.multiDayStore?.[0]?.endTime ||
+        details.estFinishTime ||
+        ""
+    ).trim()
+    const explicitOldEndDate = String(
+      details.endDate ||
+        details.multiDayStore?.[0]?.dateStr ||
+        details.estFinishDate ||
+        details.startDate ||
+        oldWallStart.date
+    ).trim()
+
     const fallbackOldEndIso =
       booking.end_time && new Date(booking.end_time).getTime() > oldStartMs
         ? booking.end_time
-        : new Date(oldStartMs + 4 * 3600_000).toISOString()
+        : new Date(oldStartMs + 2 * 3600_000).toISOString()
     const oldWallEnd =
-      (details.endDate || details.startDate) && details.endTime
-        ? { date: String(details.endDate || details.startDate), time: String(details.endTime) }
+      explicitOldEndDate && explicitOldEndTime
+        ? { date: explicitOldEndDate, time: explicitOldEndTime }
         : extractZoneDateAndTime(fallbackOldEndIso, tripTimeZone)
     const oldEndIso = parseDateTimeInZoneISO(
       oldWallEnd.date,
@@ -641,6 +673,10 @@ export async function POST(
     const oldVehicleType = String(
       booking.vehicle_type || details.option?.label || details.option?.title || "Charter Bus"
     )
+
+    const existingModHistory = Array.isArray(details.modificationHistory)
+      ? details.modificationHistory
+      : []
 
     // Preserve any existing chargeable additional services (e.g. Meet & Greet Service)
     const persistedAmenities: string[] = Array.isArray(details.selectedAmenities)
@@ -660,9 +696,9 @@ export async function POST(
         daysCount: Array.isArray(details.multiDayStore) ? details.multiDayStore.length : 1,
       }
     )
-    const rawSavedTotal = Math.round(
-      Number(booking.total_price ?? booking.price ?? details.option?.price ?? 0) * 100
-    ) / 100
+    const rawSavedTotal =
+      Math.round(Number(booking.total_price ?? booking.price ?? details.option?.price ?? 0) * 100) /
+      100
     const previousTotal =
       existingPricingBreakdown.additionalServices.length > 0 &&
       existingPricingBreakdown.finalGrossTotal > rawSavedTotal
@@ -670,13 +706,27 @@ export async function POST(
         : rawSavedTotal || existingPricingBreakdown.finalGrossTotal
     const previousVehicleOnlyCost = existingPricingBreakdown.vehicleGrossCost
 
-    // Baseline total road distance (normalized consistently: roundtrip = 2x one-way leg if stored as one-way)
+    // Immutable Original Booking Amount at initial booking creation (preserved across multiple revisions for audit & summary)
+    const originalBookingAmount = (() => {
+      const explicitOrig = Number(details.originalBookingAmount || 0)
+      if (explicitOrig > 0) return Math.round(explicitOrig * 100) / 100
+      if (existingModHistory.length > 0) {
+        const earliest = existingModHistory[existingModHistory.length - 1]
+        const earliestPrev = Number(earliest?.previousTotal || 0)
+        if (earliestPrev > 0) return Math.round(earliestPrev * 100) / 100
+      }
+      const optOrig = Number(details.option?.originalPrice || 0)
+      if (optOrig > 0 && existingModHistory.length > 0) return Math.round(optOrig * 100) / 100
+      return previousTotal
+    })()
+
+    // Baseline total road distance as stored
     const storedMeters = Number(booking.total_distance_meters || 0)
     const storedDistKm =
       storedMeters > 0
         ? Math.round((storedMeters / 1000) * 10) / 10
-        : Number(details.distance || 0) > 0
-          ? Math.round(Number(details.distance) * 10) / 10
+        : Number(details.routeDistanceKm || details.distance || 0) > 0
+          ? Math.round(Number(details.routeDistanceKm || details.distance) * 10) / 10
           : 35
 
     // Proposed new values
@@ -766,88 +816,121 @@ export async function POST(
           haversineKm(newDropoffCoord, oldDropoffCoord) > 0.15
       )
 
+    // Build exact OSRM waypoint chain:
+    // For continuous Round Trip with separated endpoints, route [Pickup -> ...Stops -> Destination -> Pickup]
+    // so intermediate stop detours are routed accurately without falsely doubling the waypoint detour!
     const orderedCoords: CoordPair[] = []
     if (newPickupCoord) orderedCoords.push(newPickupCoord)
     for (const st of resolvedStops) {
       if (st.coord) orderedCoords.push(st.coord)
     }
     if (newDropoffCoord) orderedCoords.push(newDropoffCoord)
+    const isRoundTripClosedLoop =
+      newTripType === "roundtrip" &&
+      Boolean(
+        newPickupCoord &&
+          newDropoffCoord &&
+          haversineKm(newPickupCoord, newDropoffCoord) > 0.25
+      )
+    if (isRoundTripClosedLoop && newPickupCoord) {
+      orderedCoords.push(newPickupCoord)
+    }
 
-    // Compute baseline one-way leg distance and updated one-way leg distance on the EXACT same basis
-    let oldOneWayKm =
-      oldTripType === "roundtrip" && storedDistKm > 80 && oldPickupCoord && oldDropoffCoord
-        ? (() => {
-            const directEst = haversineKm(oldPickupCoord, oldDropoffCoord) * 1.28
-            return Math.abs(storedDistKm - directEst * 2) < Math.abs(storedDistKm - directEst)
-              ? Math.round((storedDistKm / 2) * 10) / 10
-              : storedDistKm
-          })()
-        : storedDistKm
-
-    let newOneWayKm = oldOneWayKm
-    let newOneWayDurationSec = Math.max(
+    const oldDisplayDistanceKm = storedDistKm
+    let newDisplayDistanceKm = oldDisplayDistanceKm
+    let newPureDrivingSec = Math.max(
       900,
-      Number(booking.total_duration_seconds || details.duration || 3600) /
-        (oldTripType === "roundtrip" ? 2 : 1)
+      Number(booking.total_duration_seconds || details.duration || 3600) -
+        oldStops.reduce((s, x) => s + Math.max(0, Number(x.waitMin ?? 15)), 0) * 60
     )
     let newRouteGeometry = details.routePolyline || null
 
     if (
       orderedCoords.length >= 2 &&
       (stopsAddressesChanged ||
+        newTripType !== oldTripType ||
         newPickupAddr.toLowerCase() !== oldPickupAddr.toLowerCase() ||
         newDropoffAddr.toLowerCase() !== oldDropoffAddr.toLowerCase() ||
         !newRouteGeometry)
     ) {
       const osrm = await computeOsrmRoute(orderedCoords)
       if (osrm.distanceMeters > 0) {
-        newOneWayKm = Math.round((osrm.distanceMeters / 1000) * 10) / 10
-        newOneWayDurationSec = Math.max(600, Math.round(osrm.durationSeconds))
+        const rawKm = Math.round((osrm.distanceMeters / 1000) * 10) / 10
+        newDisplayDistanceKm =
+          newTripType === "roundtrip" && !isRoundTripClosedLoop
+            ? Math.round(rawKm * 2 * 10) / 10
+            : rawKm
+        newPureDrivingSec =
+          newTripType === "roundtrip" && !isRoundTripClosedLoop
+            ? Math.max(600, Math.round(osrm.durationSeconds * 2))
+            : Math.max(600, Math.round(osrm.durationSeconds))
       }
       if (osrm.geometry) {
         newRouteGeometry = osrm.geometry
       }
     }
 
-    const oldLegMult = oldTripType === "roundtrip" ? 2 : 1
-    const newLegMult = newTripType === "roundtrip" ? 2 : 1
-    const oldDisplayDistanceKm = Math.round(oldOneWayKm * oldLegMult * 10) / 10
-    const newDisplayDistanceKm = Math.round(newOneWayKm * newLegMult * 10) / 10
+    const totalStopWaitMins = resolvedStops.reduce(
+      (sum, s) => sum + Math.max(0, Number(s.waitMin ?? 15)),
+      0
+    )
+    const totalStopWaitSec = totalStopWaitMins * 60
+    const newTotalDrivingAndWaitSec = Math.round(newPureDrivingSec + totalStopWaitSec)
+    const pickupWaitMin = Math.max(5, Number(details.pickupWaitMin || 15))
+    const dropoffWaitMin = Math.max(5, Number(details.dropoffWaitMin || 15))
+    const naturalEndIso = new Date(
+      new Date(newStartIso).getTime() +
+        Math.max(1800_000, (newTotalDrivingAndWaitSec + (pickupWaitMin + dropoffWaitMin) * 60) * 1000)
+    ).toISOString()
 
-    const totalStopWaitSec =
-      resolvedStops.reduce((sum, s) => sum + Math.max(0, Number(s.waitMin ?? 15)), 0) * 60
-    const newTotalDrivingAndWaitSec = Math.round(newOneWayDurationSec * newLegMult + totalStopWaitSec)
+    // Check whether user explicitly changed Return / Finish Time vs keeping auto-calculated itinerary finish
+    const requestedEndDate = String(body?.endDate || body?.startDate || oldWallEnd.date).trim()
+    const requestedEndTime = String(body?.endTime || "").trim()
+    const userExplicitlyEditedEnd =
+      Boolean(body?.endScheduleEdited) ||
+      (newTripType !== "one-way" &&
+        Boolean(requestedEndTime) &&
+        (requestedEndTime !== oldWallEnd.time || requestedEndDate !== oldWallEnd.date))
 
-    // End ISO (respect explicit endDate/endTime on Round Trip / Shuttle)
+    // Preserve explicit multi-hour charter hold ONLY if user edited Return Time OR original booking genuinely paid for a long charter hold
+    const origActualHrs = Number(details.option?.vehicles?.[0]?.rateCardSummary?.actualHours || 0)
+    const oldStoredSpanHrs = Math.max(
+      0,
+      (new Date(oldEndIso).getTime() - new Date(oldStartIso).getTime()) / 3600_000
+    )
+    const hadExplicitCharterHold =
+      origActualHrs > 0
+        ? oldStoredSpanHrs <= origActualHrs + 0.75 && origActualHrs > 3.5
+        : Boolean(details.endTime && !details.multiDayStore?.[0]?.endTime)
+
+    const candidateExplicitEndIso =
+      newTripType !== "one-way" && requestedEndTime
+        ? parseDateTimeInZoneISO(requestedEndDate, requestedEndTime, tripTimeZone, oldEndIso)
+        : naturalEndIso
+
     const newEndIso =
-      newTripType !== "one-way" && body?.endTime
-        ? parseDateTimeInZoneISO(
-            body?.endDate || body?.startDate || oldWallEnd.date,
-            body.endTime,
-            tripTimeZone,
-            oldEndIso
-          )
-        : new Date(
-            new Date(newStartIso).getTime() +
-              Math.max(1800_000, (newTotalDrivingAndWaitSec + 15 * 60) * 1000)
-          ).toISOString()
+      newTripType === "one-way"
+        ? naturalEndIso
+        : userExplicitlyEditedEnd || hadExplicitCharterHold
+          ? new Date(candidateExplicitEndIso).getTime() > new Date(naturalEndIso).getTime()
+            ? candidateExplicitEndIso
+            : naturalEndIso
+          : naturalEndIso
 
     const startScheduleChanged =
       Math.abs(new Date(newStartIso).getTime() - new Date(oldStartIso).getTime()) >= 60_000
     const endScheduleChanged =
-      newTripType !== "one-way" &&
-      oldTripType !== "one-way" &&
+      userExplicitlyEditedEnd &&
       Math.abs(new Date(newEndIso).getTime() - new Date(oldEndIso).getTime()) >= 60_000
     const scheduleChanged = startScheduleChanged || endScheduleChanged
 
-    // Compute effective charter hours (window vs driving + stop waits)
+    // Compute effective charter hours accurately
     const windowHours =
-      newTripType !== "one-way"
+      newTripType !== "one-way" && (userExplicitlyEditedEnd || hadExplicitCharterHold)
         ? Math.max(0, (new Date(newEndIso).getTime() - new Date(newStartIso).getTime()) / 3600_000)
         : 0
     const drivingPlusWaitHours =
-      (newTotalDrivingAndWaitSec + Number(details.pickupWaitMin || 15) * 60 + Number(details.dropoffWaitMin || 10) * 60) /
-      3600
+      (newTotalDrivingAndWaitSec + (pickupWaitMin + dropoffWaitMin) * 60) / 3600
     const effectiveTotalHours = Math.max(1, windowHours, drivingPlusWaitHours)
 
     // Authoritative Fleet & Fare Resolution via Go 1.24 SuperAdmin Rate Engine (:4035/calculate)
@@ -856,6 +939,8 @@ export async function POST(
     let resolvedVehicleLabel = fallbackFleet.vehicleLabel
     let resolvedTotalSeats = fallbackFleet.totalSeats
     let resolvedMatchedOption: any = null
+    let intermediateStopChargeGross = 0
+    let passengerChargeGross = 0
 
     const pricingInputsChanged =
       routeChanged ||
@@ -865,115 +950,211 @@ export async function POST(
 
     let newVehicleOnlyFare = previousVehicleOnlyCost
 
-    if (pricingInputsChanged) {
-      let engineFareResolved = false
-      try {
-        const rateCtrl = new AbortController()
-        const rateTimer = setTimeout(() => rateCtrl.abort(), 1800)
-        const rateRes = await fetch(`${getInternalRateEngineUrl()}/calculate`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            countryCode,
-            domain: details.domain || details.brandCode || booking.brand_code || "bushola",
-            brandCode: details.brandCode || details.domain || booking.brand_code || "bushola",
-            tripType: newTripType,
-            roundTripMode: details.roundTripMode,
-            serviceMode: details.serviceMode || "scheduled",
-            passengers: newPassengers,
-            routeDistanceKm: Math.max(5, newOneWayKm),
-            distance: Math.max(5, newOneWayKm),
-            duration: newOneWayDurationSec,
-            durationHours: newOneWayDurationSec / 3600,
-            effectiveTotalHours,
-            startDate: body?.startDate || oldWallStart.date,
-            startTime: body?.startTime || oldWallStart.time,
-            endDate: body?.endDate || body?.startDate || oldWallEnd.date,
-            endTime: newTripType !== "one-way" ? body?.endTime || oldWallEnd.time : undefined,
-            pickupWaitMin: Number(details.pickupWaitMin || 15),
-            dropoffWaitMin: Number(details.dropoffWaitMin || 10),
-            pickup: {
-              address: newPickupAddr,
-              countryCode,
-              coordinate: newPickupCoord || undefined,
-            },
-            dropoff: {
-              address: newDropoffAddr,
-              countryCode,
-              coordinate: newDropoffCoord || undefined,
-            },
-            stops: resolvedStops.map((s) => ({
-              address: s.address,
-              stopDurationMin: s.waitMin ?? 15,
-              loc: s.coord ? { address: s.address, coordinate: s.coord } : undefined,
-            })),
-          }),
-          signal: rateCtrl.signal,
-        })
-        clearTimeout(rateTimer)
-        if (rateRes.ok) {
-          const rJson = await rateRes.json()
-          const opts: any[] = Array.isArray(rJson?.data?.options)
-            ? rJson.data.options
-            : Array.isArray(rJson?.options)
-              ? rJson.options
-              : []
-          if (opts.length > 0) {
-            const cleanOldName = oldVehicleType
-              .replace(/^\d+\s*[x×]\s*/i, "")
-              .trim()
-              .toLowerCase()
-            // Keep existing vehicle class if it still accommodates newPassengers; otherwise upgrade to Pareto-optimal fleet
-            const sameClassFit = opts.find((o) => {
-              const lbl = String(o?.label || o?.title || "").toLowerCase()
-              return Number(o?.totalSeats || 0) >= newPassengers && cleanOldName && lbl.includes(cleanOldName)
-            })
-            const bestFit =
-              sameClassFit ||
-              opts.find((o) => o?.isRecommended && Number(o?.totalSeats || 0) >= newPassengers) ||
-              opts.find((o) => Number(o?.totalSeats || 0) >= newPassengers) ||
-              opts[0]
+    // Support explicit per-passenger bookings (e.g. ToursHola / Per-Person Packages)
+    const brandSlug = String(
+      details.brandCode || details.domain || booking.brand_code || "bushola"
+    ).toLowerCase()
+    const explicitPerPaxRate = Number(
+      details.pricePerPerson ?? details.perPassengerRate ?? details.option?.pricePerPerson ?? 0
+    )
+    const isPerPersonBooking =
+      explicitPerPaxRate > 0 ||
+      details.pricingModel === "per_person" ||
+      (brandSlug === "tourshola" && oldPassengers > 0)
 
-            const candidatePrice = Number(bestFit?.price ?? bestFit?.totalPrice ?? 0)
-            if (candidatePrice > 0) {
-              newVehicleOnlyFare = Math.round(candidatePrice * 100) / 100
-              resolvedMatchedOption = bestFit
-              resolvedVehicleLabel = String(bestFit.label || bestFit.title || fallbackFleet.vehicleLabel)
-              resolvedTotalSeats = Number(bestFit.totalSeats || fallbackFleet.totalSeats)
-              resolvedVehicleCount = Array.isArray(bestFit.vehicles) && bestFit.vehicles.length > 0
-                ? bestFit.vehicles.reduce((s: number, v: any) => s + Math.max(1, Number(v?.count || 1)), 0)
-                : Math.max(1, Number(bestFit.vehicleCount || fallbackFleet.vehicleCount))
-              engineFareResolved = true
+    if (pricingInputsChanged) {
+      if (isPerPersonBooking) {
+        const unitPaxGross =
+          explicitPerPaxRate > 0
+            ? explicitPerPaxRate
+            : Math.round((previousVehicleOnlyCost / Math.max(1, oldPassengers)) * 100) / 100
+        const paxScaledBase = Math.round(unitPaxGross * newPassengers * 100) / 100
+        const stopUnitFee = resolvedStops.length > 0 ? Math.round(unitPaxGross * 0.15 * 100) / 100 : 0
+        intermediateStopChargeGross = Math.round(resolvedStops.length * stopUnitFee * 100) / 100
+        passengerChargeGross = Math.round((newPassengers - oldPassengers) * unitPaxGross * 100) / 100
+        newVehicleOnlyFare = Math.round((paxScaledBase + intermediateStopChargeGross) * 100) / 100
+      } else {
+        let engineFareResolved = false
+        try {
+          const newWallEndForCalc = extractZoneDateAndTime(newEndIso, tripTimeZone)
+          const rateCtrl = new AbortController()
+          const rateTimer = setTimeout(() => rateCtrl.abort(), 1800)
+          const rateRes = await fetch(`${getInternalRateEngineUrl()}/calculate`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              countryCode,
+              domain: brandSlug,
+              brandCode: brandSlug,
+              tripType: newTripType,
+              roundTripMode: newTripType === "roundtrip" ? "continuous" : details.roundTripMode,
+              serviceMode: details.serviceMode || "scheduled",
+              passengers: newPassengers,
+              routeDistanceKm: Math.max(5, newDisplayDistanceKm),
+              distance: Math.max(5, newDisplayDistanceKm),
+              duration: newPureDrivingSec,
+              durationHours: newPureDrivingSec / 3600,
+              effectiveTotalHours,
+              waitingTimeMins: totalStopWaitMins,
+              waitBlocksMins: resolvedStops.map((s) => Math.max(0, Number(s.waitMin ?? 15))),
+              startDate: body?.startDate || oldWallStart.date,
+              startTime: body?.startTime || oldWallStart.time,
+              endDate: newWallEndForCalc.date,
+              endTime:
+                newTripType !== "one-way" && (userExplicitlyEditedEnd || hadExplicitCharterHold)
+                  ? newWallEndForCalc.time
+                  : undefined,
+              pickupWaitMin,
+              dropoffWaitMin,
+              pickup: {
+                address: newPickupAddr,
+                countryCode,
+                coordinate: newPickupCoord || undefined,
+              },
+              dropoff: {
+                address: newDropoffAddr,
+                countryCode,
+                coordinate: newDropoffCoord || undefined,
+              },
+              stops: resolvedStops.map((s) => ({
+                address: s.address,
+                stopDurationMin: s.waitMin ?? 15,
+                waitMin: s.waitMin ?? 15,
+                loc: s.coord ? { address: s.address, coordinate: s.coord } : undefined,
+              })),
+            }),
+            signal: rateCtrl.signal,
+          })
+          clearTimeout(rateTimer)
+          if (rateRes.ok) {
+            const rJson = await rateRes.json()
+            const opts: any[] = Array.isArray(rJson?.data?.options)
+              ? rJson.data.options
+              : Array.isArray(rJson?.options)
+                ? rJson.options
+                : []
+            if (opts.length > 0) {
+              const cleanOldName = oldVehicleType
+                .replace(/^\d+\s*[x×]\s*/i, "")
+                .trim()
+                .toLowerCase()
+              // Strict exact-class & same-unit-count match: NEVER match "2 × Van" or "Mini Van" when booked on "1 × Van"!
+              const sameClassFit = opts.find((o) => {
+                const oCount = Array.isArray(o?.vehicles) && o.vehicles.length > 0
+                  ? o.vehicles.reduce((s: number, v: any) => s + Math.max(1, Number(v?.count || 1)), 0)
+                  : Math.max(1, Number(o?.vehicleCount || 1))
+                if (oCount !== oldVehicleCount || Number(o?.totalSeats || 0) < newPassengers) {
+                  return false
+                }
+                if (Array.isArray(o?.vehicles) && o.vehicles.length === 1) {
+                  const vType = String(o.vehicles[0]?.type || "").trim().toLowerCase()
+                  return Boolean(cleanOldName && vType === cleanOldName)
+                }
+                const cleanCandidate = String(o?.label || o?.title || "")
+                  .replace(/^\d+\s*[x×]\s*/i, "")
+                  .trim()
+                  .toLowerCase()
+                return Boolean(cleanOldName && cleanCandidate === cleanOldName)
+              })
+
+              const bestFit =
+                sameClassFit ||
+                opts.find((o) => o?.isRecommended && Number(o?.totalSeats || 0) >= newPassengers) ||
+                opts.find((o) => Number(o?.totalSeats || 0) >= newPassengers) ||
+                opts[0]
+
+              const candidatePrice = Number(bestFit?.price ?? bestFit?.totalPrice ?? 0)
+              if (candidatePrice > 0) {
+                newVehicleOnlyFare = Math.round(candidatePrice * 100) / 100
+                resolvedMatchedOption = bestFit
+                resolvedVehicleLabel = String(
+                  bestFit.label || bestFit.title || fallbackFleet.vehicleLabel
+                )
+                resolvedTotalSeats = Number(bestFit.totalSeats || fallbackFleet.totalSeats)
+                resolvedVehicleCount =
+                  Array.isArray(bestFit.vehicles) && bestFit.vehicles.length > 0
+                    ? bestFit.vehicles.reduce(
+                        (s: number, v: any) => s + Math.max(1, Number(v?.count || 1)),
+                        0
+                      )
+                    : Math.max(1, Number(bestFit.vehicleCount || fallbackFleet.vehicleCount))
+
+                // Extract itemized Intermediate Stop & Passenger charges from Go Rate Engine lineItems
+                const taxMult = 1 + Number(bestFit.taxRatePct || 0) / 100
+                let stopNet = 0
+                let paxNet = 0
+                if (Array.isArray(bestFit.vehicles)) {
+                  for (const veh of bestFit.vehicles) {
+                    const vTaxMult = veh.rateCardSummary?.taxInclusive
+                      ? 1
+                      : 1 + Number(veh.taxRatePct ?? bestFit.taxRatePct ?? 0) / 100
+                    for (const li of Array.isArray(veh.lineItems) ? veh.lineItems : []) {
+                      const amt = Number(li?.totalAmount ?? li?.unitAmount ?? 0)
+                      const effMult = li?.taxable ? vTaxMult : 1
+                      if (li?.category === "intermediate_stop" || (li?.category === "waiting" && resolvedStops.length > 0)) {
+                        stopNet += amt * effMult
+                      } else if (li?.category === "passenger") {
+                        paxNet += amt * effMult
+                      }
+                    }
+                  }
+                }
+                intermediateStopChargeGross = Math.round(stopNet * 100) / 100
+                passengerChargeGross = Math.round(paxNet * 100) / 100
+
+                // If passenger increase upgraded the vehicle class/count, attribute the base-vehicle capacity delta transparently
+                if (passengerChargeGross === 0 && !sameClassFit && newPassengers !== oldPassengers) {
+                  const oldSameClassOpt = opts.find((o) => {
+                    const cleanCand = String(o?.label || o?.title || "")
+                      .replace(/^\d+\s*[x×]\s*/i, "")
+                      .trim()
+                      .toLowerCase()
+                    return cleanOldName && cleanCand === cleanOldName
+                  })
+                  if (oldSameClassOpt && Number(oldSameClassOpt.price) > 0) {
+                    const upgradeDiff = Math.round((newVehicleOnlyFare - Number(oldSameClassOpt.price)) * 100) / 100
+                    if (Math.abs(upgradeDiff) > 0.01) {
+                      passengerChargeGross = upgradeDiff
+                    }
+                  } else if (taxMult > 0) {
+                    const approxBase = Math.round((newVehicleOnlyFare - intermediateStopChargeGross - previousVehicleOnlyCost) * 100) / 100
+                    if (Math.abs(approxBase) > 0.01 && !scheduleChanged && newTripType === oldTripType) {
+                      passengerChargeGross = approxBase
+                    }
+                  }
+                }
+
+                engineFareResolved = true
+              }
             }
           }
-        }
-      } catch {}
+        } catch {}
 
-      if (!engineFareResolved) {
-        // Consistent same-basis fallback (1x one-way vs 1x one-way + charter duration & tier factor)
-        const distRatio = oldOneWayKm > 1 ? Math.max(0.65, newOneWayKm / oldOneWayKm) : 1
-        const oldWinHrs = Math.max(
-          2,
-          (new Date(oldEndIso).getTime() - new Date(oldStartIso).getTime()) / 3600_000
-        )
-        const hrsRatio =
-          newTripType !== "one-way" && oldTripType !== "one-way"
-            ? Math.max(0.85, effectiveTotalHours / Math.max(2, oldWinHrs))
-            : newLegMult / oldLegMult
-        const waitExtra =
-          Math.max(
-            0,
-            resolvedStops.reduce((s, x) => s + Number(x.waitMin || 15), 0) -
-              oldStops.reduce((s, x) => s + Number(x.waitMin || 15), 0)
-          ) * 1.25
-        const scaled =
-          previousVehicleOnlyCost *
-            (0.55 * hrsRatio + 0.45 * distRatio) *
-            fallbackFleet.unitTierFactor +
-          waitExtra
-        newVehicleOnlyFare = Math.round(Math.max(120, scaled) * 100) / 100
+        if (!engineFareResolved) {
+          const distRatio =
+            oldDisplayDistanceKm > 1 ? Math.max(0.75, newDisplayDistanceKm / oldDisplayDistanceKm) : 1
+          const perStopFallback = resolvedStops.length * 38 + totalStopWaitMins * 1.15
+          intermediateStopChargeGross = Math.round(perStopFallback * 100) / 100
+          const scaledBase =
+            previousVehicleOnlyCost *
+            (0.6 * 1 + 0.4 * distRatio) *
+            fallbackFleet.unitTierFactor
+          if (fallbackFleet.unitTierFactor > 1.001) {
+            passengerChargeGross = Math.round(
+              previousVehicleOnlyCost * (fallbackFleet.unitTierFactor - 1) * 100
+            ) / 100
+          }
+          newVehicleOnlyFare = Math.round(
+            Math.max(120, scaledBase + intermediateStopChargeGross) * 100
+          ) / 100
+        }
       }
     }
+
+    const baseVehicleCharterGross = Math.max(
+      0,
+      Math.round((newVehicleOnlyFare - intermediateStopChargeGross) * 100) / 100
+    )
 
     // Layer any active chargeable additional services (e.g. Meet & Greet Service) cleanly on top of newVehicleOnlyFare
     const repricedWithExtras = applyAdditionalServicesToOption(
@@ -1109,9 +1290,6 @@ export async function POST(
       })
     }
 
-    const existingModHistory = Array.isArray(details.modificationHistory)
-      ? details.modificationHistory
-      : []
     const nextRevisionNumber = existingModHistory.length + 1
     const bookingRef = String(
       booking.booking_ref || details.ref || `TRN-${String(booking.id).slice(0, 6).toUpperCase()}`
@@ -1131,16 +1309,26 @@ export async function POST(
         distanceKmBefore: oldDisplayDistanceKm,
         distanceKmAfter: newDisplayDistanceKm,
         durationMinutesAfter: Math.max(1, Math.round(newTotalDrivingAndWaitSec / 60)),
+        stopsCountAfter: resolvedStops.length,
+        stopWaitMinsAfter: totalStopWaitMins,
       },
       fleetSummary: {
         vehicleCountBefore: oldVehicleCount,
+        vehicleLabelBefore: `${oldVehicleCount} × ${cleanOldLabel}`,
         vehicleCountAfter: resolvedVehicleCount,
         vehicleLabelAfter: resolvedVehicleLabel,
         totalSeatsAfter: resolvedTotalSeats,
+        passengersBefore: oldPassengers,
+        passengersAfter: newPassengers,
       },
       financial: {
         currency,
+        originalBookingAmount,
         previousTotal,
+        baseVehicleCharterGross,
+        intermediateStopChargeGross,
+        passengerChargeGross,
+        isPerPersonBooking,
         vehicleCostAfter: newVehicleOnlyFare,
         additionalServices: repricedWithExtras.additionalServices || [],
         additionalServicesCost: repricedWithExtras.additionalServicesCost || 0,
@@ -1149,6 +1337,11 @@ export async function POST(
         isShortNotice,
         newTotal,
         feeDelta,
+        netDeltaFromOriginal: Math.round((newTotal - originalBookingAmount) * 100) / 100,
+        alreadyPaidAmount: previousTotal,
+        incrementalPaymentAmount: feeDelta,
+        cumulativeSettledAfter: newTotal,
+        duplicateChargeProtected: true,
         feeStatus:
           feeDelta > 0.01
             ? "additional_charge"
@@ -1200,7 +1393,12 @@ export async function POST(
       actorId: resolved.user.id,
       changes,
       currency,
+      originalBookingAmount,
       previousTotal,
+      baseVehicleCharterGross,
+      intermediateStopChargeGross,
+      passengerChargeGross,
+      additionalServicesCost: repricedWithExtras.additionalServicesCost || 0,
       newBaseFare,
       shortNoticeAmendmentFee,
       newTotal,
@@ -1212,21 +1410,97 @@ export async function POST(
     }
 
     const existingFeeAdj = Array.isArray(details.feeAdjustments) ? details.feeAdjustments : []
+    const existingLedger = Array.isArray(details.paymentLedger) && details.paymentLedger.length > 0
+      ? [...details.paymentLedger]
+      : [
+          {
+            id: `initial-${booking.id}`,
+            type: "initial_booking",
+            ref: bookingRef,
+            label: `Original Booking Payment (#${bookingRef})`,
+            amount: originalBookingAmount,
+            currency,
+            status: "paid",
+            timestamp: booking.created_at || nowIso,
+          },
+        ]
+    if (Math.abs(feeDelta) > 0.01) {
+      existingLedger.push({
+        id: modificationId,
+        type: feeDelta > 0 ? "amendment_charge" : "amendment_credit",
+        ref: amendmentRef,
+        label:
+          feeDelta > 0
+            ? `Amendment Balance Settled (${amendmentRef})`
+            : `Amendment Fare Credit (${amendmentRef})`,
+        amount: feeDelta,
+        currency,
+        status: feeDelta > 0 ? "paid" : "credited",
+        timestamp: nowIso,
+      })
+    }
 
     const updatedOption = {
       ...repricedWithExtras,
+      originalPrice: originalBookingAmount,
       title: resolvedVehicleLabel,
       label: resolvedVehicleLabel,
       price: newTotal,
+      vehicleBasePrice: newVehicleOnlyFare,
+      baseVehicleCharterGross,
+      intermediateStopChargeGross,
+      passengerChargeGross,
+      passengersCount: newPassengers,
+      routeDistanceKm: newDisplayDistanceKm,
       operatorPayout: newOperatorPayout,
     }
 
     const newWallStart = extractZoneDateAndTime(newStartIso, tripTimeZone)
     const newWallEnd = extractZoneDateAndTime(newEndIso, tripTimeZone)
+    const serializedStops = resolvedStops.map((s) => ({
+      value: s.address,
+      address: s.address,
+      name: s.address.split(",")[0]?.trim() || s.address,
+      waitMin: s.waitMin ?? 15,
+      stopDurationMin: s.waitMin ?? 15,
+      loc: s.coord ? { coordinate: s.coord, address: s.address } : undefined,
+    }))
+
+    // Keep single-day multiDayStore[0] 100% synchronized so Trip Profile map, polyline & waypoints reflect edits immediately
+    const syncedMultiDayStore =
+      Array.isArray(details.multiDayStore) && details.multiDayStore.length === 1
+        ? [
+            {
+              ...details.multiDayStore[0],
+              dateStr: body?.startDate || newWallStart.date,
+              startTime: body?.startTime || newWallStart.time,
+              endTime: newWallEnd.time,
+              pickupValue: newPickupAddr,
+              dropoffValue: newDropoffAddr,
+              pickupLoc: {
+                ...(details.multiDayStore[0]?.pickupLoc || {}),
+                address: newPickupAddr,
+                name: newPickupAddr.split(",")[0]?.trim() || newPickupAddr,
+                coordinate: newPickupCoord || details.multiDayStore[0]?.pickupLoc?.coordinate,
+              },
+              dropoffLoc: {
+                ...(details.multiDayStore[0]?.dropoffLoc || {}),
+                address: newDropoffAddr,
+                name: newDropoffAddr.split(",")[0]?.trim() || newDropoffAddr,
+                coordinate: newDropoffCoord || details.multiDayStore[0]?.dropoffLoc?.coordinate,
+              },
+              stops: serializedStops,
+              routeDistance: Math.round(newDisplayDistanceKm * 1000),
+              routeDuration: newTotalDrivingAndWaitSec,
+              routePolyline: newRouteGeometry,
+            },
+          ]
+        : details.multiDayStore
 
     const updatedDetails = {
       ...details,
       timeZone: tripTimeZone,
+      originalBookingAmount,
       latestAmendmentRef: amendmentRef,
       revisionNumber: nextRevisionNumber,
       pickup: {
@@ -1241,32 +1515,32 @@ export async function POST(
         name: newDropoffAddr.split(",")[0]?.trim() || newDropoffAddr,
         coordinate: newDropoffCoord || details.dropoff?.coordinate,
       },
-      stops: resolvedStops.map((s) => ({
-        value: s.address,
-        address: s.address,
-        waitMin: s.waitMin ?? 15,
-        stopDurationMin: s.waitMin ?? 15,
-        loc: s.coord ? { coordinate: s.coord, address: s.address } : undefined,
-      })),
+      stops: serializedStops,
+      multiDayStore: syncedMultiDayStore,
       startDate: body?.startDate || newWallStart.date,
       startTime: body?.startTime || newWallStart.time,
       pickupDate: body?.startDate || newWallStart.date,
       pickupTime: body?.startTime || newWallStart.time,
       date: body?.startDate || newWallStart.date,
       time: body?.startTime || newWallStart.time,
-      endDate: newTripType !== "one-way" ? body?.endDate || newWallEnd.date : newWallEnd.date,
-      endTime: newTripType !== "one-way" ? body?.endTime || newWallEnd.time : newWallEnd.time,
+      endDate: newWallEnd.date,
+      endTime: newWallEnd.time,
+      estFinishDate: newWallEnd.date,
+      estFinishTime: newWallEnd.time,
       passengers: newPassengers,
       tripType: newTripType,
       notes: newNotes,
       specialInstructions: newNotes,
-      distance: newOneWayKm,
+      distance: newDisplayDistanceKm,
       routeDistanceKm: newDisplayDistanceKm,
       duration: newTotalDrivingAndWaitSec,
       effectiveTotalHours,
       routePolyline: newRouteGeometry,
       operatorPayout: newOperatorPayout,
       vehicleBasePrice: newVehicleOnlyFare,
+      baseVehicleCharterGross,
+      intermediateStopChargeGross,
+      passengerChargeGross,
       additionalServices: repricedWithExtras.additionalServices || [],
       additionalServicesCost: repricedWithExtras.additionalServicesCost || 0,
       pricingBreakdown: repricedWithExtras.pricingBreakdown,
@@ -1274,6 +1548,7 @@ export async function POST(
       lastModifiedAt: nowIso,
       lastModifiedBy: actorName,
       modificationHistory: [modificationEntry, ...existingModHistory],
+      paymentLedger: existingLedger,
       feeAdjustments:
         Math.abs(feeDelta) > 0.01
           ? [
@@ -1281,6 +1556,7 @@ export async function POST(
                 id: modificationId,
                 amendmentRef,
                 timestamp: nowIso,
+                originalBookingAmount,
                 previousTotal,
                 newTotal,
                 feeDelta,
@@ -1408,7 +1684,11 @@ export async function POST(
           changes,
           financial_impact: {
             currency,
+            originalBookingAmount,
             previousTotal,
+            baseVehicleCharterGross,
+            intermediateStopChargeGross,
+            passengerChargeGross,
             newBaseFare,
             shortNoticeAmendmentFee,
             newTotal,
@@ -1418,6 +1698,19 @@ export async function POST(
           },
         },
       }),
+      // Update any existing invoice rows in-place to the revised total (preventing duplicate full-amount invoices)
+      (async () => {
+        try {
+          await admin
+            .from("invoices")
+            .update({ amount_paid: newTotal, amount_due: 0 })
+            .eq("booking_id", booking.id)
+          await admin
+            .from("billing_invoices")
+            .update({ total_amount: newTotal, updated_at: nowIso })
+            .eq("booking_id", booking.id)
+        } catch {}
+      })(),
       admin.from("client_notifications").insert({
         user_id: resolved.user.id,
         category: "booking",

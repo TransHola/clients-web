@@ -555,10 +555,44 @@ export default function BookingDetailsProfile() {
                   bd.additionalServices.length > 0 && bd.finalGrossTotal > rawDbPrice
                      ? bd.finalGrossTotal
                      : rawDbPrice || bd.finalGrossTotal;
+               const modHist = Array.isArray(details.modificationHistory) ? details.modificationHistory : [];
+               const origBookingAmt = (() => {
+                  const explicitOrig = Number(details.originalBookingAmount || 0);
+                  if (explicitOrig > 0) return Math.round(explicitOrig * 100) / 100;
+                  if (modHist.length > 0) {
+                     const earliest = modHist[modHist.length - 1];
+                     const earliestPrev = Number(earliest?.previousTotal || 0);
+                     if (earliestPrev > 0) return Math.round(earliestPrev * 100) / 100;
+                  }
+                  const optOrig = Number(details.option?.originalPrice || 0);
+                  if (optOrig > 0 && modHist.length > 0) return Math.round(optOrig * 100) / 100;
+                  return effPrice;
+               })();
+               const stopCharge = Number(
+                  details.intermediateStopChargeGross ??
+                     details.option?.intermediateStopChargeGross ??
+                     modHist[0]?.intermediateStopChargeGross ??
+                     0
+               );
+               const paxCharge = Number(
+                  details.passengerChargeGross ??
+                     details.option?.passengerChargeGross ??
+                     modHist[0]?.passengerChargeGross ??
+                     0
+               );
+               const baseVehCharter = Math.max(
+                  0,
+                  Math.round((Number(bd.vehicleGrossCost || effPrice) - stopCharge) * 100) / 100
+               );
                return {
                   price: effPrice,
+                  originalBookingAmount: origBookingAmt,
+                  baseVehicleCharterCost: baseVehCharter,
+                  intermediateStopCharge: stopCharge,
+                  passengerUpgradeCharge: paxCharge,
                   vehicleCost: bd.vehicleGrossCost,
                   additionalServices: bd.additionalServices,
+                  paymentLedger: Array.isArray(details.paymentLedger) ? details.paymentLedger : [],
                   currency: resolvedCurr,
                };
             })(),
@@ -578,7 +612,16 @@ export default function BookingDetailsProfile() {
                   lat: details.dropoff?.coordinate?.lat ?? details.multiDayStore?.[0]?.dropoffLoc?.coordinate?.lat ?? details.dropoff?.lat ?? 36.7210,
                   lng: details.dropoff?.coordinate?.lon ?? details.dropoff?.coordinate?.lng ?? details.multiDayStore?.[0]?.dropoffLoc?.coordinate?.lon ?? details.dropoff?.lng ?? -4.4216
                },
-               distance: details.distance ? (typeof details.distance === 'number' ? `${details.distance} km` : details.distance) : "153.3 km",
+               distance: (() => {
+                  const dVal = details.routeDistanceKm ?? details.distance;
+                  if (dVal !== undefined && dVal !== null && dVal !== '') {
+                     return typeof dVal === 'number' ? `${dVal} km` : String(dVal);
+                  }
+                  if (Number(data.total_distance_meters) > 0) {
+                     return `${Math.round((Number(data.total_distance_meters) / 1000) * 10) / 10} km`;
+                  }
+                  return "35.0 km";
+               })(),
                duration: typeof details.duration === 'number' ? (Math.floor(details.duration / 3600) > 0 ? `${Math.floor(details.duration / 3600)}h ${Math.floor((details.duration % 3600) / 60)}m` : `${Math.floor((details.duration % 3600) / 60)} min`) : (details.duration || "2h 8m"),
                polyline: details.routePolyline || details.multiDayStore?.[0]?.routePolyline || null,
                stops: Array.isArray(details.stops) ? details.stops : []
@@ -774,7 +817,7 @@ export default function BookingDetailsProfile() {
       fetchBooking(); // Refresh the log history to show the new signature
    }
 
-   const isMultiDay = Boolean(booking?.multiDayStore && booking.multiDayStore.length > 0);
+   const isMultiDay = Boolean(booking?.multiDayStore && booking.multiDayStore.length > 1);
    const activeRouteData = isMultiDay ? booking.multiDayStore[activeDayIdx] || booking.multiDayStore[0] : null;
 
    const activePolyline = activeRouteData?.routePolyline || booking?.route?.polyline;
@@ -782,7 +825,10 @@ export default function BookingDetailsProfile() {
    const activeDropoffLoc = activeRouteData?.dropoffLoc?.coordinate || activeRouteData?.dropoffLoc || booking?.route?.dropoffLoc;
    const activePickupName = activeRouteData?.pickupValue || activeRouteData?.pickup?.address || booking?.route?.pickup;
    const activeDropoffName = activeRouteData?.dropoffValue || activeRouteData?.dropoff?.address || booking?.route?.destination;
-   const activeStops = activeRouteData?.stops || [];
+   const activeStops =
+      isMultiDay
+         ? (activeRouteData?.stops || [])
+         : (Array.isArray(booking?.route?.stops) ? booking.route.stops : []);
 
    // Computed pseudo-dynamic utilization metrics for assets based on the booking ID.
    const bookingIdStr = String(booking?.id || "default");
@@ -892,7 +938,9 @@ export default function BookingDetailsProfile() {
                      {/* Price & Action Buttons */}
                      <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 border-t lg:border-t-0 pt-4 lg:pt-0 border-border/60">
                         <div className="text-left lg:text-right">
-                           <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest block">Total Amount</span>
+                           <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest block">
+                              {modificationHistory.length > 0 ? "Revised Booking Total" : "Total Amount"}
+                           </span>
                            <div className="flex items-baseline gap-2">
                               <span className="text-3xl font-black text-foreground tracking-tight">
                                  {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(booking.price)}
@@ -906,6 +954,21 @@ export default function BookingDetailsProfile() {
                                  {isCancelledTrip ? "Cancelled" : isCompletedTrip ? "Completed • Paid" : isMissedOrNoShow ? "Schedule Elapsed" : "Paid in Full"}
                               </span>
                            </div>
+                           {Number(booking.originalBookingAmount || 0) > 0 &&
+                              Math.abs(Number(booking.price || 0) - Number(booking.originalBookingAmount || 0)) > 0.01 && (
+                                 <div className="mt-1 text-[11px] font-bold text-muted-foreground flex flex-wrap items-center lg:justify-end gap-1.5">
+                                    <span>
+                                       Original:{" "}
+                                       <span className="line-through opacity-80">
+                                          {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(Number(booking.originalBookingAmount))}
+                                       </span>
+                                    </span>
+                                    <span className="text-emerald-700 dark:text-emerald-400 font-black">
+                                       ({Number(booking.price) > Number(booking.originalBookingAmount) ? "+" : "-"}
+                                       {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(Math.abs(Number(booking.price) - Number(booking.originalBookingAmount)))} net adjustment)
+                                    </span>
+                                 </div>
+                              )}
                            {Array.isArray(booking.additionalServices) && booking.additionalServices.length > 0 && (
                               <div className="mt-1 flex flex-wrap items-center lg:justify-end gap-1.5 text-[11px] font-bold text-muted-foreground">
                                  <span>
@@ -1474,6 +1537,91 @@ export default function BookingDetailsProfile() {
                               </CardContent>
                            </Card>
 
+                           {/* Booking Fare & Payment Settlement Summary Card */}
+                           <Card className="rounded-3xl border border-border/80 shadow-xs overflow-hidden">
+                              <CardHeader className="pb-3 border-b border-border/60 bg-muted/20">
+                                 <div className="flex items-center justify-between">
+                                    <CardTitle className="flex items-center gap-2 font-black text-base">
+                                       <Coins className="h-4 w-4 text-primary" />
+                                       Booking Summary &amp; Fare
+                                    </CardTitle>
+                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full">
+                                       No Duplicate Charge
+                                    </span>
+                                 </div>
+                              </CardHeader>
+                              <CardContent className="p-5 space-y-3 text-xs">
+                                 {Number(booking.originalBookingAmount || 0) > 0 &&
+                                    (modificationHistory.length > 0 ||
+                                       Math.abs(Number(booking.price || 0) - Number(booking.originalBookingAmount || 0)) > 0.01) && (
+                                       <div className="flex items-center justify-between text-muted-foreground pb-2 border-b border-border/60">
+                                          <span className="font-semibold">Original Booking Amount</span>
+                                          <span className="font-mono font-bold text-foreground">
+                                             {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.originalBookingAmount))}
+                                          </span>
+                                       </div>
+                                    )}
+
+                                 <div className="flex items-center justify-between text-muted-foreground">
+                                    <span className="font-medium">
+                                       Vehicle Charter ({booking.vehicles} &times; {booking.vehicleType} &middot; {booking.totalPax} Pax)
+                                    </span>
+                                    <span className="font-mono font-bold text-foreground">
+                                       {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.baseVehicleCharterCost ?? booking.vehicleCost ?? booking.price))}
+                                    </span>
+                                 </div>
+
+                                 {Number(booking.intermediateStopCharge || 0) > 0 && (
+                                    <div className="flex items-center justify-between text-amber-700 dark:text-amber-400">
+                                       <span className="font-semibold">
+                                          Intermediate Stops ({activeStops.length || 1} {activeStops.length === 1 ? "stop" : "stops"})
+                                       </span>
+                                       <span className="font-mono font-bold">
+                                          +{new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.intermediateStopCharge))}
+                                       </span>
+                                    </div>
+                                 )}
+
+                                 {Array.isArray(booking.additionalServices) &&
+                                    booking.additionalServices.map((svc: any, sIdx: number) => (
+                                       <div key={sIdx} className="flex items-center justify-between text-blue-700 dark:text-blue-400">
+                                          <span className="font-semibold">{svc.label}</span>
+                                          <span className="font-mono font-bold">
+                                             +{new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(svc.grossAmount || 0))}
+                                          </span>
+                                       </div>
+                                    ))}
+
+                                 <div className="pt-2.5 border-t border-border/70 flex items-center justify-between">
+                                    <span className="text-sm font-black text-foreground">
+                                       {modificationHistory.length > 0 ? "Revised Booking Total" : "Confirmed Total"}
+                                    </span>
+                                    <span className="font-mono text-base font-black text-emerald-700 dark:text-emerald-400">
+                                       {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.price || 0))}
+                                    </span>
+                                 </div>
+
+                                 {Array.isArray(booking.paymentLedger) && booking.paymentLedger.length > 1 && (
+                                    <div className="pt-2 border-t border-dashed border-border/60 space-y-1.5">
+                                       <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground block">
+                                          Payment Ledger (Incremental Settlements)
+                                       </span>
+                                       {booking.paymentLedger.map((item: any, lIdx: number) => (
+                                          <div key={item.id || lIdx} className="flex items-center justify-between text-[11px]">
+                                             <span className="text-muted-foreground truncate max-w-[190px]">
+                                                {item.label || item.ref}
+                                             </span>
+                                             <span className={`font-mono font-bold ${Number(item.amount) < 0 ? "text-emerald-600" : "text-foreground"}`}>
+                                                {Number(item.amount) > 0 && lIdx > 0 ? "+" : ""}
+                                                {new Intl.NumberFormat("en-US", { style: "currency", currency: item.currency || booking.currency || "AED" }).format(Number(item.amount || 0))}
+                                             </span>
+                                          </div>
+                                       ))}
+                                    </div>
+                                 )}
+                              </CardContent>
+                           </Card>
+
                            {/* Partner Operator & Assigned Fleet Showcase */}
                            <Card className="rounded-3xl border border-border/80 shadow-xs overflow-hidden">
                               <CardHeader className="pb-3 border-b border-border/60 bg-muted/20">
@@ -1696,7 +1844,7 @@ export default function BookingDetailsProfile() {
                                                          Stop {sIdx + 1}
                                                       </span>
                                                       <span className="text-[11px] font-medium text-muted-foreground">
-                                                         ⏱ Wait: {formatSmartWaitDuration(stop.stopDurationMin || 1)}
+                                                         ⏱ Wait: {formatSmartWaitDuration(Number(stop.stopDurationMin ?? stop.waitMin ?? 15))}
                                                       </span>
                                                       <a
                                                          href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(stop.name || stop.address)}`}
@@ -2233,6 +2381,40 @@ export default function BookingDetailsProfile() {
                            )}
                         </CardHeader>
                         <CardContent className="p-6 space-y-6">
+                           {/* Original vs Revised Financial Audit Banner */}
+                           {modificationHistory.length > 0 && (
+                              <div className="rounded-2xl border border-blue-200 bg-blue-50/60 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                 <div className="bg-white rounded-xl border border-slate-200 p-3">
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                       Original Booking Amount
+                                    </span>
+                                    <span className="font-mono text-base font-black text-slate-900 mt-0.5 block">
+                                       {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.originalBookingAmount || modificationHistory[modificationHistory.length - 1]?.previousTotal || booking.price))}
+                                    </span>
+                                 </div>
+                                 <div className="bg-white rounded-xl border border-slate-200 p-3">
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                       Revised Booking Amount
+                                    </span>
+                                    <span className="font-mono text-base font-black text-emerald-700 mt-0.5 block">
+                                       {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.price || 0))}
+                                    </span>
+                                 </div>
+                                 <div className="bg-white rounded-xl border border-slate-200 p-3">
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
+                                       Net Cumulative Adjustment
+                                    </span>
+                                    <span className="font-mono text-base font-black text-blue-700 mt-0.5 block">
+                                       {(() => {
+                                          const orig = Number(booking.originalBookingAmount || modificationHistory[modificationHistory.length - 1]?.previousTotal || booking.price);
+                                          const diff = Math.round((Number(booking.price || 0) - orig) * 100) / 100;
+                                          return `${diff > 0.01 ? "+" : diff < -0.01 ? "-" : ""}${new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Math.abs(diff))}`;
+                                       })()}
+                                    </span>
+                                 </div>
+                              </div>
+                           )}
+
                            {/* Structured Client Trip Modifications & Fee Updates */}
                            {modificationHistory.length > 0 && (
                               <div className="space-y-4">

@@ -553,7 +553,8 @@ export default function BillingPage() {
         // Stripe invoices endpoint optional
       }
 
-      // 2. Fetch User Bookings to generate genuine trip invoices (filter out unpriced/quotations)
+      // 2. Fetch User Bookings to generate/reconcile genuine trip invoices (zero duplicate charges, always matching revised booking total)
+      let authoritativeBookings: any[] = []
       try {
         const { data: userBookings } = await supabase
           .from('bookings')
@@ -562,25 +563,59 @@ export default function BillingPage() {
           .order('created_at', { ascending: false })
 
         if (Array.isArray(userBookings) && userBookings.length > 0) {
-          const existingRefs = new Set(invoiceList.map(inv => inv.booking_id))
+          authoritativeBookings = userBookings
           userBookings.forEach((b: any) => {
             const amount = Number(b.total_price || b.price || 0)
-            
+
             // STRICT FILTER: Only real priced bookings (exclude unpriced or quotations)
             if (amount <= 0 || b.status === 'quotation') {
               return
             }
 
+            const details = b.booking_details || {}
             const ref = b.booking_ref || (b.id ? b.id.slice(0, 8).toUpperCase() : "TRIP")
-            if (!existingRefs.has(ref) && !existingRefs.has(b.id)) {
+            const stopsList = Array.isArray(details.stops) ? details.stops : []
+            const stopSummary =
+              stopsList.length > 0
+                ? ` (via ${stopsList.length} stop${stopsList.length > 1 ? "s" : ""})`
+                : ""
+            const routeNotes = `${b.pickup_location || b.pickup_address || 'Pickup'}${stopSummary} → ${b.dropoff_location || b.dropoff_address || 'Destination'}`
+            const origAmt = Number(
+              details.originalBookingAmount ||
+                (Array.isArray(details.modificationHistory) && details.modificationHistory.length > 0
+                  ? details.modificationHistory[details.modificationHistory.length - 1]?.previousTotal
+                  : amount) ||
+                amount
+            )
+
+            // Reconcile in-place if Stripe already returned an invoice for this booking (preventing duplicate charges!)
+            const existingIdx = invoiceList.findIndex(
+              (inv) =>
+                (inv.booking_id && (inv.booking_id === ref || inv.booking_id === b.id)) ||
+                (inv.invoice_number && inv.invoice_number.includes(ref))
+            )
+            if (existingIdx >= 0) {
+              invoiceList[existingIdx] = {
+                ...invoiceList[existingIdx],
+                total_amount: amount,
+                original_amount: origAmt,
+                latest_amendment_ref: details.latestAmendmentRef || null,
+                currency: b.currency || details.currency || invoiceList[existingIdx].currency || 'AED',
+                notes: routeNotes,
+                vehicle_type: b.vehicle_type || invoiceList[existingIdx].vehicle_type || 'Executive Chauffeur Service',
+                raw_booking: b,
+              }
+            } else {
               invoiceList.push({
                 id: `inv-${b.id}`,
-                invoice_number: `INV-${ref}`,
+                invoice_number: details.latestAmendmentRef ? `INV-${details.latestAmendmentRef}` : `INV-${ref}`,
                 created_at: b.created_at,
                 total_amount: amount,
-                currency: b.currency || 'EUR',
+                original_amount: origAmt,
+                latest_amendment_ref: details.latestAmendmentRef || null,
+                currency: b.currency || details.currency || 'AED',
                 status: b.payment_status === 'paid' ? 'paid' : (b.status === 'confirmed' && b.payment_status !== 'unpaid' ? 'paid' : 'open'),
-                notes: `${b.pickup_location || b.pickup_address || 'Pickup'} → ${b.dropoff_location || b.dropoff_address || 'Destination'}`,
+                notes: routeNotes,
                 booking_id: ref,
                 vehicle_type: b.vehicle_type || 'Executive Chauffeur Service',
                 url: null,
@@ -596,7 +631,7 @@ export default function BillingPage() {
 
       setInvoices(invoiceList)
 
-      // 3. Load Real Payments Ledger (strictly priced & confirmed transactions)
+      // 3. Load Real Payments Ledger (original payment + incremental amendment deltas — never duplicate full charges!)
       const paymentsList: any[] = []
       try {
         const res = await fetch(`${BOOKING_API_URL}/api/bookings/payments`, {
@@ -616,34 +651,47 @@ export default function BillingPage() {
         // Fallback
       }
 
-      if (paymentsList.length === 0) {
-        try {
-          const { data: paidBookings } = await supabase
-            .from('bookings')
-            .select('*')
-            .or(`customer_id.eq.${userId},user_id.eq.${userId}`)
-            .order('created_at', { ascending: false })
+      if (paymentsList.length === 0 && authoritativeBookings.length > 0) {
+        authoritativeBookings.forEach((b: any) => {
+          const amount = Number(b.total_price || b.price || 0)
+          if (
+            amount > 0 &&
+            (b.payment_status === 'paid' ||
+              (b.status === 'confirmed' && b.payment_status !== 'unpaid') ||
+              b.status === 'completed')
+          ) {
+            const details = b.booking_details || {}
+            const ref = b.booking_ref || b.id.slice(0, 8).toUpperCase()
+            const curr = b.currency || details.currency || 'AED'
+            const ledger = Array.isArray(details.paymentLedger) ? details.paymentLedger : []
 
-          if (Array.isArray(paidBookings) && paidBookings.length > 0) {
-            paidBookings.forEach((b: any) => {
-              const amount = Number(b.total_price || b.price || 0)
-              if (amount > 0 && (b.payment_status === 'paid' || (b.status === 'confirmed' && b.payment_status !== 'unpaid') || b.status === 'completed')) {
+            if (ledger.length > 0) {
+              ledger.forEach((item: any, idx: number) => {
                 paymentsList.push({
-                  id: `pay-${b.id}`,
-                  created_at: b.created_at,
-                  provider: 'Encrypted Card Vault',
-                  status: 'succeeded',
-                  amount: amount,
-                  currency: b.currency || 'EUR',
+                  id: item.id || `pay-${b.id}-${idx}`,
+                  created_at: item.timestamp || b.created_at,
+                  provider: item.amount < 0 ? 'Account Fare Credit' : 'Encrypted Card Vault',
+                  status: item.status === 'credited' ? 'credited' : 'succeeded',
+                  amount: Number(item.amount || 0),
+                  currency: item.currency || curr,
                   receipt_url: null,
-                  booking_ref: b.booking_ref || b.id.slice(0, 8).toUpperCase()
+                  booking_ref: item.ref || ref,
                 })
-              }
-            })
+              })
+            } else {
+              paymentsList.push({
+                id: `pay-${b.id}`,
+                created_at: b.created_at,
+                provider: 'Encrypted Card Vault',
+                status: 'succeeded',
+                amount,
+                currency: curr,
+                receipt_url: null,
+                booking_ref: ref,
+              })
+            }
           }
-        } catch {
-          // Fallback
-        }
+        })
       }
 
       setPayments(paymentsList)
@@ -823,10 +871,19 @@ export default function BillingPage() {
     const printWin = window.open("", "_blank")
     if (!printWin) return
 
-    const totalNum = Number(inv.total_amount)
-    const subtotal = (totalNum / 1.10).toFixed(2)
-    const vat = (totalNum - Number(subtotal)).toFixed(2)
+    const invCurrency = String(inv.currency || inv.raw_booking?.currency || "AED").toUpperCase()
+    const invTaxPct = Number(inv.raw_booking?.booking_details?.option?.taxRatePct ?? (invCurrency === "AED" ? 5 : 10))
+    const invTaxLabel = String(
+      inv.raw_booking?.booking_details?.option?.taxLabel ||
+        (invCurrency === "AED" ? "UAE VAT (5%)" : `Transport Tax (${invTaxPct}%)`)
+    )
+    const totalNum = Number(inv.total_amount || 0)
+    const origNum = Number(inv.original_amount || totalNum)
+    const subtotalNum = invTaxPct > 0 ? totalNum / (1 + invTaxPct / 100) : totalNum
+    const subtotal = subtotalNum.toFixed(2)
+    const vat = (totalNum - subtotalNum).toFixed(2)
     const total = totalNum.toFixed(2)
+    const fmtCurr = (val: string | number) => `${invCurrency} ${Number(val).toFixed(2)}`
 
     printWin.document.write(`
       <!DOCTYPE html>
@@ -888,10 +945,24 @@ export default function BillingPage() {
               </tr>
             </thead>
             <tbody>
+              ${
+                Math.abs(totalNum - origNum) > 0.01
+                  ? `<tr>
+                      <td>Original Booking Amount</td>
+                      <td>Initial Reservation (#${inv.booking_id || "TRIP"})</td>
+                      <td style="text-align: right; color: #64748b;">${fmtCurr(origNum)}</td>
+                    </tr>
+                    <tr>
+                      <td>Itinerary Amendment (${inv.latest_amendment_ref || "Updated"})</td>
+                      <td>Net Modification Adjustment (No Duplicate Charge)</td>
+                      <td style="text-align: right; font-weight: 700;">${totalNum > origNum ? "+" : "-"}${fmtCurr(Math.abs(totalNum - origNum))}</td>
+                    </tr>`
+                  : ""
+              }
               <tr>
                 <td><strong>${inv.vehicle_type || 'Executive Chauffeur Transfer'}</strong></td>
                 <td>${inv.notes || 'Private Chauffeur Service'}</td>
-                <td style="text-align: right; font-weight: 700;">€${subtotal}</td>
+                <td style="text-align: right; font-weight: 700;">${fmtCurr(subtotal)}</td>
               </tr>
             </tbody>
           </table>
@@ -899,15 +970,15 @@ export default function BillingPage() {
           <div class="totals">
             <div class="totals-row">
               <span>Subtotal (Net):</span>
-              <span>€${subtotal}</span>
+              <span>${fmtCurr(subtotal)}</span>
             </div>
             <div class="totals-row">
-              <span>VAT / IVA (10% Transport):</span>
-              <span>€${vat}</span>
+              <span>${invTaxLabel}:</span>
+              <span>${fmtCurr(vat)}</span>
             </div>
             <div class="totals-row grand">
-              <span>Total:</span>
-              <span>€${total}</span>
+              <span>Revised Total Confirmed:</span>
+              <span>${fmtCurr(total)}</span>
             </div>
           </div>
 
