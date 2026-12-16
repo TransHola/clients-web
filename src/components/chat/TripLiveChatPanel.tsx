@@ -47,65 +47,30 @@ import {
   initBackgroundSoundEngine,
   playBackgroundSound,
 } from '@/lib/background-sound-engine'
+import {
+  type VoipCallData,
+  parseVoipCall,
+  formatCallDuration,
+  dedupeAndEnrichVoipMessages,
+  EnterpriseCallHistoryCard,
+  RealtimeMessageStatusPill,
+} from '@/components/chat/chat-call-and-status'
 
 export type TripChannelMode = 'dispatch' | 'support'
-
-export interface VoipCallData {
-  status: 'completed' | 'missed' | 'declined' | 'unanswered' | 'busy'
-  duration: number
-  direction: 'outgoing' | 'incoming'
-  type?: 'voice' | 'video'
-  reason?: string
-}
-
-export function parseVoipCall(text: string): VoipCallData | null {
-  if (!text) return null
-  const match = text.match(/\[VOIP_CALL\]([\s\S]*?)\[\/VOIP_CALL\]/)
-  if (match && match[1]) {
-    try {
-      return JSON.parse(match[1])
-    } catch {}
-  }
-  if (text.includes('Missed voice call') || text.includes('Missed Voice Call')) {
-    const isDeclined = text.toLowerCase().includes('declined')
-    return {
-      status: isDeclined ? 'declined' : 'missed',
-      duration: 0,
-      direction: 'incoming',
-      type: 'voice',
-      reason: isDeclined ? 'declined' : 'no_answer',
-    }
-  }
-  if (text.includes('Voice call • Completed') || text.includes('Voice Call • Completed') || text.includes('Voice Call (')) {
-    const durMatch = text.match(/\((\d+)m\s*(\d+)s\)/) || text.match(/\((\d+)s\)/)
-    const secs = durMatch
-      ? durMatch[2]
-        ? parseInt(durMatch[1], 10) * 60 + parseInt(durMatch[2], 10)
-        : parseInt(durMatch[1], 10)
-      : 45
-    return { status: 'completed', duration: secs, direction: 'outgoing', type: 'voice' }
-  }
-  return null
-}
-
-export function formatCallDuration(seconds: number): string {
-  if (!seconds || seconds <= 0) return '0 sec'
-  if (seconds < 60) return `${seconds} sec`
-  const mins = Math.floor(seconds / 60)
-  const rem = seconds % 60
-  if (mins < 60) return rem > 0 ? `${mins} min, ${rem} sec` : `${mins} min`
-  const hrs = Math.floor(mins / 60)
-  const remMins = mins % 60
-  return `${hrs} hr, ${remMins} min`
-}
+export { type VoipCallData, parseVoipCall, formatCallDuration }
 
 function renderSnippetText(msg: string, fallback: string) {
   if (!msg) return fallback
   const voip = parseVoipCall(msg)
   if (voip) {
-    return voip.status === 'completed'
-      ? `Voice call (${formatCallDuration(voip.duration)})`
-      : 'Missed voice call'
+    const isAns = (voip.status === 'completed' || voip.status === 'answered') && voip.duration > 0
+    return isAns
+      ? `Voice call • Answered (${formatCallDuration(voip.duration)})`
+      : voip.status === 'declined'
+        ? 'Voice call • Declined'
+        : voip.status === 'no_answer'
+          ? 'Voice call • No answer'
+          : 'Missed voice call'
   }
   const parsedAtt = parseChatAttachment(msg)
   if (parsedAtt.attachment) {
@@ -114,101 +79,6 @@ function renderSnippetText(msg: string, fallback: string) {
       : `📎 ${parsedAtt.attachment.name}`
   }
   return msg
-}
-
-function WhatsAppCallCard({
-  data,
-  timestamp,
-  onCallBack,
-  disabled,
-}: {
-  data: VoipCallData
-  timestamp: string
-  onCallBack: () => void
-  disabled?: boolean
-}) {
-  const isCompleted = data.status === 'completed'
-  const durationText = formatCallDuration(data.duration)
-
-  return (
-    <div className="flex justify-center my-3 w-full animate-in fade-in zoom-in-95 duration-200">
-      <div
-        className={`p-3.5 rounded-2xl border max-w-sm w-full shadow-xs flex items-center justify-between gap-3 ${
-          isCompleted
-            ? 'bg-card border-border/80 text-foreground'
-            : 'bg-rose-50/80 border-rose-200/90 text-rose-950 dark:bg-rose-950/25 dark:border-rose-900/50 dark:text-rose-200'
-        }`}
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-2xs ${
-              isCompleted
-                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30'
-                : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/30'
-            }`}
-          >
-            {isCompleted ? <PhoneCall className="w-4 h-4" /> : <PhoneOff className="w-4 h-4" />}
-          </div>
-
-          <div className="min-w-0">
-            <h4 className="text-xs font-bold truncate">
-              {isCompleted ? 'Voice call' : 'Missed voice call'}
-            </h4>
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground mt-0.5 flex-wrap">
-              <span
-                className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                  isCompleted ? 'text-muted-foreground' : 'text-rose-600 dark:text-rose-400 font-semibold'
-                }`}
-              >
-                {data.direction === 'outgoing' ? (
-                  <ArrowUpRight className="w-3 h-3" />
-                ) : (
-                  <ArrowDownLeft className="w-3 h-3" />
-                )}
-                {data.direction === 'outgoing' ? 'Outgoing' : isCompleted ? 'Incoming' : 'Missed'}
-              </span>
-              <span>•</span>
-              <span className="font-mono text-[10px]">
-                {new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </span>
-              {isCompleted && data.duration > 0 && (
-                <>
-                  <span>•</span>
-                  <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400 font-medium">
-                    {durationText}
-                  </span>
-                </>
-              )}
-              {!isCompleted && (
-                <>
-                  <span>•</span>
-                  <span className="text-[10px] text-rose-600 dark:text-rose-400 font-medium">
-                    {data.reason === 'declined' ? 'Declined' : 'No answer'}
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={onCallBack}
-          disabled={disabled}
-          className={`rounded-xl h-8 px-2.5 text-[11px] font-bold shrink-0 transition-all cursor-pointer ${
-            isCompleted
-              ? 'border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700 text-emerald-600 dark:border-emerald-800 dark:hover:bg-emerald-950/40'
-              : 'border-rose-200 hover:bg-rose-100/70 hover:text-rose-800 text-rose-600 dark:border-rose-800 dark:hover:bg-rose-950/40'
-          }`}
-        >
-          <PhoneCall className="w-3.5 h-3.5 mr-1" />
-          <span>{isCompleted ? 'Call again' : 'Call back'}</span>
-        </Button>
-      </div>
-    </div>
-  )
 }
 
 export interface TripChatMessageItem {
@@ -301,6 +171,12 @@ export function TripLiveChatPanel({
   const [isDraggingFile, setIsDraggingFile] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const composerInputRef = useRef<HTMLInputElement | null>(null)
+  const activeCallIdRef = useRef<string>('')
+  const recordedCallIdsRef = useRef<Set<string>>(new Set())
+  const callCallerMetaRef = useRef<{ portal: string; name: string; role: string } | null>(null)
+  const callCalleeMetaRef = useRef<{ portal: string; name: string; role: string } | null>(null)
+  const messagesRef = useRef<TripChatMessageItem[]>([])
+  messagesRef.current = messages
 
   useEffect(() => {
     initBackgroundSoundEngine()
@@ -617,6 +493,15 @@ export function TripLiveChatPanel({
     [portal, sendOrQueueWs]
   )
 
+  const statusRank = (s?: string | null) => {
+    const v = String(s || '').toLowerCase()
+    if (v === 'viewed' || v === 'read') return 4
+    if (v === 'delivered' || v === 'received') return 3
+    if (v === 'sent') return 2
+    if (v === 'sending' || v === 'pending') return 1
+    return 0
+  }
+
   const persistAndSendMessage = useCallback(
     async (rawText: string, explicitId?: string) => {
       const text = rawText.trim()
@@ -633,10 +518,14 @@ export function TripLiveChatPanel({
         role: currentUser.role,
         message: text,
         isMe: true,
-        status: 'sent',
+        status: 'sending',
         created_at: nowIso,
       }
-      setMessages((prev) => (prev.some((m) => m.id === msgId) ? prev : [...prev, optimistic]))
+      setMessages((prev) =>
+        prev.some((m) => m.id === msgId)
+          ? prev.map((m) => (m.id === msgId ? { ...m, status: 'sending' } : m))
+          : [...prev, optimistic]
+      )
       setChannelSummaries((prev) => ({
         ...prev,
         [activeChannel]: {
@@ -661,49 +550,118 @@ export function TripLiveChatPanel({
         if (res.ok) {
           const json = await res.json()
           if (json?.roomId) setRoomId(json.roomId)
-          if (json?.message) {
-            setMessages((prev) =>
-              prev.map((m) => (m.id === msgId ? { ...m, ...json.message, isMe: true } : m))
-            )
-          }
+          const serverMsg = json?.message
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== msgId) return m
+              const nextSt =
+                statusRank(m.status) > statusRank(serverMsg?.status || 'sent')
+                  ? m.status
+                  : serverMsg?.status || 'sent'
+              return {
+                ...m,
+                ...(serverMsg || {}),
+                isMe: true,
+                status: nextSt,
+              }
+            })
+          )
+        } else {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === msgId ? { ...m, status: 'undelivered' } : m))
+          )
         }
-      } catch {}
+      } catch {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === msgId ? { ...m, status: 'undelivered' } : m))
+        )
+      }
     },
     [bookingId, activeChannel, currentUser.id, currentUser.role, portal, roomId]
   )
 
   const recordVoipCall = useCallback(
-    async (overrideStatus?: 'completed' | 'missed' | 'declined') => {
-      const isAnswered = callConnectedTimeRef.current !== null
-      const duration = isAnswered
-        ? Math.max(1, Math.round((Date.now() - callConnectedTimeRef.current!) / 1000))
-        : 0
+    async (overrideStatus?: 'answered' | 'completed' | 'missed' | 'no_answer' | 'declined') => {
+      const callId =
+        activeCallIdRef.current || `call_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+      if (recordedCallIdsRef.current.has(callId)) return
+      recordedCallIdsRef.current.add(callId)
 
-      const status = overrideStatus || (isAnswered ? 'completed' : 'missed')
+      const nowMs = Date.now()
+      const startedMs = callStartTimeRef.current || nowMs
+      const connectedMs = callConnectedTimeRef.current
+      const isAnswered = connectedMs !== null
+      const duration = isAnswered ? Math.max(1, Math.round((nowMs - connectedMs!) / 1000)) : 0
+      const ringDuration = isAnswered
+        ? Math.max(1, Math.round((connectedMs! - startedMs) / 1000))
+        : Math.max(1, Math.round((nowMs - startedMs) / 1000))
+
       const direction = callDirectionRef.current
-      const reason = status === 'completed' ? undefined : status === 'declined' ? 'declined' : 'no_answer'
+      const resolvedStatus = isAnswered
+        ? 'answered'
+        : overrideStatus === 'declined'
+          ? 'declined'
+          : direction === 'outgoing'
+            ? 'no_answer'
+            : 'missed'
+      const reason =
+        resolvedStatus === 'answered'
+          ? undefined
+          : resolvedStatus === 'declined'
+            ? 'declined'
+            : 'no_answer'
+
+      const peerDefault =
+        activeChannel === 'support'
+          ? { portal: 'superadmin', name: 'TransHola Support', role: '1-on-1 Private Support' }
+          : { portal: 'operator', name: 'Trip Dispatch', role: 'Platform-Mediated Dispatch' }
+
+      const callerMeta =
+        callCallerMetaRef.current ||
+        (direction === 'outgoing'
+          ? { portal, name: currentUser.name, role: currentUser.role }
+          : peerDefault)
+      const calleeMeta =
+        callCalleeMetaRef.current ||
+        (direction === 'outgoing'
+          ? peerDefault
+          : { portal, name: currentUser.name, role: currentUser.role })
 
       callStartTimeRef.current = null
       callConnectedTimeRef.current = null
+      activeCallIdRef.current = ''
 
       const voipPayload: VoipCallData = {
-        status,
+        callId,
+        status: resolvedStatus,
         duration,
+        ringDuration,
         direction,
+        callerPortal: callerMeta.portal,
+        callerName: callerMeta.name,
+        callerRole: callerMeta.role,
+        calleePortal: calleeMeta.portal,
+        calleeName: calleeMeta.name,
+        calleeRole: calleeMeta.role,
+        startedAt: new Date(startedMs).toISOString(),
+        answeredAt: connectedMs ? new Date(connectedMs).toISOString() : null,
+        endedAt: new Date(nowMs).toISOString(),
         type: 'voice',
         reason,
       }
 
       const durText = duration > 0 ? formatCallDuration(duration) : ''
       const plainText =
-        status === 'completed'
-          ? `📞 Voice call • Completed (${durText})`
-          : `📵 Missed voice call • ${reason === 'declined' ? 'Declined' : 'No answer'}`
+        resolvedStatus === 'answered'
+          ? `📞 Voice call • Answered (${durText})`
+          : resolvedStatus === 'declined'
+            ? `📵 Voice call • Declined`
+            : `📵 Voice call • ${resolvedStatus === 'no_answer' ? 'No answer' : 'Missed'}`
 
       const formattedMessage = `[VOIP_CALL]${JSON.stringify(voipPayload)}[/VOIP_CALL] ${plainText}`
       await persistAndSendMessage(formattedMessage)
     },
-    [persistAndSendMessage]
+    [activeChannel, currentUser.name, currentUser.role, persistAndSendMessage, portal]
   )
 
   // Connect to Real-Time Chat & VoIP Engine WebSocket (:4080 / wss://<host>/ws/chat)
@@ -900,13 +858,15 @@ export function TripLiveChatPanel({
               }))
 
               if (!isSelf && ws.readyState === WebSocket.OPEN && incoming.id) {
+                const isTabVisible =
+                  typeof document !== 'undefined' && !document.hidden && document.hasFocus()
                 ws.send(
                   JSON.stringify({
                     type: 'chat:ack',
                     roomId,
                     messageId: incoming.id,
                     messageIds: [incoming.id],
-                    status: 'viewed',
+                    status: isTabVisible ? 'viewed' : 'delivered',
                   })
                 )
               }
@@ -919,12 +879,23 @@ export function TripLiveChatPanel({
                 : data.messageId
                   ? [data.messageId]
                   : []
+              const ackStatus = data.status === 'delivered' ? 'delivered' : 'viewed'
+              const ackTs = data.timestamp || new Date().toISOString()
               setMessages((prev) =>
-                prev.map((m) =>
-                  m.isMe && (ackIds.length === 0 || ackIds.includes(m.id))
-                    ? { ...m, status: 'viewed', viewed_at: data.timestamp || new Date().toISOString() }
-                    : m
-                )
+                prev.map((m) => {
+                  if (!m.isMe) return m
+                  if (ackIds.length > 0 && !ackIds.includes(m.id)) return m
+                  if (ackStatus === 'delivered') {
+                    if (m.status === 'viewed' || Boolean(m.viewed_at)) return m
+                    return { ...m, status: 'delivered', received_at: m.received_at || ackTs }
+                  }
+                  return {
+                    ...m,
+                    status: 'viewed',
+                    received_at: m.received_at || ackTs,
+                    viewed_at: m.viewed_at || ackTs,
+                  }
+                })
               )
             }
 
@@ -948,6 +919,17 @@ export function TripLiveChatPanel({
                 const callRoom = data.roomId || roomId
                 const isCallSupport = String(callRoom).endsWith('-SUPPORT')
                 activeCallRoomIdRef.current = callRoom
+                activeCallIdRef.current = String(data.callId || `call_${Date.now()}`)
+                callCallerMetaRef.current = {
+                  portal: isCallSupport ? 'superadmin' : String(data.fromPortal || 'operator'),
+                  name: isCallSupport ? 'TransHola Support' : 'Trip Dispatch',
+                  role: isCallSupport ? 'Private Concierge Desk' : 'Verified Fleet Dispatch',
+                }
+                callCalleeMetaRef.current = {
+                  portal,
+                  name: currentUser.name,
+                  role: currentUser.role,
+                }
                 pendingIceCandidatesRef.current = []
                 callStartTimeRef.current = Date.now()
                 callConnectedTimeRef.current = null
@@ -1009,7 +991,14 @@ export function TripLiveChatPanel({
             if (data.type === 'call:reject') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
                 if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
-                recordVoipCall('declined')
+                if (data.callId) recordedCallIdsRef.current.add(String(data.callId))
+                if (!data.callRecorded) {
+                  recordVoipCall('declined')
+                } else {
+                  callStartTimeRef.current = null
+                  callConnectedTimeRef.current = null
+                  activeCallIdRef.current = ''
+                }
                 cleanupCall()
                 setCallState('ended')
                 setTimeout(() => setCallState('idle'), 1200)
@@ -1019,7 +1008,14 @@ export function TripLiveChatPanel({
             if (data.type === 'call:end') {
               if (data.fromUserId !== currentUser.id && data.fromPortal !== portal) {
                 if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
-                recordVoipCall()
+                if (data.callId) recordedCallIdsRef.current.add(String(data.callId))
+                if (!data.callRecorded) {
+                  recordVoipCall()
+                } else {
+                  callStartTimeRef.current = null
+                  callConnectedTimeRef.current = null
+                  activeCallIdRef.current = ''
+                }
                 cleanupCall()
                 setCallState('ended')
                 setTimeout(() => setCallState('idle'), 1200)
@@ -1096,15 +1092,35 @@ export function TripLiveChatPanel({
       if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
         reconnectDelay = 1000
         connectSocket()
+      } else if (
+        wsRef.current.readyState === WebSocket.OPEN &&
+        typeof document !== 'undefined' &&
+        !document.hidden
+      ) {
+        const unreadPeerIds = messagesRef.current
+          .filter((m) => !m.isMe && m.status !== 'viewed' && !m.viewed_at)
+          .map((m) => m.id)
+        if (unreadPeerIds.length > 0) {
+          wsRef.current.send(
+            JSON.stringify({
+              type: 'chat:ack',
+              roomId,
+              messageIds: unreadPeerIds,
+              status: 'viewed',
+            })
+          )
+        }
       }
     }
     window.addEventListener('online', handleWake)
     window.addEventListener('focus', handleWake)
+    document.addEventListener('visibilitychange', handleWake)
 
     return () => {
       isDisposed = true
       window.removeEventListener('online', handleWake)
       window.removeEventListener('focus', handleWake)
+      document.removeEventListener('visibilitychange', handleWake)
       if (reconnectTimer) clearTimeout(reconnectTimer)
       if (pingInterval) clearInterval(pingInterval)
       if (wsRef.current) {
@@ -1192,7 +1208,19 @@ export function TripLiveChatPanel({
 
   const handleStartCall = useCallback(async () => {
     if (!roomId || callStateRef.current !== 'idle') return
+    const callId = `call_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    activeCallIdRef.current = callId
     activeCallRoomIdRef.current = roomId
+    callCallerMetaRef.current = {
+      portal,
+      name: currentUser.name,
+      role: currentUser.role,
+    }
+    callCalleeMetaRef.current = {
+      portal: isSupportMode ? 'superadmin' : 'operator',
+      name: headerContactName,
+      role: headerContactRole,
+    }
     pendingIceCandidatesRef.current = []
     callStartTimeRef.current = Date.now()
     callConnectedTimeRef.current = null
@@ -1209,6 +1237,7 @@ export function TripLiveChatPanel({
 
       sendOrQueueWs({
         type: 'call:initiate',
+        callId,
         roomId,
         callerName: `${currentUser.name} (Trip #${tripMeta.bookingRef})`,
         role: currentUser.role,
@@ -1219,9 +1248,11 @@ export function TripLiveChatPanel({
       if (ringTimeoutRef.current) clearTimeout(ringTimeoutRef.current)
       ringTimeoutRef.current = setTimeout(() => {
         if (callStateRef.current === 'outgoing_ringing') {
-          recordVoipCall('missed')
+          recordVoipCall('no_answer')
           sendOrQueueWs({
             type: 'call:end',
+            callId,
+            callRecorded: true,
             roomId,
             fromUserId: currentUser.id,
             fromPortal: portal,
@@ -1231,12 +1262,13 @@ export function TripLiveChatPanel({
         }
       }, 45000)
     } catch {
-      recordVoipCall('missed')
+      recordVoipCall('no_answer')
       cleanupCall()
       setCallState('idle')
     }
   }, [
     roomId,
+    isSupportMode,
     headerContactName,
     headerContactRole,
     tripMeta.bookingRef,
@@ -1283,9 +1315,12 @@ export function TripLiveChatPanel({
 
   const handleRejectCall = () => {
     const targetRoom = activeCallRoomIdRef.current || roomId
+    const callId = activeCallIdRef.current
     recordVoipCall('declined')
     sendOrQueueWs({
       type: 'call:reject',
+      callId,
+      callRecorded: true,
       roomId: targetRoom,
       fromUserId: currentUser.id,
       fromPortal: portal,
@@ -1296,9 +1331,12 @@ export function TripLiveChatPanel({
 
   const handleEndCall = () => {
     const targetRoom = activeCallRoomIdRef.current || roomId
+    const callId = activeCallIdRef.current
     recordVoipCall()
     sendOrQueueWs({
       type: 'call:end',
+      callId,
+      callRecorded: true,
       roomId: targetRoom,
       fromUserId: currentUser.id,
       fromPortal: portal,
@@ -1764,14 +1802,26 @@ export function TripLiveChatPanel({
               </p>
             </div>
           ) : (
-            messages.map((m, idx) => {
+            dedupeAndEnrichVoipMessages(messages, {
+              getText: (item) => item.message,
+              getCreatedAt: (item) => item.created_at,
+              getSender: (item) => item.sender,
+              getRole: (item) => item.role,
+              getSenderPortal: (item) => item.senderPortal,
+              setText: (item, nextText) => ({ ...item, message: nextText }),
+            }).map((m, idx) => {
               const voipData = parseVoipCall(m.message)
               if (voipData) {
                 return (
-                  <WhatsAppCallCard
+                  <EnterpriseCallHistoryCard
                     key={m.id || idx}
                     data={voipData}
                     timestamp={m.created_at}
+                    viewerPortal={portal}
+                    messageSender={m.sender}
+                    messageRole={m.role}
+                    messageSenderPortal={m.senderPortal}
+                    counterpartyFallbackName={headerContactName}
                     onCallBack={handleStartCall}
                     disabled={callState !== 'idle'}
                   />
@@ -1913,25 +1963,12 @@ export function TripLiveChatPanel({
 
                   {isMe && (
                     <div className="flex items-center gap-1 mt-1 text-[10px] text-muted-foreground px-1">
-                      {m.status === 'viewed' || Boolean(m.viewed_at) ? (
-                        <span
-                          className={`flex items-center gap-0.5 font-bold ${
-                            isSupportMode
-                              ? 'text-blue-600 dark:text-blue-400'
-                              : 'text-emerald-600 dark:text-emerald-400'
-                          }`}
-                        >
-                          <CheckCheck className="w-3.5 h-3.5" /> Read
-                        </span>
-                      ) : m.status === 'delivered' || m.status === 'received' ? (
-                        <span className="flex items-center gap-0.5 text-slate-400 dark:text-slate-500 font-medium">
-                          <CheckCheck className="w-3.5 h-3.5" /> Delivered
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-0.5 text-slate-400 dark:text-slate-500 font-medium">
-                          <Check className="w-3.5 h-3.5" /> Sent
-                        </span>
-                      )}
+                      <RealtimeMessageStatusPill
+                        status={m.status}
+                        receivedAt={m.received_at}
+                        viewedAt={m.viewed_at}
+                        onRetry={() => persistAndSendMessage(m.message, m.id)}
+                      />
                     </div>
                   )}
                 </div>

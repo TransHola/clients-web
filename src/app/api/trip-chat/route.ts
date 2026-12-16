@@ -440,9 +440,9 @@ export async function POST(request: NextRequest) {
       role: currentUser.role,
       message: cleanText,
       is_self: false,
-      status: 'delivered',
+      status: 'sent',
       created_at: nowIso,
-      received_at: nowIso,
+      received_at: null,
       metadata: {
         bookingUuid: tripContext.bookingId,
         bookingRef: canonicalBaseRoomId,
@@ -466,9 +466,9 @@ export async function POST(request: NextRequest) {
           role: currentUser.role,
           message: cleanText,
           is_self: false,
-          status: 'delivered',
+          status: 'sent',
           created_at: nowIso,
-          received_at: nowIso,
+          received_at: null,
         },
         { onConflict: 'id' }
       )
@@ -480,35 +480,44 @@ export async function POST(request: NextRequest) {
     // Sub-2ms WebSocket fanout:
     // - `TRN-XXXXXX` fans out to Assigned Fleet Operator + SuperAdmin
     // - `TRN-XXXXXX-SUPPORT` fans out strictly 1-to-1 to SuperAdmin (`watchAll=1`) — isolated from Operator
-    fetch(`${CHAT_ENGINE_URL}/api/chat/send`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: msgId,
-        roomId: activeRoomId,
-        senderId: currentUser.id,
-        senderName: currentUser.name,
-        senderPortal: 'client',
-        role: currentUser.role,
-        text: cleanText,
-        timestamp: nowIso,
-        skipDb: true,
-        metadata: {
-          bookingUuid: tripContext.bookingId,
-          bookingRef: canonicalBaseRoomId,
-          assignedOperatorId: booking?.assigned_operator_id || null,
-          channelKind,
-          privateSupport: channelKind === 'support',
-          clientName: currentUser.name,
-          pickup: tripContext.pickup,
-          dropoff: tripContext.dropoff,
-          country: tripContext.country,
-          countryFlag: tripContext.countryFlag,
-          region: tripContext.region,
-        },
-      }),
-      signal: AbortSignal.timeout(1500),
-    }).catch(() => {})
+    let resolvedDeliveryStatus: 'sent' | 'delivered' = 'sent'
+    try {
+      const fanoutRes = await fetch(`${CHAT_ENGINE_URL}/api/chat/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: msgId,
+          roomId: activeRoomId,
+          senderId: currentUser.id,
+          senderName: currentUser.name,
+          senderPortal: 'client',
+          role: currentUser.role,
+          text: cleanText,
+          timestamp: nowIso,
+          skipDb: true,
+          metadata: {
+            bookingUuid: tripContext.bookingId,
+            bookingRef: canonicalBaseRoomId,
+            assignedOperatorId: booking?.assigned_operator_id || null,
+            channelKind,
+            privateSupport: channelKind === 'support',
+            clientName: currentUser.name,
+            pickup: tripContext.pickup,
+            dropoff: tripContext.dropoff,
+            country: tripContext.country,
+            countryFlag: tripContext.countryFlag,
+            region: tripContext.region,
+          },
+        }),
+        signal: AbortSignal.timeout(1500),
+      })
+      if (fanoutRes.ok) {
+        const fanoutJson = await fanoutRes.json().catch(() => null)
+        if (fanoutJson?.delivered || fanoutJson?.message?.status === 'delivered') {
+          resolvedDeliveryStatus = 'delivered'
+        }
+      }
+    } catch {}
 
     // Forward natural-language passenger reply to SuperAdmin Multi-Agent Supervisor for instant pickup confirmation / escalation
     if (!cleanText.includes('[VOIP_CALL]')) {
@@ -540,9 +549,9 @@ export async function POST(request: NextRequest) {
         role: currentUser.role,
         message: cleanText,
         isMe: true,
-        status: 'delivered',
+        status: resolvedDeliveryStatus,
         created_at: nowIso,
-        received_at: nowIso,
+        received_at: resolvedDeliveryStatus === 'delivered' ? nowIso : null,
       },
     })
   } catch (err: any) {
