@@ -240,6 +240,8 @@ export interface AirlineBoardingPassProps {
   distanceText?: string
   durationText?: string
   totalPrice?: number
+  vehicleCost?: number
+  additionalServices?: Array<{ label: string; grossAmount: number; quantity?: number }>
   currency?: string
   issuedDate?: string
   onViewTrip?: () => void
@@ -264,6 +266,8 @@ export function AirlineBoardingPass({
   distanceText,
   durationText,
   totalPrice,
+  vehicleCost,
+  additionalServices = [],
   currency = "AED",
   issuedDate,
   onViewTrip,
@@ -299,6 +303,22 @@ export function AirlineBoardingPass({
     typeof totalPrice === "number" && totalPrice > 0
       ? `${currency} ${totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
       : "CONFIRMED"
+
+  const validAdditionalServices = (additionalServices || []).filter(
+    (s) => s && typeof s.grossAmount === "number" && s.grossAmount > 0
+  )
+  const resolvedVehicleCost =
+    typeof vehicleCost === "number" && vehicleCost > 0
+      ? vehicleCost
+      : typeof totalPrice === "number" && totalPrice > 0 && validAdditionalServices.length > 0
+        ? Math.max(
+            0,
+            +(
+              totalPrice -
+              validAdditionalServices.reduce((acc, item) => acc + Number(item.grossAmount || 0), 0)
+            ).toFixed(2)
+          )
+        : undefined
 
   const validStops = (stops || []).filter((s) => Boolean(s?.name || s?.address))
 
@@ -587,6 +607,45 @@ export function AirlineBoardingPass({
                 </span>
               </div>
             </div>
+
+            {/* Itemized Fare Summary Strip when Additional Services (e.g. Meet & Greet) are included */}
+            {validAdditionalServices.length > 0 && typeof totalPrice === "number" && totalPrice > 0 && (
+              <div className="mt-5 pt-4 border-t border-dashed border-slate-200">
+                <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-4 py-3 space-y-1.5">
+                  <div className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-400">
+                    Itemized Fare Summary
+                  </div>
+                  {typeof resolvedVehicleCost === "number" && (
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                      <span>Vehicle Cost ({fleetLabel})</span>
+                      <span className="font-extrabold text-slate-900">
+                        {currency}{" "}
+                        {resolvedVehicleCost.toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                    </div>
+                  )}
+                  {validAdditionalServices.map((svc, idx) => (
+                    <div key={idx} className="flex items-center justify-between text-xs font-bold text-sky-700">
+                      <span>{svc.label}</span>
+                      <span className="font-extrabold">
+                        + {currency}{" "}
+                        {Number(svc.grossAmount).toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                    </div>
+                  ))}
+                  <div className="flex items-center justify-between text-xs font-black text-slate-950 pt-1.5 border-t border-slate-200">
+                    <span>Total Booking Fare</span>
+                    <span className="text-emerald-700">{formattedFare}</span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* RIGHT / BOTTOM: Perforated Boarding Pass Stub with QR & Barcode */}

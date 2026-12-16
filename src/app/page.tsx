@@ -225,7 +225,13 @@ export default function Home() {
         {/* RIGHT BLOCK — Vehicle Details */}
         {selectedQuote && (
           <div className="flex-none hidden lg:flex flex-col w-[380px] xl:w-[420px] bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-sm rounded-2xl md:rounded-3xl z-20 transition-all duration-500 ease-[cubic-bezier(0.2,0.8,0.2,1)] overflow-hidden animate-in slide-in-from-right-8 fade-in">
-            <VehicleDetailsPanel option={selectedQuote} />
+            <VehicleDetailsPanel
+              option={selectedQuote}
+              amenities={selectedQuote?.bookingDetails?.selectedAmenities || selectedQuote?.selectedAmenities || []}
+              adaRequired={Boolean(selectedQuote?.bookingDetails?.adaRequired)}
+              adaVehicleCount={Number(selectedQuote?.bookingDetails?.adaVehicleCount || 1)}
+              onAmenitiesChange={selectedQuote?.onAmenitiesChange}
+            />
           </div>
         )}
       </div>

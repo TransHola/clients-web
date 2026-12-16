@@ -1,6 +1,7 @@
 "use client"
 import { LiveMapWrapper } from "@/components/map/live-map-wrapper"
 import { resolveBookingLifecycleState } from "@/lib/schedule-utils"
+import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { useState, useRef } from "react"
 import { Button } from "@/components/ui/button"
@@ -535,8 +536,32 @@ export default function BookingDetailsProfile() {
             })(),
             status: data.status,
             customerName: details.contact?.firstName ? `${details.contact.firstName} ${details.contact.lastName || ''}`.trim() : fallbackName,
-            price: data.price || 0,
-            currency: details.currency || (data.currency || (resolvedCountryCode === 'AE' ? 'AED' : 'EUR')),
+            ...(() => {
+               const resolvedCurr = details.currency || (data.currency || (resolvedCountryCode === 'AE' ? 'AED' : 'EUR'));
+               const bd = computeOptionPricingBreakdown(
+                  details.option || {
+                     price: Number(data.total_price ?? data.price ?? 0),
+                     vehicleBasePrice: details.vehicleBasePrice ?? details.pricingBreakdown?.vehicleGrossCost,
+                  },
+                  details.selectedAmenities || data.amenities || [],
+                  {
+                     countryCode: resolvedCountryCode,
+                     currency: resolvedCurr,
+                     daysCount: Array.isArray(details.multiDayStore) ? details.multiDayStore.length : 1,
+                  }
+               );
+               const rawDbPrice = Number(data.total_price ?? data.price ?? 0);
+               const effPrice =
+                  bd.additionalServices.length > 0 && bd.finalGrossTotal > rawDbPrice
+                     ? bd.finalGrossTotal
+                     : rawDbPrice || bd.finalGrossTotal;
+               return {
+                  price: effPrice,
+                  vehicleCost: bd.vehicleGrossCost,
+                  additionalServices: bd.additionalServices,
+                  currency: resolvedCurr,
+               };
+            })(),
             currencySymbol: details.currencySymbol || details.option?.currencySymbol || (details.currency === 'EUR' ? '€' : details.currency === 'AED' ? 'AED ' : '$'),
             countryCode: resolvedCountryCode,
             countryName: resolvedCountryName,
@@ -876,6 +901,24 @@ export default function BookingDetailsProfile() {
                                  {isCancelledTrip ? "Cancelled" : isCompletedTrip ? "Completed • Paid" : isMissedOrNoShow ? "Schedule Elapsed" : "Paid in Full"}
                               </span>
                            </div>
+                           {Array.isArray(booking.additionalServices) && booking.additionalServices.length > 0 && (
+                              <div className="mt-1 flex flex-wrap items-center lg:justify-end gap-1.5 text-[11px] font-bold text-muted-foreground">
+                                 <span>
+                                    Vehicle:{" "}
+                                    <strong className="text-foreground">
+                                       {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(Number(booking.vehicleCost || 0))}
+                                    </strong>
+                                 </span>
+                                 {booking.additionalServices.map((svc: any, sIdx: number) => (
+                                    <span key={sIdx} className="text-blue-600 dark:text-blue-400">
+                                       + {svc.label}:{" "}
+                                       <strong>
+                                          {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(Number(svc.grossAmount || 0))}
+                                       </strong>
+                                    </span>
+                                 ))}
+                              </div>
+                           )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">

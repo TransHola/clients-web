@@ -14,8 +14,16 @@ import {
   Clock,
   Route,
   Briefcase,
+  Sparkles,
+  UserCheck,
+  X,
 } from "lucide-react"
 import { resolveFleetImageUrl } from "./quotation-panel"
+import {
+  computeOptionPricingBreakdown,
+  getMarketExtraTariff,
+  isAirportLocationText,
+} from "@/lib/additional-services-pricing"
 
 function resolveCleanCurrency(option: any): string {
   const code = String(option?.currency || '').trim().toUpperCase()
@@ -309,7 +317,15 @@ function buildVehicleBreakdown(v: any, idx: number, allVehicles: any[], option: 
   const weightSum = weights.reduce((a: number, b: number) => a + b, 0) || 1
   const share = (weights[idx] || 1) / weightSum
 
-  const optionGross = Math.max(1, Number(option.price || 0))
+  const optionGross = Math.max(
+    1,
+    Number(
+      option.vehicleBasePrice ??
+        option.pricingBreakdown?.vehicleGrossCost ??
+        option.price ??
+        0
+    )
+  )
   const grossTotal =
     v.price !== undefined
       ? Number(v.price)
@@ -372,11 +388,13 @@ export function VehicleDetailsPanel({
   amenities = [],
   adaRequired = false,
   adaVehicleCount = 1,
+  onAmenitiesChange,
 }: {
   option: any
   amenities?: string[]
   adaRequired?: boolean
   adaVehicleCount?: number
+  onAmenitiesChange?: (updater: string[] | ((prev: string[]) => string[])) => void
 }) {
   const [expandedVehicles, setExpandedVehicles] = useState<Record<number, boolean>>({ 0: true, 1: true, 2: true })
 
@@ -387,6 +405,86 @@ export function VehicleDetailsPanel({
   if (!option) return null
 
   const curr = resolveCleanCurrency(option)
+  const effectiveAmenities: string[] =
+    Array.isArray(amenities) && amenities.length > 0
+      ? amenities
+      : Array.isArray(option?.selectedAmenities)
+        ? option.selectedAmenities
+        : Array.isArray(option?.bookingDetails?.selectedAmenities)
+          ? option.bookingDetails.selectedAmenities
+          : []
+
+  const countryCode = String(
+    option?.countryCode ||
+      option?.bookingDetails?.countryCode ||
+      option?.bookingDetails?.pickup?.countryCode ||
+      'AE'
+  ).toUpperCase()
+  const daysCount = Math.max(
+    1,
+    Number(option?.daysCount || option?.bookingDetails?.multiDayStore?.length || 1)
+  )
+
+  const pricing = computeOptionPricingBreakdown(option, effectiveAmenities, {
+    countryCode,
+    currency: option?.currency || curr,
+    daysCount,
+  })
+  const extraTariff = getMarketExtraTariff(option?.currency || curr, countryCode)
+  const isAirportTrip =
+    isAirportLocationText(option?.bookingDetails?.pickup) ||
+    isAirportLocationText(option?.bookingDetails?.dropoff)
+
+  const meetGreetEntry = effectiveAmenities.find((a) =>
+    String(a || '').toLowerCase().startsWith('meet & greet') ||
+    String(a || '').toLowerCase().startsWith('meet and greet')
+  )
+  const isMeetGreetEnabled = Boolean(meetGreetEntry)
+  const meetGreetCount = meetGreetEntry
+    ? Math.max(1, parseInt(String(meetGreetEntry).split(/\bx\s*/i)[1] || '1', 10) || 1)
+    : 1
+
+  const handleToggleMeetGreet = () => {
+    if (!onAmenitiesChange) return
+    onAmenitiesChange((prev) => {
+      const list = Array.isArray(prev) ? prev : effectiveAmenities
+      const has = list.some(
+        (a) =>
+          String(a || '').toLowerCase().startsWith('meet & greet') ||
+          String(a || '').toLowerCase().startsWith('meet and greet')
+      )
+      if (has) {
+        return list.filter(
+          (a) =>
+            !String(a || '').toLowerCase().startsWith('meet & greet') &&
+            !String(a || '').toLowerCase().startsWith('meet and greet')
+        )
+      }
+      return [...list, 'Meet & Greet Service x1']
+    })
+  }
+
+  const handleStepMeetGreetCount = (nextCount: number) => {
+    if (!onAmenitiesChange) return
+    const clamped = Math.max(1, Math.min(20, nextCount))
+    onAmenitiesChange((prev) => {
+      const list = Array.isArray(prev) ? prev : effectiveAmenities
+      const filtered = list.filter(
+        (a) =>
+          !String(a || '').toLowerCase().startsWith('meet & greet') &&
+          !String(a || '').toLowerCase().startsWith('meet and greet')
+      )
+      return [...filtered, `Meet & Greet Service x${clamped}`]
+    })
+  }
+
+  const handleRemoveChargeableExtra = (rawAmenity: string) => {
+    if (!onAmenitiesChange) return
+    onAmenitiesChange((prev) => {
+      const list = Array.isArray(prev) ? prev : effectiveAmenities
+      return list.filter((a) => a !== rawAmenity)
+    })
+  }
 
   const rawVehicles: any[] =
     Array.isArray(option.vehicles) && option.vehicles.length > 0
@@ -398,14 +496,15 @@ export function VehicleDetailsPanel({
     meta: buildVehicleBreakdown(v, idx, rawVehicles, option, curr),
   }))
 
-  const totalGrossPrice = Number(option.price || computedVehicles.reduce((s, item) => s + item.meta.grossTotal, 0))
-  const totalTaxAmount =
-    option.taxAmount !== undefined
-      ? Number(option.taxAmount)
-      : +computedVehicles.reduce((s, item) => s + item.meta.taxAmount, 0).toFixed(2)
-  const totalNetSubtotal = +(totalGrossPrice - totalTaxAmount).toFixed(2)
-  const primaryTaxLabel = computedVehicles[0]?.meta.taxLabel || 'VAT / Transport Tax'
+  const vehicleGrossPrice = pricing.vehicleGrossCost
+  const additionalGrossTotal = pricing.additionalServicesGrossTotal
+  const totalGrossPrice = pricing.finalGrossTotal
+  const totalTaxAmount = pricing.combinedTaxAmount
+  const totalNetSubtotal = pricing.combinedNetSubtotal
+  const primaryTaxLabel = computedVehicles[0]?.meta.taxLabel || pricing.taxLabel || 'VAT / Transport Tax'
   const isMultiTypeFleet = computedVehicles.length > 1
+  const otherChargeableLines = pricing.additionalServices.filter((l) => l.code !== 'meet_and_greet')
+  const complimentaryAmenities = pricing.complimentaryAmenities
 
   const toggleVehicleDropdown = (idx: number) => {
     setExpandedVehicles((prev) => ({
@@ -537,7 +636,7 @@ export function VehicleDetailsPanel({
 
                   <div style={{ textAlign: 'right', flexShrink: 0 }}>
                     <p style={{ fontSize: '10px', fontWeight: 800, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: '0.05em', margin: '0 0 2px' }}>
-                      {isMultiTypeFleet ? 'Vehicle Total' : 'Total incl. Tax'}
+                      Vehicle Cost
                     </p>
                     <p style={{ fontSize: '15px', fontWeight: 900, color: '#0f172a', margin: 0, whiteSpace: 'nowrap' }}>
                       {formatMoney(curr, meta.grossTotal)}
@@ -693,19 +792,229 @@ export function VehicleDetailsPanel({
           })}
         </div>
 
-        {/* Requested Amenities */}
-        {amenities.length > 0 && (
+        {/* Additional Services (Meet & Greet + Chargeable Extras) */}
+        {(Boolean(onAmenitiesChange) || pricing.additionalServices.length > 0) && (
+          <div style={{ marginBottom: '20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+              <h5 style={{ fontSize: '11px', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.06em', color: '#334155', margin: 0, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Sparkles size={13} color="#2563eb" />
+                <span>Additional Services</span>
+              </h5>
+              {isAirportTrip && !isMeetGreetEnabled && (
+                <span style={{ fontSize: '10px', fontWeight: 800, color: '#1d4ed8', background: '#eff6ff', border: '1px solid #bfdbfe', padding: '2px 7px', borderRadius: '999px' }}>
+                  Airport Transfer Option
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+              {/* Interactive or Read-Only Meet & Greet Service Card */}
+              {(Boolean(onAmenitiesChange) || isMeetGreetEnabled) && (
+                <div
+                  style={{
+                    borderRadius: '13px',
+                    border: isMeetGreetEnabled ? '1.5px solid #2563eb' : '1.5px solid #e2e8f0',
+                    background: isMeetGreetEnabled ? 'linear-gradient(180deg, #eff6ff 0%, #ffffff 80%)' : '#ffffff',
+                    padding: '12px 13px',
+                    transition: 'all 0.18s ease',
+                  }}
+                >
+                  <div
+                    onClick={onAmenitiesChange ? handleToggleMeetGreet : undefined}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      cursor: onAmenitiesChange ? 'pointer' : 'default',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          width: '34px',
+                          height: '34px',
+                          borderRadius: '9px',
+                          background: isMeetGreetEnabled ? '#2563eb' : '#f1f5f9',
+                          color: isMeetGreetEnabled ? '#ffffff' : '#475569',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <UserCheck size={16} />
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <p style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0 }}>
+                          Meet &amp; Greet Service
+                        </p>
+                        <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0', lineHeight: 1.35 }}>
+                          Terminal/lobby arrival greeter with nameboard &amp; escort
+                        </p>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '9px', flexShrink: 0 }}>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ fontSize: '12.5px', fontWeight: 900, color: isMeetGreetEnabled ? '#1d4ed8' : '#0f172a', display: 'block', whiteSpace: 'nowrap' }}>
+                          + {formatMoney(curr, extraTariff.meetAndGreetPerGreeter * (isMeetGreetEnabled ? meetGreetCount : 1))}
+                        </span>
+                        <span style={{ fontSize: '10px', fontWeight: 600, color: '#64748b' }}>
+                          {isMeetGreetEnabled && meetGreetCount > 1
+                            ? `${meetGreetCount} greeters`
+                            : 'per greeter'}
+                        </span>
+                      </div>
+                      {onAmenitiesChange && (
+                        <div
+                          style={{
+                            width: '38px',
+                            height: '22px',
+                            borderRadius: '999px',
+                            background: isMeetGreetEnabled ? '#2563eb' : '#cbd5e1',
+                            position: 'relative',
+                            transition: 'background 0.18s ease',
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: '18px',
+                              height: '18px',
+                              borderRadius: '50%',
+                              background: '#ffffff',
+                              position: 'absolute',
+                              top: '2px',
+                              left: isMeetGreetEnabled ? '18px' : '2px',
+                              transition: 'left 0.18s ease',
+                              boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {isMeetGreetEnabled && onAmenitiesChange && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        marginTop: '10px',
+                        paddingTop: '10px',
+                        borderTop: '1px solid #dbeafe',
+                      }}
+                    >
+                      <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#334155' }}>
+                        Number of greeters ({formatMoney(curr, extraTariff.meetAndGreetPerGreeter)} each)
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+                        <button
+                          type="button"
+                          onClick={() => handleStepMeetGreetCount(meetGreetCount - 1)}
+                          style={{
+                            width: '26px',
+                            height: '26px',
+                            borderRadius: '7px',
+                            border: '1px solid #bfdbfe',
+                            background: '#ffffff',
+                            color: '#1e3a8a',
+                            fontWeight: 900,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          &minus;
+                        </button>
+                        <span style={{ fontSize: '13px', fontWeight: 900, color: '#0f172a', minWidth: '20px', textAlign: 'center' }}>
+                          {meetGreetCount}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleStepMeetGreetCount(meetGreetCount + 1)}
+                          style={{
+                            width: '26px',
+                            height: '26px',
+                            borderRadius: '7px',
+                            border: '1px solid #bfdbfe',
+                            background: '#ffffff',
+                            color: '#1e3a8a',
+                            fontWeight: 900,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Other Selected Chargeable Additional Services (Coordinators / Branding) */}
+              {otherChargeableLines.map((line) => (
+                <div
+                  key={line.rawAmenity}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    background: '#eff6ff',
+                    border: '1.5px solid #bfdbfe',
+                    borderRadius: '12px',
+                    padding: '10px 12px',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <p style={{ fontSize: '12.5px', fontWeight: 800, color: '#0f172a', margin: 0 }}>{line.label}</p>
+                    <p style={{ fontSize: '10.5px', color: '#475569', margin: '2px 0 0' }}>{line.sublabel}</p>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                    <span style={{ fontSize: '12.5px', fontWeight: 900, color: '#1d4ed8', whiteSpace: 'nowrap' }}>
+                      + {formatMoney(curr, line.grossAmount)}
+                    </span>
+                    {onAmenitiesChange && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveChargeableExtra(line.rawAmenity)}
+                        title="Remove additional service"
+                        style={{
+                          width: '22px',
+                          height: '22px',
+                          borderRadius: '50%',
+                          border: '1px solid #bfdbfe',
+                          background: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                          color: '#64748b',
+                        }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Complimentary Requested Onboard Amenities */}
+        {complimentaryAmenities.length > 0 && (
           <div style={{ marginBottom: '20px', paddingTop: '0' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
               <h5 style={{ fontSize: '11px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#0ea5e9', margin: 0 }}>
-                Requested Amenities
+                Requested Onboard Amenities
               </h5>
             </div>
             <p style={{ fontSize: '10px', color: '#64748b', margin: '0 0 12px', padding: '8px 10px', background: '#f8fafc', borderRadius: '6px', borderLeft: '3px solid #3b82f6', lineHeight: 1.5 }}>
               <strong>Operational Policy:</strong> We only guarantee the vehicle itself and passenger capacity. The only specific requirement guaranteed at reservation is ADA accessibility (where applicable). Other onboard amenities are optional and depend on operating company fleet availability.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {amenities.map((am) => {
+              {complimentaryAmenities.map((am) => {
                 const isWater = am.includes('Water')
                 const isBaby = am.includes('Seat')
                 const isVIP = am.includes('VIP')
@@ -741,23 +1050,40 @@ export function VehicleDetailsPanel({
         )}
       </div>
 
-      {/* Pinned Static Footer containing Totals and Action Buttons */}
+      {/* Pinned Static Footer containing Itemized Vehicle Cost + Additional Services + Final Total */}
       <div style={{ flexShrink: 0, background: '#f8fafc', borderTop: '1px solid #e2e8f0', boxShadow: '0 -4px 16px rgba(0,0,0,0.02)', position: 'relative', zIndex: 40 }}>
         <div style={{ padding: '16px 20px 20px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', color: '#475569', marginBottom: '6px' }}>
-            <span>Subtotal</span>
-            <span style={{ fontWeight: 700, color: '#1e293b' }}>{formatMoney(curr, totalNetSubtotal)}</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', color: '#334155', marginBottom: '6px' }}>
+            <span style={{ fontWeight: 600 }}>Vehicle Cost</span>
+            <span style={{ fontWeight: 800, color: '#0f172a' }}>{formatMoney(curr, vehicleGrossPrice)}</span>
           </div>
+          {pricing.additionalServices.map((svc) => (
+            <div
+              key={svc.rawAmenity}
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                fontSize: '12.5px',
+                color: '#1d4ed8',
+                marginBottom: '6px',
+              }}
+            >
+              <span style={{ fontWeight: 700 }}>{svc.label}</span>
+              <span style={{ fontWeight: 800 }}>+ {formatMoney(curr, svc.grossAmount)}</span>
+            </div>
+          ))}
           {totalTaxAmount > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', color: '#475569', marginBottom: '6px' }}>
-              <span>{primaryTaxLabel}</span>
-              <span style={{ fontWeight: 700, color: '#1e293b' }}>{formatMoney(curr, totalTaxAmount)}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: '#64748b', marginTop: '4px', marginBottom: '4px' }}>
+              <span>Includes {primaryTaxLabel} (Net {formatMoney(curr, totalNetSubtotal)})</span>
+              <span style={{ fontWeight: 600 }}>{formatMoney(curr, totalTaxAmount)}</span>
             </div>
           )}
           <div style={{ borderTop: '1px dashed #cbd5e1', margin: '10px 0' }} />
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: '16px', color: '#0f172a', fontWeight: 900, marginBottom: '16px' }}>
-            <span>Total</span>
-            <span style={{ fontSize: '18px', letterSpacing: '-0.02em' }}>{formatMoney(curr, totalGrossPrice)}</span>
+            <span>Booking Total</span>
+            <span style={{ fontSize: '18px', letterSpacing: '-0.02em', color: additionalGrossTotal > 0 ? '#0f172a' : '#0f172a' }}>
+              {formatMoney(curr, totalGrossPrice)}
+            </span>
           </div>
 
           {/* Portal Target for Booking Buttons */}

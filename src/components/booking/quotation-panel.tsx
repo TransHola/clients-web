@@ -3,8 +3,15 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 import {
-  Users, Briefcase, Zap, ShieldCheck, CheckCircle2, ChevronDown, ChevronRight, Droplets, Wifi, Coffee, Baby, MapPin, Grid, Info, Clock, RefreshCw, BookmarkPlus, CreditCard, ArrowLeft, XCircle, Download, ArrowRight, Eye, X, AlertTriangle
+  Users, Briefcase, Zap, ShieldCheck, CheckCircle2, ChevronDown, ChevronRight, Droplets, Wifi, Coffee, Baby, MapPin, Grid, Info, Clock, RefreshCw, BookmarkPlus, CreditCard, ArrowLeft, XCircle, Download, ArrowRight, Eye, X, AlertTriangle, UserCheck
 } from "lucide-react"
+import {
+  applyAdditionalServicesToOption,
+  computeOptionPricingBreakdown,
+  formatCurrencyAmount,
+  getMarketExtraTariff,
+  isAirportLocationText,
+} from "@/lib/additional-services-pricing"
 import { createPortal } from "react-dom"
 import { ReceiptModal } from "./receipt-modal"
 import { CancellationModal } from "./cancellation-modal"
@@ -135,7 +142,10 @@ function dispatchAirlineQuotationEmailClient(params: {
         seats: params.option.totalSeats || params.passengers || 14,
         bags: params.option.totalLuggage || params.passengers || 14,
         price: Number(params.option.price || 0),
-        baseCharterFare: params.option.baseCharterFare,
+        vehicleBasePrice: params.option.vehicleBasePrice,
+        additionalServices: params.option.additionalServices || [],
+        additionalServicesCost: params.option.additionalServicesCost || 0,
+        baseCharterFare: params.option.baseCharterFare ?? params.option.vehicleBaseSubtotal,
         deadheadCost: params.option.deadheadCost,
         allowancesCost: params.option.allowancesCost,
         subtotal: params.option.subtotal,
@@ -270,7 +280,10 @@ function dispatchAirlineBookingEmailClient(params: {
       totalSeats: Number(params.option?.totalSeats || bd.passengers || 14),
       totalLuggage: Number(params.option?.totalLuggage || bd.passengers || 14),
       totalPrice: Number(params.option?.price || 0),
-      baseCharterFare: params.option?.baseCharterFare,
+      vehicleBasePrice: params.option?.vehicleBasePrice,
+      additionalServices: params.option?.additionalServices || bd.pricingBreakdown?.additionalServices || [],
+      additionalServicesCost: params.option?.additionalServicesCost ?? bd.pricingBreakdown?.additionalServicesGrossTotal ?? 0,
+      baseCharterFare: params.option?.baseCharterFare ?? params.option?.vehicleBaseSubtotal,
       deadheadCost: params.option?.deadheadCost,
       allowancesCost: params.option?.allowancesCost,
       subtotal: params.option?.subtotal,
@@ -617,8 +630,8 @@ function useCountdown(expiresAt: Date) {
 }
 
 
-export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers = 1, routeDistanceKm = 40, tripType = "one-way", pickupLabel = "Pickup", dropoffLabel = "Dropoff", bookingDetails, expirationHours = 18 }: {
-  onBack: () => void; onSelect: (id?: string) => void; onSelectionChange?: (option: any | null) => void; passengers?: number; routeDistanceKm?: number; tripType?: string; pickupLabel?: string; dropoffLabel?: string; bookingDetails?: any; expirationHours?: number;
+export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitiesChange, passengers = 1, routeDistanceKm = 40, tripType = "one-way", pickupLabel = "Pickup", dropoffLabel = "Dropoff", bookingDetails, expirationHours = 18 }: {
+  onBack: () => void; onSelect: (id?: string) => void; onSelectionChange?: (option: any | null) => void; onAmenitiesChange?: (updater: string[] | ((prev: string[]) => string[])) => void; passengers?: number; routeDistanceKm?: number; tripType?: string; pickupLabel?: string; dropoffLabel?: string; bookingDetails?: any; expirationHours?: number;
 }) {
   const router = useRouter();
   const [user, setUser] = React.useState<any>(null);
@@ -1062,6 +1075,112 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
     bookingDetails?.shuttleVehicles, bookingDetails?.effectiveTotalHours, liveConfigRevision]);
 
   const [selected, setSelected] = React.useState<VehicleOption | null>(null)
+  const [localAmenities, setLocalAmenities] = React.useState<string[]>(() =>
+    Array.isArray(bookingDetails?.selectedAmenities) ? bookingDetails.selectedAmenities : []
+  )
+  const externalAmenitiesKey = Array.isArray(bookingDetails?.selectedAmenities)
+    ? bookingDetails.selectedAmenities.join("|")
+    : ""
+
+  React.useEffect(() => {
+    setLocalAmenities(Array.isArray(bookingDetails?.selectedAmenities) ? bookingDetails.selectedAmenities : [])
+  }, [externalAmenitiesKey])
+
+  const activeAmenities = localAmenities
+
+  const handleUpdateAmenities = React.useCallback(
+    (updater: string[] | ((prev: string[]) => string[])) => {
+      setLocalAmenities((prev) => {
+        const next = typeof updater === "function" ? updater(prev) : updater
+        if (onAmenitiesChange) {
+          onAmenitiesChange(next)
+        }
+        return next
+      })
+    },
+    [onAmenitiesChange]
+  )
+
+  const resolvedCountryForPricing = String(
+    bookingDetails?.countryCode || bookingDetails?.pickup?.countryCode || "AE"
+  ).toUpperCase()
+  const resolvedDaysCount =
+    tripType === "multi-day" ? Math.max(1, bookingDetails?.multiDayStore?.length || 1) : 1
+
+  const effectiveSelected = React.useMemo(() => {
+    if (!selected) return null
+    return applyAdditionalServicesToOption(selected, activeAmenities, {
+      countryCode: resolvedCountryForPricing,
+      currency,
+      daysCount: resolvedDaysCount,
+    })
+  }, [selected, activeAmenities, resolvedCountryForPricing, currency, resolvedDaysCount])
+
+  const effectiveBookingDetails = React.useMemo(
+    () => ({
+      ...bookingDetails,
+      selectedAmenities: activeAmenities,
+      pricingBreakdown: effectiveSelected?.pricingBreakdown,
+      additionalServices: effectiveSelected?.additionalServices || [],
+      additionalServicesCost: effectiveSelected?.additionalServicesCost || 0,
+      vehicleBasePrice: effectiveSelected?.vehicleBasePrice,
+    }),
+    [bookingDetails, activeAmenities, effectiveSelected]
+  )
+
+  const extraTariff = React.useMemo(
+    () => getMarketExtraTariff(currency, resolvedCountryForPricing),
+    [currency, resolvedCountryForPricing]
+  )
+  const isAirportTransfer = React.useMemo(
+    () =>
+      isAirportLocationText(bookingDetails?.pickup || pickupLabel) ||
+      isAirportLocationText(bookingDetails?.dropoff || dropoffLabel),
+    [bookingDetails?.pickup, bookingDetails?.dropoff, pickupLabel, dropoffLabel]
+  )
+  const meetGreetEntry = activeAmenities.find(
+    (a) =>
+      String(a || "").toLowerCase().startsWith("meet & greet") ||
+      String(a || "").toLowerCase().startsWith("meet and greet")
+  )
+  const isMeetGreetSelected = Boolean(meetGreetEntry)
+  const meetGreetCount = meetGreetEntry
+    ? Math.max(1, parseInt(String(meetGreetEntry).split(/\bx\s*/i)[1] || "1", 10) || 1)
+    : 1
+
+  const toggleMeetGreetInline = React.useCallback(() => {
+    handleUpdateAmenities((prev) => {
+      const has = prev.some(
+        (a) =>
+          String(a || "").toLowerCase().startsWith("meet & greet") ||
+          String(a || "").toLowerCase().startsWith("meet and greet")
+      )
+      if (has) {
+        return prev.filter(
+          (a) =>
+            !String(a || "").toLowerCase().startsWith("meet & greet") &&
+            !String(a || "").toLowerCase().startsWith("meet and greet")
+        )
+      }
+      return [...prev, "Meet & Greet Service x1"]
+    })
+  }, [handleUpdateAmenities])
+
+  const stepMeetGreetInline = React.useCallback(
+    (nextCount: number) => {
+      const clamped = Math.max(1, Math.min(20, nextCount))
+      handleUpdateAmenities((prev) => {
+        const filtered = prev.filter(
+          (a) =>
+            !String(a || "").toLowerCase().startsWith("meet & greet") &&
+            !String(a || "").toLowerCase().startsWith("meet and greet")
+        )
+        return [...filtered, `Meet & Greet Service x${clamped}`]
+      })
+    },
+    [handleUpdateAmenities]
+  )
+
   const [step, setStep] = React.useState<"select" | "payment" | "confirmed">("select")
   const [bookingId, setBookingId] = React.useState<string | undefined>(undefined)
   const [savedAsQuote, setSavedAsQuote] = React.useState(false)
@@ -1113,7 +1232,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
   const [quoteSaveError, setQuoteSaveError] = React.useState<string | null>(null);
 
   const handleSaveQuote = async () => {
-    if (!selected) return;
+    if (!effectiveSelected) return;
     setIsSavingQuote(true);
     setQuoteSaveError(null);
     try {
@@ -1127,7 +1246,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
 
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
-        "x-user-timezone": bookingDetails?.timeZone || browserLocationTz,
+        "x-user-timezone": effectiveBookingDetails?.timeZone || browserLocationTz,
       };
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
@@ -1146,43 +1265,47 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
         body: JSON.stringify({
           userId: authUser?.id,
           userEmail: authUser?.email,
-          quotation_db_id: bookingDetails?.quotation_db_id || undefined,
-          option: selected,
-          pickup: bookingDetails?.pickup,
-          dropoff: bookingDetails?.dropoff,
-          startDate: bookingDetails?.startDate || bookingDetails?.date || bookingDetails?.pickupDate || bookingDetails?.multiDayStore?.[0]?.dateStr,
-          startTime: bookingDetails?.startTime || bookingDetails?.time || bookingDetails?.pickupTime || bookingDetails?.multiDayStore?.[0]?.startTime,
-          pickupDate: bookingDetails?.startDate || bookingDetails?.date || bookingDetails?.pickupDate || bookingDetails?.multiDayStore?.[0]?.dateStr,
-          pickupTime: bookingDetails?.startTime || bookingDetails?.time || bookingDetails?.pickupTime || bookingDetails?.multiDayStore?.[0]?.startTime,
-          date: bookingDetails?.startDate || bookingDetails?.date || bookingDetails?.pickupDate || bookingDetails?.multiDayStore?.[0]?.dateStr,
-          time: bookingDetails?.startTime || bookingDetails?.time || bookingDetails?.pickupTime || bookingDetails?.multiDayStore?.[0]?.startTime,
-          endDate: bookingDetails?.endDate,
-          endTime: bookingDetails?.endTime,
-          ataDate: bookingDetails?.ataDate,
-          ataTime: bookingDetails?.ataTime,
-          estFinishDate: bookingDetails?.estFinishDate || bookingDetails?.ataDate,
-          estFinishTime: bookingDetails?.estFinishTime || bookingDetails?.ataTime,
-          passengers: bookingDetails?.passengers || passengers,
-          tripType: bookingDetails?.tripType || tripType,
-          roundTripMode: bookingDetails?.roundTripMode,
-          serviceMode: bookingDetails?.serviceMode,
-          multiDayStore: bookingDetails?.multiDayStore,
-          stops: bookingDetails?.stops,
-          routeLegs: bookingDetails?.routeLegs,
-          returnLoc: bookingDetails?.returnLoc,
-          selectedAmenities: bookingDetails?.selectedAmenities,
-          adaRequired: bookingDetails?.adaRequired,
-          adaVehicleCount: bookingDetails?.adaVehicleCount,
+          quotation_db_id: effectiveBookingDetails?.quotation_db_id || undefined,
+          option: effectiveSelected,
+          pricingBreakdown: effectiveSelected?.pricingBreakdown,
+          additionalServices: effectiveSelected?.additionalServices || [],
+          additionalServicesCost: effectiveSelected?.additionalServicesCost || 0,
+          vehicleBasePrice: effectiveSelected?.vehicleBasePrice,
+          pickup: effectiveBookingDetails?.pickup,
+          dropoff: effectiveBookingDetails?.dropoff,
+          startDate: effectiveBookingDetails?.startDate || effectiveBookingDetails?.date || effectiveBookingDetails?.pickupDate || effectiveBookingDetails?.multiDayStore?.[0]?.dateStr,
+          startTime: effectiveBookingDetails?.startTime || effectiveBookingDetails?.time || effectiveBookingDetails?.pickupTime || effectiveBookingDetails?.multiDayStore?.[0]?.startTime,
+          pickupDate: effectiveBookingDetails?.startDate || effectiveBookingDetails?.date || effectiveBookingDetails?.pickupDate || effectiveBookingDetails?.multiDayStore?.[0]?.dateStr,
+          pickupTime: effectiveBookingDetails?.startTime || effectiveBookingDetails?.time || effectiveBookingDetails?.pickupTime || effectiveBookingDetails?.multiDayStore?.[0]?.startTime,
+          date: effectiveBookingDetails?.startDate || effectiveBookingDetails?.date || effectiveBookingDetails?.pickupDate || effectiveBookingDetails?.multiDayStore?.[0]?.dateStr,
+          time: effectiveBookingDetails?.startTime || effectiveBookingDetails?.time || effectiveBookingDetails?.pickupTime || effectiveBookingDetails?.multiDayStore?.[0]?.startTime,
+          endDate: effectiveBookingDetails?.endDate,
+          endTime: effectiveBookingDetails?.endTime,
+          ataDate: effectiveBookingDetails?.ataDate,
+          ataTime: effectiveBookingDetails?.ataTime,
+          estFinishDate: effectiveBookingDetails?.estFinishDate || effectiveBookingDetails?.ataDate,
+          estFinishTime: effectiveBookingDetails?.estFinishTime || effectiveBookingDetails?.ataTime,
+          passengers: effectiveBookingDetails?.passengers || passengers,
+          tripType: effectiveBookingDetails?.tripType || tripType,
+          roundTripMode: effectiveBookingDetails?.roundTripMode,
+          serviceMode: effectiveBookingDetails?.serviceMode,
+          multiDayStore: effectiveBookingDetails?.multiDayStore,
+          stops: effectiveBookingDetails?.stops,
+          routeLegs: effectiveBookingDetails?.routeLegs,
+          returnLoc: effectiveBookingDetails?.returnLoc,
+          selectedAmenities: activeAmenities,
+          adaRequired: effectiveBookingDetails?.adaRequired,
+          adaVehicleCount: effectiveBookingDetails?.adaVehicleCount,
           currency: currency,
-          countryCode: bookingDetails?.countryCode || bookingDetails?.pickup?.countryCode,
-          timeZone: bookingDetails?.timeZone || browserLocationTz,
+          countryCode: effectiveBookingDetails?.countryCode || effectiveBookingDetails?.pickup?.countryCode,
+          timeZone: effectiveBookingDetails?.timeZone || browserLocationTz,
           userTimeZone: browserLocationTz,
-          distance: routeDistanceKm || bookingDetails?.distance,
-          duration: bookingDetails?.durationHours || bookingDetails?.duration,
-          effectiveTotalHours: bookingDetails?.effectiveTotalHours,
-          routePolyline: bookingDetails?.routePolyline,
-          pickupWaitMin: bookingDetails?.pickupWaitMin,
-          dropoffWaitMin: bookingDetails?.dropoffWaitMin,
+          distance: routeDistanceKm || effectiveBookingDetails?.distance,
+          duration: effectiveBookingDetails?.durationHours || effectiveBookingDetails?.duration,
+          effectiveTotalHours: effectiveBookingDetails?.effectiveTotalHours,
+          routePolyline: effectiveBookingDetails?.routePolyline,
+          pickupWaitMin: effectiveBookingDetails?.pickupWaitMin,
+          dropoffWaitMin: effectiveBookingDetails?.dropoffWaitMin,
           isThirdParty,
           thirdPartyInfo: isThirdParty ? thirdPartyInfo : undefined
         })
@@ -1214,12 +1337,12 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
         quoteRef,
         isAccountLoggedIn: Boolean(authUser?.id && (authUser as any)?.provider !== 'quick' && !(authUser as any)?.isGuestQuickEmail),
         accountUserId: authUser?.id,
-        option: selected,
-        bookingDetails,
+        option: effectiveSelected,
+        bookingDetails: effectiveBookingDetails,
         currency,
-        passengers: Number(bookingDetails?.passengers || passengers || 1),
-        tripType: bookingDetails?.tripType || tripType,
-        distanceKm: routeDistanceKm || bookingDetails?.distance,
+        passengers: Number(effectiveBookingDetails?.passengers || passengers || 1),
+        tripType: effectiveBookingDetails?.tripType || tripType,
+        distanceKm: routeDistanceKm || effectiveBookingDetails?.distance,
       });
 
       localStorage.removeItem("saved_itinerary");
@@ -1235,17 +1358,23 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
     }
   };
 
-  // Bubble selection to parent for 3-pane layout
+  // Bubble selection (including active additional services & live toggle callback) to parent for 3-pane layout
   React.useEffect(() => {
     if (onSelectionChange) {
-      if (selected) {
-        const daysCount = tripType === 'multi-day' ? Math.max(1, bookingDetails?.multiDayStore?.length || 1) : 1;
-        onSelectionChange({ ...selected, daysCount, bookingDetails, globalTaxes });
+      if (effectiveSelected) {
+        onSelectionChange({
+          ...effectiveSelected,
+          daysCount: resolvedDaysCount,
+          selectedAmenities: activeAmenities,
+          bookingDetails: effectiveBookingDetails,
+          globalTaxes,
+          onAmenitiesChange: handleUpdateAmenities,
+        });
       } else {
         onSelectionChange(null);
       }
     }
-  }, [selected, tripType, bookingDetails?.multiDayStore?.length, onSelectionChange, globalTaxes])
+  }, [effectiveSelected, resolvedDaysCount, activeAmenities, effectiveBookingDetails, onSelectionChange, globalTaxes, handleUpdateAmenities])
 
   // Measure header height so the sticky selected item can sit neatly below it
   React.useEffect(() => {
@@ -1295,8 +1424,8 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
   // Place additional single-service alternatives (#5..#8) cleanly into the Advanced Combinations drawer
   const advancedOptions = isShuttleMode ? [] : primaryServiceOptions.slice(4)
 
-  if (step === "payment" && selected) {
-    return <PaymentPanel option={selected} bookingDetails={{ ...bookingDetails, isThirdParty, thirdPartyInfo: isThirdParty ? thirdPartyInfo : undefined }} currency={currency} onBack={() => setStep("select")} onConfirm={(id?: string) => { if(id) setBookingId(id); router.replace(`/booking-success/${id || bookingDetails?.ref || 'TRN-PENDING'}`) }} isThirdParty={isThirdParty} setIsThirdParty={setIsThirdParty} thirdPartyInfo={thirdPartyInfo} setThirdPartyInfo={setThirdPartyInfo} />
+  if (step === "payment" && effectiveSelected) {
+    return <PaymentPanel option={effectiveSelected} bookingDetails={{ ...effectiveBookingDetails, isThirdParty, thirdPartyInfo: isThirdParty ? thirdPartyInfo : undefined }} currency={currency} onBack={() => setStep("select")} onConfirm={(id?: string) => { if(id) setBookingId(id); router.replace(`/booking-success/${id || effectiveBookingDetails?.ref || 'TRN-PENDING'}`) }} isThirdParty={isThirdParty} setIsThirdParty={setIsThirdParty} thirdPartyInfo={thirdPartyInfo} setThirdPartyInfo={setThirdPartyInfo} />
   }
 
   // The confirmation step is now handled by the dedicated /booking-success page.
@@ -1661,7 +1790,128 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
             )}
 
             {shown.length > 0 && (
-              <div style={{ marginBottom: '24px' }}>
+              <div style={{ marginBottom: '16px' }}>
+                {/* Meet & Greet Service Quick-Add Card (Especially highlighted on Airport Transfers) */}
+                <div
+                  style={{
+                    marginBottom: '16px',
+                    borderRadius: '14px',
+                    border: isMeetGreetSelected ? '1.5px solid #2563eb' : '1.5px solid #e2e8f0',
+                    background: isMeetGreetSelected ? 'linear-gradient(180deg, #eff6ff 0%, #ffffff 85%)' : '#f8fafc',
+                    padding: '11px 13px',
+                    transition: 'all 0.18s ease',
+                  }}
+                >
+                  <div
+                    onClick={toggleMeetGreetInline}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                      <div
+                        style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '9px',
+                          background: isMeetGreetSelected ? '#2563eb' : '#e2e8f0',
+                          color: isMeetGreetSelected ? '#ffffff' : '#334155',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        <UserCheck style={{ width: '15px', height: '15px' }} />
+                      </div>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
+                            Meet &amp; Greet Service
+                          </span>
+                          {isAirportTransfer && (
+                            <span style={{ fontSize: '9.5px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', padding: '1.5px 6px', borderRadius: '999px', background: '#dbeafe', color: '#1d4ed8' }}>
+                              Airport Service
+                            </span>
+                          )}
+                        </div>
+                        <p style={{ fontSize: '11px', color: '#64748b', margin: '1px 0 0' }}>
+                          Arrival greeter with personalized nameboard &amp; luggage assistance
+                        </p>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                      <span style={{ fontSize: '12.5px', fontWeight: 900, color: isMeetGreetSelected ? '#1d4ed8' : '#0f172a', whiteSpace: 'nowrap' }}>
+                        + {formatCurrencyAmount(currency, extraTariff.meetAndGreetPerGreeter * (isMeetGreetSelected ? meetGreetCount : 1))}
+                      </span>
+                      <div
+                        style={{
+                          width: '36px',
+                          height: '20px',
+                          borderRadius: '999px',
+                          background: isMeetGreetSelected ? '#2563eb' : '#cbd5e1',
+                          position: 'relative',
+                          transition: 'background 0.18s ease',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: '16px',
+                            height: '16px',
+                            borderRadius: '50%',
+                            background: '#ffffff',
+                            position: 'absolute',
+                            top: '2px',
+                            left: isMeetGreetSelected ? '18px' : '2px',
+                            transition: 'left 0.18s ease',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {isMeetGreetSelected && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        marginTop: '9px',
+                        paddingTop: '9px',
+                        borderTop: '1px solid #dbeafe',
+                      }}
+                    >
+                      <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#334155' }}>
+                        Greeters ({formatCurrencyAmount(currency, extraTariff.meetAndGreetPerGreeter)} each)
+                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <button
+                          type="button"
+                          onClick={() => stepMeetGreetInline(meetGreetCount - 1)}
+                          style={{ width: '25px', height: '25px', borderRadius: '6px', border: '1px solid #bfdbfe', background: 'white', color: '#1e3a8a', fontWeight: 900, cursor: 'pointer' }}
+                        >
+                          &minus;
+                        </button>
+                        <span style={{ fontSize: '12.5px', fontWeight: 900, color: '#0f172a', minWidth: '18px', textAlign: 'center' }}>
+                          {meetGreetCount}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => stepMeetGreetInline(meetGreetCount + 1)}
+                          style={{ width: '25px', height: '25px', borderRadius: '6px', border: '1px solid #bfdbfe', background: 'white', color: '#1e3a8a', fontWeight: 900, cursor: 'pointer' }}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
                   <div style={{ width: '22px', height: '22px', borderRadius: '6px', background: isEstimatedUnservedArea ? '#fef3c7' : '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                     <ShieldCheck style={{ width: '13px', height: '13px', color: isEstimatedUnservedArea ? '#d97706' : '#2563eb' }} />
@@ -1732,9 +1982,28 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
 
 
       {/* Footer */}
-      {selected && (
+      {effectiveSelected && (
         <FooterPortal>
           <div style={{ padding: '14px 22px 24px', borderTop: '1px solid #f1f5f9', background: 'white', display: 'flex', flexDirection: 'column', gap: '8px', position: 'sticky', bottom: 0, zIndex: 10 }}>
+            {/* Compact Responsive Breakdown on viewports where Right VehicleDetailsPanel is hidden (< lg) */}
+            {Array.isArray(effectiveSelected.additionalServices) && effectiveSelected.additionalServices.length > 0 && (
+              <div className="lg:hidden" style={{ padding: '10px 12px', borderRadius: '11px', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#334155' }}>
+                  <span style={{ fontWeight: 600 }}>Vehicle Cost ({effectiveSelected.label})</span>
+                  <span style={{ fontWeight: 800, color: '#0f172a' }}>{formatCurrencyAmount(currency, effectiveSelected.vehicleBasePrice)}</span>
+                </div>
+                {effectiveSelected.additionalServices.map((svc: any) => (
+                  <div key={svc.rawAmenity} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#1d4ed8' }}>
+                    <span style={{ fontWeight: 700 }}>{svc.label}</span>
+                    <span style={{ fontWeight: 800 }}>+ {formatCurrencyAmount(currency, svc.grossAmount)}</span>
+                  </div>
+                ))}
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px', fontWeight: 900, color: '#0f172a', borderTop: '1px dashed #cbd5e1', paddingTop: '5px', marginTop: '2px' }}>
+                  <span>Booking Total</span>
+                  <span>{formatCurrencyAmount(currency, effectiveSelected.price)}</span>
+                </div>
+              </div>
+            )}
             {savedAsQuote && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '9px 13px', borderRadius: '10px', background: '#fefce8', border: '1px solid #fef08a' }}>
                 <Clock style={{ width: '13px', height: '13px', color: '#ca8a04' }} />
@@ -1755,7 +2024,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
             </div>
             {isEstimatedUnservedArea ? (
               <button disabled style={{ width: '100%', height: '50px', borderRadius: '14px', background: '#e2e8f0', color: '#475569', fontWeight: 800, fontSize: '13.5px', border: 'none', cursor: 'not-allowed', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                Estimated Rate: {currencySymbol || currency} {selected.price} · Area Not Served Yet
+                Estimated Rate: {formatCurrencyAmount(currencySymbol || currency, Number(effectiveSelected.price || 0))} · Area Not Served Yet
               </button>
             ) : (
               <button onClick={() => {
@@ -1766,7 +2035,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, passengers
                   setStep("payment");
                 }
               }} style={{ width: '100%', height: '50px', borderRadius: '14px', background: '#0f172a', color: 'white', fontWeight: 800, fontSize: '14px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
-                <CreditCard style={{ width: '16px', height: '16px' }} /> Book Now — {currency === 'EUR' ? '€' : currency === 'USD' ? '$' : currency === 'GBP' ? '£' : `${currency} `}{Number(selected.price || 0).toLocaleString('en-US', { minimumFractionDigits: Math.abs(Number(selected.price || 0) - Math.round(Number(selected.price || 0))) > 0.005 ? 2 : 0, maximumFractionDigits: 2 })}
+                <CreditCard style={{ width: '16px', height: '16px' }} /> Book Now — {currency === 'EUR' ? '€' : currency === 'USD' ? '$' : currency === 'GBP' ? '£' : `${currency} `}{Number(effectiveSelected.price || 0).toLocaleString('en-US', { minimumFractionDigits: Math.abs(Number(effectiveSelected.price || 0) - Math.round(Number(effectiveSelected.price || 0))) > 0.005 ? 2 : 0, maximumFractionDigits: 2 })}
               </button>
             )}
             {quoteSaveError && (
@@ -1929,6 +2198,10 @@ async function executeFinalBookingWithLegalConsent(params: {
         undefined,
       company: resolvedAuthCompany || undefined,
       option: params.option,
+      pricingBreakdown: params.option?.pricingBreakdown || bd.pricingBreakdown,
+      additionalServices: params.option?.additionalServices || bd.additionalServices || [],
+      additionalServicesCost: params.option?.additionalServicesCost ?? bd.additionalServicesCost ?? 0,
+      vehicleBasePrice: params.option?.vehicleBasePrice ?? bd.vehicleBasePrice,
       pickup: bd.pickup,
       dropoff: bd.dropoff,
       stops: bd.stops,
@@ -2224,16 +2497,47 @@ function MockCheckoutForm({ option, bookingDetails, currency = "EUR", onBack, on
           <ArrowLeft style={{ width: '15px', height: '15px' }} />
         </button>
         <h2 style={{ fontSize: '20px', fontWeight: 900, letterSpacing: '-0.4px', margin: '0 0 3px' }}>Payment (Demo)</h2>
-        <p style={{ fontSize: '12px', color: '#64748b', margin: 0 }}>{option.label} · {currency} {option.price}</p>
+        <p style={{ fontSize: '12px', color: '#64748b', margin: 0 }}>{option.label} · {formatCurrencyAmount(currency, Number(option.price || 0))}</p>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: '14px 22px' }}>
-        <div style={{ background: '#f8fafc', borderRadius: '14px', padding: '13px 15px', marginBottom: '18px', border: '1.5px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div><p style={{ fontSize: '13px', fontWeight: 700, margin: 0 }}>{option.label}</p><p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0' }}>{option.totalSeats} seats · {option.eta}</p></div>
-          <div style={{ textAlign: 'right' }}>
-            <p style={{ fontSize: '19px', fontWeight: 900, margin: 0 }}>{currency} {option.price}</p>
-            <p style={{ fontSize: '10px', fontWeight: 600, color: '#94a3b8', margin: '2px 0 0' }}>due today</p>
-          </div>
-        </div>
+        {(() => {
+          const bdSummary = computeOptionPricingBreakdown(option, bookingDetails?.selectedAmenities, {
+            countryCode: bookingDetails?.countryCode || bookingDetails?.pickup?.countryCode,
+            currency,
+          });
+          return (
+            <div style={{ background: '#f8fafc', borderRadius: '14px', padding: '13px 15px', marginBottom: '18px', border: '1.5px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <p style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Vehicle Cost ({option.label})</p>
+                  <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0' }}>{option.totalSeats} seats · {option.eta}</p>
+                </div>
+                <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
+                  {formatCurrencyAmount(currency, bdSummary.vehicleGrossCost)}
+                </span>
+              </div>
+              {bdSummary.additionalServices.map((svc) => (
+                <div key={svc.rawAmenity} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid #e2e8f0' }}>
+                  <div>
+                    <p style={{ fontSize: '12.5px', fontWeight: 800, color: '#1d4ed8', margin: 0 }}>{svc.label}</p>
+                    <p style={{ fontSize: '10.5px', color: '#64748b', margin: '1px 0 0' }}>Additional Service</p>
+                  </div>
+                  <span style={{ fontSize: '13px', fontWeight: 800, color: '#1d4ed8' }}>
+                    + {formatCurrencyAmount(currency, svc.grossAmount)}
+                  </span>
+                </div>
+              ))}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: '8px', borderTop: '1.5px dashed #cbd5e1' }}>
+                <span style={{ fontSize: '12.5px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                  Total Due Today
+                </span>
+                <span style={{ fontSize: '19px', fontWeight: 900, color: '#0f172a' }}>
+                  {formatCurrencyAmount(currency, bdSummary.finalGrossTotal)}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Third Party Booking Toggle */}
         <div style={{ marginBottom: '18px' }}>
@@ -2465,7 +2769,7 @@ function MockCheckoutForm({ option, bookingDetails, currency = "EUR", onBack, on
       </div>
       <div style={{ padding: '14px 22px 22px', borderTop: '1px solid #f1f5f9' }}>
         <button type="submit" style={{ width: '100%', height: '52px', borderRadius: '14px', background: '#16a34a', color: 'white', fontWeight: 800, fontSize: '14px', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', transition: 'all 0.2s ease', boxShadow: '0 4px 12px rgba(22, 163, 74, 0.2)' }}>
-          <CheckCircle2 style={{ width: '17px', height: '17px' }} /> Confirm & Pay {currency} {option.price}
+          <CheckCircle2 style={{ width: '17px', height: '17px' }} /> Confirm &amp; Pay {formatCurrencyAmount(currency, Number(option.price || 0))}
         </button>
         <p style={{ fontSize: '11px', color: '#94a3b8', textAlign: 'center', fontWeight: 600, margin: '9px 0 0' }}>🔒 Simulated Payment</p>
       </div>
@@ -2688,16 +2992,47 @@ function CheckoutForm({ option, bookingDetails, currency = "EUR", onBack, onConf
           <ArrowLeft style={{ width: '15px', height: '15px' }} />
         </button>
         <h2 style={{ fontSize: '20px', fontWeight: 900, letterSpacing: '-0.4px', margin: '0 0 3px' }}>Payment</h2>
-        <p style={{ fontSize: '12px', color: '#64748b', margin: 0 }}>{option.label} · {currency} {option.price}</p>
+        <p style={{ fontSize: '12px', color: '#64748b', margin: 0 }}>{option.label} · {formatCurrencyAmount(currency, Number(option.price || 0))}</p>
       </div>
       <div style={{ flex: 1, overflowY: 'auto', padding: '14px 22px' }}>
-        <div style={{ background: '#f8fafc', borderRadius: '14px', padding: '13px 15px', marginBottom: '18px', border: '1.5px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div><p style={{ fontSize: '13px', fontWeight: 700, margin: 0 }}>{option.label}</p><p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0' }}>{option.totalSeats} seats · {option.eta}</p></div>
-          <div style={{ textAlign: 'right' }}>
-            <p style={{ fontSize: '19px', fontWeight: 900, margin: 0 }}>{currency} {option.price}</p>
-            <p style={{ fontSize: '10px', fontWeight: 600, color: '#94a3b8', margin: '2px 0 0' }}>due today</p>
-          </div>
-        </div>
+        {(() => {
+          const bdSummary = computeOptionPricingBreakdown(option, bookingDetails?.selectedAmenities, {
+            countryCode: bookingDetails?.countryCode || bookingDetails?.pickup?.countryCode,
+            currency,
+          });
+          return (
+            <div style={{ background: '#f8fafc', borderRadius: '14px', padding: '13px 15px', marginBottom: '18px', border: '1.5px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <p style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', margin: 0 }}>Vehicle Cost ({option.label})</p>
+                  <p style={{ fontSize: '11px', color: '#64748b', margin: '2px 0 0' }}>{option.totalSeats} seats · {option.eta}</p>
+                </div>
+                <span style={{ fontSize: '13.5px', fontWeight: 800, color: '#0f172a' }}>
+                  {formatCurrencyAmount(currency, bdSummary.vehicleGrossCost)}
+                </span>
+              </div>
+              {bdSummary.additionalServices.map((svc) => (
+                <div key={svc.rawAmenity} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid #e2e8f0' }}>
+                  <div>
+                    <p style={{ fontSize: '12.5px', fontWeight: 800, color: '#1d4ed8', margin: 0 }}>{svc.label}</p>
+                    <p style={{ fontSize: '10.5px', color: '#64748b', margin: '1px 0 0' }}>Additional Service</p>
+                  </div>
+                  <span style={{ fontSize: '13px', fontWeight: 800, color: '#1d4ed8' }}>
+                    + {formatCurrencyAmount(currency, svc.grossAmount)}
+                  </span>
+                </div>
+              ))}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: '8px', borderTop: '1.5px dashed #cbd5e1' }}>
+                <span style={{ fontSize: '12.5px', fontWeight: 900, color: '#0f172a', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                  Total Due Today
+                </span>
+                <span style={{ fontSize: '19px', fontWeight: 900, color: '#0f172a' }}>
+                  {formatCurrencyAmount(currency, bdSummary.finalGrossTotal)}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Third Party Booking Toggle */}
         <div style={{ marginBottom: '18px' }}>
@@ -2916,7 +3251,7 @@ function CheckoutForm({ option, bookingDetails, currency = "EUR", onBack, onConf
             </>
           ) : (
             <>
-              <CheckCircle2 style={{ width: '17px', height: '17px' }} /> Confirm & Pay {currency} {option.price}
+              <CheckCircle2 style={{ width: '17px', height: '17px' }} /> Confirm &amp; Pay {formatCurrencyAmount(currency, Number(option.price || 0))}
             </>
           )}
         </button>
@@ -2926,7 +3261,16 @@ function CheckoutForm({ option, bookingDetails, currency = "EUR", onBack, onConf
   )
 }
 
-export function PaymentPanel({ option, bookingDetails, currency = "EUR", onBack, onConfirm, isThirdParty, setIsThirdParty, thirdPartyInfo, setThirdPartyInfo }: { option: VehicleOption; bookingDetails?: any; currency?: string; onBack: () => void; onConfirm: (id?: string) => void; isThirdParty?: boolean; setIsThirdParty?: any; thirdPartyInfo?: any; setThirdPartyInfo?: any; }) {
+export function PaymentPanel({ option: rawOption, bookingDetails, currency = "EUR", onBack, onConfirm, isThirdParty, setIsThirdParty, thirdPartyInfo, setThirdPartyInfo }: { option: VehicleOption; bookingDetails?: any; currency?: string; onBack: () => void; onConfirm: (id?: string) => void; isThirdParty?: boolean; setIsThirdParty?: any; thirdPartyInfo?: any; setThirdPartyInfo?: any; }) {
+  const option = React.useMemo(
+    () =>
+      applyAdditionalServicesToOption(rawOption, bookingDetails?.selectedAmenities, {
+        countryCode: bookingDetails?.countryCode || bookingDetails?.pickup?.countryCode,
+        currency,
+        daysCount: bookingDetails?.multiDayStore?.length || 1,
+      }),
+    [rawOption, bookingDetails?.selectedAmenities, bookingDetails?.countryCode, bookingDetails?.pickup?.countryCode, bookingDetails?.multiDayStore?.length, currency]
+  );
   const [clientSecret, setClientSecret] = React.useState("");
   const [intentType, setIntentType] = React.useState("payment");
   const [legalBundle, setLegalBundle] = React.useState<LegalGateBundle | null>(null);

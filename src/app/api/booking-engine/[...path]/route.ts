@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { resolveVerifiedUserFromCookiesOrHeader } from '@/lib/auth/clientSession'
+import { applyAdditionalServicesToOption } from '@/lib/additional-services-pricing'
 
 export const dynamic = 'force-dynamic'
 
@@ -257,7 +258,14 @@ async function directDatabaseWriteFallback(
     Array.isArray(payload?.option?.vehicles) && payload.option.vehicles.length > 0
       ? payload.option.vehicles.reduce((s: number, v: any) => s + Math.max(1, Number(v.count || 1)), 0)
       : 1
-  const totalPrice = Number(payload?.option?.price || 0)
+  const normalizedOption = payload?.option
+    ? applyAdditionalServicesToOption(payload.option, payload?.selectedAmenities, {
+        countryCode: payload?.countryCode || payload?.pickup?.countryCode,
+        currency: payload?.currency,
+        daysCount: Array.isArray(payload?.multiDayStore) ? payload.multiDayStore.length : 1,
+      })
+    : payload?.option
+  const totalPrice = Number(normalizedOption?.price || payload?.option?.price || 0)
   const commRate = typeof payload?.commissionRate === 'number' ? payload.commissionRate : 10
   const platFee = typeof payload?.platformFee === 'number' ? payload.platformFee : 0
   const operatorPayout =
@@ -265,6 +273,11 @@ async function directDatabaseWriteFallback(
 
   const finalizedData: any = {
     ...payload,
+    option: normalizedOption,
+    pricingBreakdown: normalizedOption?.pricingBreakdown || payload?.pricingBreakdown,
+    additionalServices: normalizedOption?.additionalServices || payload?.additionalServices || [],
+    additionalServicesCost: normalizedOption?.additionalServicesCost ?? payload?.additionalServicesCost ?? 0,
+    vehicleBasePrice: normalizedOption?.vehicleBasePrice ?? payload?.vehicleBasePrice,
     timeZone: resolvedTz,
     operatorPayout,
     userId: isValidUUID ? rawUserId : undefined,
@@ -401,9 +414,27 @@ async function handleProxy(
     if (rawText) {
       try {
         parsedBody = JSON.parse(rawText)
-        if (parsedBody && typeof parsedBody === 'object' && verifiedUser) {
-          if (!parsedBody.userId) parsedBody.userId = verifiedUser.id
-          if (!parsedBody.userEmail && verifiedUser.email) parsedBody.userEmail = verifiedUser.email
+        if (parsedBody && typeof parsedBody === 'object') {
+          if (verifiedUser) {
+            if (!parsedBody.userId) parsedBody.userId = verifiedUser.id
+            if (!parsedBody.userEmail && verifiedUser.email) parsedBody.userEmail = verifiedUser.email
+          }
+          if ((subpath === 'checkout' || subpath === 'quotation') && parsedBody.option) {
+            const normalizedOpt = applyAdditionalServicesToOption(
+              parsedBody.option,
+              parsedBody.selectedAmenities,
+              {
+                countryCode: parsedBody.countryCode || parsedBody.pickup?.countryCode,
+                currency: parsedBody.currency,
+                daysCount: Array.isArray(parsedBody.multiDayStore) ? parsedBody.multiDayStore.length : 1,
+              }
+            )
+            parsedBody.option = normalizedOpt
+            parsedBody.pricingBreakdown = normalizedOpt.pricingBreakdown
+            parsedBody.additionalServices = normalizedOpt.additionalServices
+            parsedBody.additionalServicesCost = normalizedOpt.additionalServicesCost
+            parsedBody.vehicleBasePrice = normalizedOpt.vehicleBasePrice
+          }
         }
         forwardBody = JSON.stringify(parsedBody)
       } catch {

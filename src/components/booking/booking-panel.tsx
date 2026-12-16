@@ -6,6 +6,7 @@ import { MapPin, Users, Car, ChevronDown, Zap, CalendarDays, Navigation, Briefca
 import { useRouter } from "next/navigation"
 
 import { QuotationPanel } from "./quotation-panel"
+import { getMarketExtraTariff, formatCurrencyAmount, isChargeableAmenity } from "@/lib/additional-services-pricing"
 import { StatusTimeline } from "./status-timeline"
 import { LocationSearchInput, saveRecentLocation, getRecentLocations } from "./location-search"
 import { GisClient } from "@/lib/gis-client"
@@ -4955,15 +4956,23 @@ export function BookingPanel({
                   <button
                     onClick={() => setShowAmenities(true)}
                     style={{
-                      display: 'flex', alignItems: 'center', gap: '6px', background: '#f1f5f9',
-                      padding: '8px 14px', borderRadius: '20px', cursor: 'pointer', border: 'none',
-                      color: '#475569', fontSize: '12px', fontWeight: 700, transition: 'all 0.2s'
+                      display: 'flex', alignItems: 'center', gap: '6px',
+                      background: selectedAmenities.some(isChargeableAmenity) || adaRequired ? '#eff6ff' : '#f1f5f9',
+                      padding: '8px 14px', borderRadius: '20px', cursor: 'pointer',
+                      border: selectedAmenities.some(isChargeableAmenity) || adaRequired ? '1px solid #bfdbfe' : 'none',
+                      color: selectedAmenities.some(isChargeableAmenity) || adaRequired ? '#1d4ed8' : '#475569',
+                      fontSize: '12px', fontWeight: 700, transition: 'all 0.2s'
                     }}
-                    onMouseEnter={(e) => e.currentTarget.style.background = '#e2e8f0'}
-                    onMouseLeave={(e) => e.currentTarget.style.background = '#f1f5f9'}
+                    onMouseEnter={(e) => e.currentTarget.style.background = selectedAmenities.some(isChargeableAmenity) || adaRequired ? '#dbeafe' : '#e2e8f0'}
+                    onMouseLeave={(e) => e.currentTarget.style.background = selectedAmenities.some(isChargeableAmenity) || adaRequired ? '#eff6ff' : '#f1f5f9'}
                   >
                     <Settings2 style={{ width: '14px', height: '14px' }} />
                     Advanced Preferences
+                    {(selectedAmenities.length > 0 || adaRequired) && (
+                      <span style={{ padding: '1px 7px', borderRadius: '999px', background: '#1d4ed8', color: 'white', fontSize: '10.5px', fontWeight: 800 }}>
+                        {selectedAmenities.length + (adaRequired ? 1 : 0)}
+                      </span>
+                    )}
                   </button>
                 </div>
               )}
@@ -5029,16 +5038,25 @@ export function BookingPanel({
                       <div style={{ height: '1px', background: '#e2e8f0', margin: '0 0 24px' }} />
 
                       {/* Chargeable Extras */}
+                      {(() => {
+                        const prefCountry = (pickupLoc?.countryCode || clientGeoContext.countryCode || 'AE').toUpperCase();
+                        const extraTariff = getMarketExtraTariff(undefined, prefCountry);
+                        return (
                       <div style={{ marginBottom: '24px' }}>
                         <h5 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#94a3b8', margin: '0 0 12px' }}>Event &amp; Custom Options</h5>
                         <p style={{ fontSize: '13px', color: '#64748b', margin: '0 0 20px', lineHeight: 1.5 }}>
-                          These premium services incur additional charges.
+                          These premium services incur additional charges and are itemized separately in your booking summary.
                         </p>
 
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '24px' }}>
                           {/* Vehicle Branding */}
                           <button onClick={() => setSelectedAmenities(prev => prev.includes('Vehicle Branding (wrapping)') ? prev.filter(a => a !== 'Vehicle Branding (wrapping)') : [...prev, 'Vehicle Branding (wrapping)'])} style={{ padding: '12px 16px', borderRadius: '12px', background: selectedAmenities.includes('Vehicle Branding (wrapping)') ? '#0f172a' : '#f8fafc', color: selectedAmenities.includes('Vehicle Branding (wrapping)') ? 'white' : '#0f172a', fontSize: '14px', fontWeight: 700, border: selectedAmenities.includes('Vehicle Branding (wrapping)') ? '1.5px solid #0f172a' : '1.5px solid #cbd5e1', cursor: 'pointer', transition: 'all 0.15s', textAlign: 'left', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span>Vehicle Branding (wrapping)</span>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              <span>Vehicle Branding (wrapping)</span>
+                              <span style={{ fontSize: '11px', fontWeight: 600, color: selectedAmenities.includes('Vehicle Branding (wrapping)') ? '#93c5fd' : '#2563eb' }}>
+                                + {formatCurrencyAmount(extraTariff.currency, extraTariff.vehicleBrandingPerVehicle)} / vehicle
+                              </span>
+                            </div>
                             {selectedAmenities.includes('Vehicle Branding (wrapping)') && <span>✓</span>}
                           </button>
 
@@ -5048,7 +5066,9 @@ export function BookingPanel({
                               <span>On-board Coordinator</span>
                               {selectedAmenities.includes('On-board Coordinator') && <span>✓</span>}
                             </div>
-                            <span style={{ fontSize: '11px', fontWeight: 600, color: selectedAmenities.includes('On-board Coordinator') ? '#94a3b8' : '#64748b' }}>(One for each vehicle)</span>
+                            <span style={{ fontSize: '11px', fontWeight: 600, color: selectedAmenities.includes('On-board Coordinator') ? '#93c5fd' : '#2563eb' }}>
+                              + {formatCurrencyAmount(extraTariff.currency, extraTariff.onboardCoordinatorPerVehicleDay)} / vehicle (One for each vehicle)
+                            </span>
                           </button>
 
                           {/* Outside Coordinator */}
@@ -5059,12 +5079,18 @@ export function BookingPanel({
                             const count = currentVal ? parseInt(currentVal.split(' x')[1] || '1', 10) : 1;
 
                             return (
-                              <div style={{ border: isSelected ? '1.5px solid #0f172a' : '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 16px', background: isSelected ? '#f8fafc' : '#f8fafc', transition: 'all 0.15s' }}>
+                              <div style={{ border: isSelected ? '1.5px solid #0f172a' : '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 16px', background: '#f8fafc', transition: 'all 0.15s' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => {
                                   if (isSelected) setSelectedAmenities(prev => prev.filter(a => !a.startsWith(amName)));
                                   else setSelectedAmenities(prev => [...prev, `${amName} x1`]);
                                 }}>
-                                  <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>Outside Coordinator</span>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                    <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>Outside Coordinator</span>
+                                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#2563eb' }}>
+                                      + {formatCurrencyAmount(extraTariff.currency, extraTariff.outsideCoordinatorPerDay * (isSelected ? count : 1))}
+                                      {isSelected && count > 1 ? ` (${count} × ${formatCurrencyAmount(extraTariff.currency, extraTariff.outsideCoordinatorPerDay)})` : ' / coordinator'}
+                                    </span>
+                                  </div>
                                   <div style={{ width: '20px', height: '20px', borderRadius: '50%', border: isSelected ? '5px solid #0f172a' : '2px solid #cbd5e1', transition: 'all 0.15s' }} />
                                 </div>
                                 {isSelected && (
@@ -5089,12 +5115,18 @@ export function BookingPanel({
                             const count = currentVal ? parseInt(currentVal.split(' x')[1] || '1', 10) : 1;
 
                             return (
-                              <div style={{ border: isSelected ? '1.5px solid #0f172a' : '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 16px', background: isSelected ? '#f8fafc' : '#f8fafc', transition: 'all 0.15s' }}>
+                              <div style={{ border: isSelected ? '1.5px solid #0f172a' : '1.5px solid #cbd5e1', borderRadius: '12px', padding: '12px 16px', background: '#f8fafc', transition: 'all 0.15s' }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => {
                                   if (isSelected) setSelectedAmenities(prev => prev.filter(a => !a.startsWith(amName)));
                                   else setSelectedAmenities(prev => [...prev, `${amName} x1`]);
                                 }}>
-                                  <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>Meet & Greet Service</span>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                    <span style={{ fontSize: '14px', fontWeight: 700, color: '#0f172a' }}>Meet &amp; Greet Service</span>
+                                    <span style={{ fontSize: '11px', fontWeight: 700, color: '#2563eb' }}>
+                                      + {formatCurrencyAmount(extraTariff.currency, extraTariff.meetAndGreetPerGreeter * (isSelected ? count : 1))}
+                                      {isSelected && count > 1 ? ` (${count} × ${formatCurrencyAmount(extraTariff.currency, extraTariff.meetAndGreetPerGreeter)})` : ' / greeter'}
+                                    </span>
+                                  </div>
                                   <div style={{ width: '20px', height: '20px', borderRadius: '50%', border: isSelected ? '5px solid #0f172a' : '2px solid #cbd5e1', transition: 'all 0.15s' }} />
                                 </div>
                                 {isSelected && (
@@ -5112,6 +5144,8 @@ export function BookingPanel({
                           })()}
                         </div>
                       </div>
+                        );
+                      })()}
 
                       <div style={{ height: '1px', background: '#e2e8f0', margin: '0 0 24px' }} />
 
@@ -5323,6 +5357,7 @@ export function BookingPanel({
               router.push(`/trips/${ref}`)
             }}
             onSelectionChange={onQuoteSelected}
+            onAmenitiesChange={setSelectedAmenities}
             tripType={tripType}
             passengers={tripType === 'shuttle' ? shuttleVehicles : passengers}
             routeDistanceKm={

@@ -21,6 +21,7 @@ import { createClient } from "@/lib/supabase/client"
 import { useClientRealtime } from "@/lib/realtime-client"
 import { useRouter } from "next/navigation"
 import { resolveTripSchedule, resolveBookingLifecycleState } from "@/lib/schedule-utils"
+import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
 import {
   CLIENT_CANCELLATION_REASONS,
   resolveClientCancellationSubmission,
@@ -283,7 +284,23 @@ export default function TripsPage() {
           const displayDate = resolvedSched.displayDateWithWeekday
 
           const currency = b.currency || details.currency || "EUR"
-          const rawPrice = b.price || b.total_amount || b.total_price || details.option?.price || 0
+          const rawSavedPrice = Number(b.price || b.total_amount || b.total_price || details.option?.price || 0)
+          const breakdown = computeOptionPricingBreakdown(
+            details.option || {
+              price: rawSavedPrice,
+              vehicleBasePrice: details.vehicleBasePrice ?? details.pricingBreakdown?.vehicleGrossCost,
+            },
+            details.selectedAmenities || b.amenities || [],
+            {
+              countryCode: b.country_code || details.countryCode,
+              currency,
+              daysCount: Array.isArray(details.multiDayStore) ? details.multiDayStore.length : 1,
+            }
+          )
+          const rawPrice =
+            breakdown.additionalServices.length > 0 && breakdown.finalGrossTotal > rawSavedPrice
+              ? breakdown.finalGrossTotal
+              : rawSavedPrice || breakdown.finalGrossTotal
           const priceFormatted = formatPrice(rawPrice, currency)
 
           const fromAddress = details.pickup?.address || details.pickupLoc?.address || details.pickupLoc?.name ||

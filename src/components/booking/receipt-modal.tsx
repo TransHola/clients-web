@@ -2,6 +2,7 @@
 
 import * as React from "react"
 import { Printer, Download, X, CalendarDays, Clock, Car, Users, QrCode, CreditCard, ShieldCheck } from "lucide-react"
+import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
 
 interface ReceiptModalProps {
   isOpen: boolean
@@ -52,9 +53,29 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
 
   const passengerName = b.passengerName || "Charter Passenger"
   const currency = String(b.currency || "AED").toUpperCase()
-  const total = Number(option.price ?? b.price ?? 0)
-  const tax = Number((total * 0.05).toFixed(2))
-  const baseFare = Number((total - tax).toFixed(2))
+  const countryCode = String(b.countryCode || b.pickup?.countryCode || "AE").toUpperCase()
+  const pricing = computeOptionPricingBreakdown(
+    {
+      ...option,
+      price: option.price ?? b.price ?? 0,
+      vehicleBasePrice: option.vehicleBasePrice ?? b.vehicleBasePrice ?? b.pricingBreakdown?.vehicleGrossCost,
+    },
+    b.selectedAmenities || b.amenities || [],
+    {
+      countryCode,
+      currency,
+      daysCount: Array.isArray(b.multiDayStore) ? b.multiDayStore.length : 1,
+    }
+  )
+  const rawTotal = Number(option.price ?? b.price ?? 0)
+  const total =
+    pricing.additionalServices.length > 0 && pricing.finalGrossTotal > rawTotal
+      ? pricing.finalGrossTotal
+      : rawTotal || pricing.finalGrossTotal
+  const vehicleGross = pricing.vehicleGrossCost
+  const additionalLines = pricing.additionalServices
+  const tax = pricing.combinedTaxAmount
+  const netSubtotal = pricing.combinedNetSubtotal
   const ataTime = b.ataTime ? formatTimeStr(b.ataTime) : b.endTime ? formatTimeStr(b.endTime) : option.eta || "Scheduled"
 
   return (
@@ -187,13 +208,28 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     <tr>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-700">Charter Fare ({exactVehicles})</td>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-900 text-right">{currency} {baseFare.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                      <td className="py-4 px-6 text-sm font-semibold text-slate-800">Vehicle Cost ({exactVehicles})</td>
+                      <td className="py-4 px-6 text-sm font-bold text-slate-900 text-right">{currency} {vehicleGross.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                     </tr>
-                    <tr>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-700">Applicable Taxes &amp; Regulatory Fees</td>
-                      <td className="py-4 px-6 text-sm font-medium text-slate-900 text-right">{currency} {tax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
-                    </tr>
+                    {additionalLines.map((svc) => (
+                      <tr key={svc.rawAmenity}>
+                        <td className="py-4 px-6 text-sm font-semibold text-blue-700">
+                          {svc.label}
+                          <span className="block text-xs font-normal text-slate-500 mt-0.5">{svc.sublabel}</span>
+                        </td>
+                        <td className="py-4 px-6 text-sm font-bold text-blue-700 text-right">
+                          + {currency} {svc.grossAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                      </tr>
+                    ))}
+                    {tax > 0 && (
+                      <tr className="bg-slate-50/70">
+                        <td className="py-3 px-6 text-xs font-medium text-slate-500">
+                          Includes {pricing.taxLabel} (Net Subtotal: {currency} {netSubtotal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                        </td>
+                        <td className="py-3 px-6 text-xs font-semibold text-slate-600 text-right">{currency} {tax.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                      </tr>
+                    )}
                   </tbody>
                   <tfoot className="bg-[#0f172a] text-white">
                     <tr>

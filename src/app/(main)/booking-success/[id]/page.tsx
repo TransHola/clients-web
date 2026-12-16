@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client"
 import { ReceiptModal } from "@/components/booking/receipt-modal"
 import { AirlineBoardingPass } from "@/components/booking/airline-boarding-pass"
 import { resolveTripSchedule } from "@/lib/schedule-utils"
+import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
 
 function formatTripTypeLabel(rawType?: string | null): string {
   const t = String(rawType || "oneway").toLowerCase().replace(/[_\s]+/g, "-")
@@ -132,8 +133,34 @@ export default function BookingSuccessPage() {
 
   const passengersCount = Number(booking?.passengers || details?.passengers || 1)
   const currency = String(booking?.currency || details?.currency || "AED").toUpperCase()
-  const totalPrice = Number(booking?.total_price ?? booking?.price ?? details?.option?.price ?? 0)
   const countryCode = String(booking?.country_code || details?.countryCode || "AE").toUpperCase()
+
+  const persistedAmenities: string[] = Array.isArray(details?.selectedAmenities)
+    ? details.selectedAmenities
+    : Array.isArray(booking?.amenities)
+      ? booking.amenities
+      : []
+
+  const computedBreakdown = useMemo(() => {
+    const baseOpt = details?.option || {
+      price: Number(booking?.total_price ?? booking?.price ?? 0),
+      vehicleBasePrice: details?.vehicleBasePrice ?? details?.pricingBreakdown?.vehicleGrossCost,
+    }
+    return computeOptionPricingBreakdown(baseOpt, persistedAmenities, {
+      countryCode,
+      currency,
+      daysCount: Array.isArray(details?.multiDayStore) ? details.multiDayStore.length : 1,
+    })
+  }, [details, booking?.total_price, booking?.price, persistedAmenities, countryCode, currency])
+
+  const rawSavedTotal = Number(booking?.total_price ?? booking?.price ?? details?.option?.price ?? 0)
+  const totalPrice =
+    computedBreakdown.additionalServices.length > 0 &&
+    computedBreakdown.finalGrossTotal > rawSavedTotal
+      ? computedBreakdown.finalGrossTotal
+      : rawSavedTotal || computedBreakdown.finalGrossTotal
+  const vehicleCost = computedBreakdown.vehicleGrossCost
+  const additionalServices = computedBreakdown.additionalServices
 
   const departureDate = sched.hasDate ? sched.displayDate : "Confirmed Date"
   const departureTime = sched.startTimeAmPm || details?.startTime || "Scheduled"
@@ -194,6 +221,8 @@ export default function BookingSuccessPage() {
           distanceText={distanceText}
           durationText={durationText}
           totalPrice={totalPrice}
+          vehicleCost={vehicleCost}
+          additionalServices={additionalServices}
           currency={currency}
           issuedDate={issuedDate}
           onViewTrip={() => router.push(`/trips/${encodeURIComponent(String(tripTargetId))}`)}
@@ -214,6 +243,10 @@ export default function BookingSuccessPage() {
           passengers: passengersCount,
           currency,
           price: totalPrice,
+          vehicleBasePrice: vehicleCost,
+          additionalServices,
+          selectedAmenities: persistedAmenities,
+          countryCode,
           pickup: { address: pickupAddress },
           dropoff: { address: dropoffAddress },
           stops: normalizedStops,

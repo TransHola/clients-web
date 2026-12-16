@@ -14,6 +14,7 @@ import { VehicleDetailsPanel } from "@/components/booking/vehicle-details-panel"
 import { LiveMapWrapper } from "@/components/map/live-map-wrapper"
 import { useRouter } from "next/navigation"
 import { resolveTripSchedule } from "@/lib/schedule-utils"
+import { applyAdditionalServicesToOption } from "@/lib/additional-services-pricing"
 
 export default function QuotationsPage() {
   const router = useRouter()
@@ -73,15 +74,32 @@ export default function QuotationsPage() {
             details.startTime = resolvedSched.startTime24;
           }
           
+          if (details.option) {
+             details.option = applyAdditionalServicesToOption(
+               details.option,
+               details.selectedAmenities || row.amenities || [],
+               {
+                 countryCode: row.country_code || details.countryCode,
+                 currency: details.currency,
+                 daysCount: Array.isArray(details.multiDayStore) ? details.multiDayStore.length : 1,
+               }
+             );
+          }
+
           const expiresAt = new Date(new Date(row.created_at).getTime() + 86400000);
-          
+          const rawRowPrice = Number(row.price ?? row.total_price ?? details.option?.price ?? 0);
+          const resolvedDisplayPrice =
+            details.option?.price && Number(details.option.price) > rawRowPrice
+              ? Number(details.option.price)
+              : rawRowPrice;
+
           return {
             db_id: row.id,
             id: row.booking_ref || details.ref || row.ref || `QTE-${row.id.substring(0, 6).toUpperCase()}`,
             vehicle: details.option?.label || details.option?.title || row.vehicle_type || "Charter Vehicle",
             from: typeof details.pickup === 'string' ? details.pickup : (details.pickup?.name || details.pickup?.address || row.pickup_location || row.pickup_address || "Unknown Pickup"),
             to: typeof details.dropoff === 'string' ? details.dropoff : (details.dropoff?.name || details.dropoff?.address || row.dropoff_location || row.dropoff_address || "Unknown Dropoff"),
-            price: Number(row.price ?? row.total_price ?? details.option?.price ?? 0),
+            price: resolvedDisplayPrice,
             currency: details.currency,
             seats: details.passengers || details.option?.totalSeats || row.passengers || row.vehicle_count || 1,
             eta: details.option?.eta || "N/A",
