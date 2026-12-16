@@ -6,18 +6,17 @@ import {
   SUPABASE_SSR_COOKIE,
   buildSessionCookieOptions,
   createClientSessionBundle,
+  isTrustedEcosystemOrigin,
 } from '@/lib/auth/clientSession'
 import { extractShieldClientIp, verifyBotShieldSubmission } from '@/lib/security/bot-shield'
 
 function withCors(res: NextResponse, origin?: string | null) {
-  const allowed =
-    origin && (origin === 'https://transhola.com' || origin.endsWith('.transhola.com') || origin.startsWith('http://localhost'))
-      ? origin
-      : 'https://client.transhola.com'
+  const allowed = isTrustedEcosystemOrigin(origin) ? origin! : 'https://client.transhola.com'
   res.headers.set('Access-Control-Allow-Origin', allowed)
   res.headers.set('Access-Control-Allow-Credentials', 'true')
   res.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  res.headers.set('Vary', 'Origin')
   return res
 }
 

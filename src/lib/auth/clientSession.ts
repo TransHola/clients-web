@@ -209,21 +209,106 @@ export async function createClientSessionBundle(input: ClientUserBuildInput) {
   }
 }
 
-export function resolveCookieDomain(hostHeader?: string | null): string | undefined {
-  if (!hostHeader) return undefined
-  const host = hostHeader.split(':')[0].toLowerCase().trim()
+export const TRUSTED_ECOSYSTEM_DOMAINS = [
+  'transhola.com',
+  'bushola.com',
+  'tourshola.com',
+  'tourhola.com',
+  'carshola.com',
+  'rideshola.com',
+  'ridehola.com',
+  'truckshola.com',
+  'truckhola.com',
+] as const
+
+export function isTrustedEcosystemHost(rawHost?: string | null): boolean {
+  if (!rawHost) return false
+  const host = rawHost.split(',')[0].split(':')[0].toLowerCase().trim()
+  if (!host) return false
+  if (host === 'localhost' || host === '127.0.0.1') return true
+  return TRUSTED_ECOSYSTEM_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))
+}
+
+export function isTrustedEcosystemOrigin(origin?: string | null): boolean {
+  if (!origin) return false
+  try {
+    const parsed = new URL(origin)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    if (
+      parsed.protocol === 'http:' &&
+      parsed.hostname !== 'localhost' &&
+      parsed.hostname !== '127.0.0.1'
+    ) {
+      return false
+    }
+    return isTrustedEcosystemHost(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+export function isTrustedEcosystemUrl(rawUrl?: string | null): boolean {
+  if (!rawUrl) return false
+  try {
+    const parsed = new URL(rawUrl)
+    return isTrustedEcosystemOrigin(parsed.origin)
+  } catch {
+    return false
+  }
+}
+
+export async function createSsoHandoffTicket(input: ClientUserBuildInput): Promise<string> {
+  const user = buildSupabaseUserObject(input)
+  const iat = Math.floor(Date.now() / 1000)
+  const exp = iat + 180 // 3-minute short-lived cross-domain handoff ticket
+  return signSupabaseJwt({
+    iss: 'transhola-sso',
+    typ: 'th_sso_handoff',
+    sub: user.id,
+    aud: 'authenticated',
+    role: 'authenticated',
+    email: user.email,
+    phone: user.phone || '',
+    app_metadata: user.app_metadata,
+    user_metadata: user.user_metadata,
+    iat,
+    exp,
+  })
+}
+
+export async function verifySsoHandoffTicket(ticket: string): Promise<Record<string, any> | null> {
+  const claims = await verifySupabaseJwt(ticket)
+  if (!claims) return null
+  return claims
+}
+
+export function resolveCookieDomain(
+  hostHeader?: string | null,
+  forwardedHostHeader?: string | null
+): string | undefined {
+  const effectiveRaw = (forwardedHostHeader || hostHeader || '').split(',')[0]
+  if (!effectiveRaw) return undefined
+  const host = effectiveRaw.split(':')[0].toLowerCase().trim()
   if (host === 'transhola.com' || host.endsWith('.transhola.com')) {
     return '.transhola.com'
   }
+  // For bushola.com, tourshola.com, carshola.com, etc. return undefined so browser accepts a first-party host cookie
   return undefined
 }
 
-export function buildSessionCookieOptions(hostHeader?: string | null, protoHeader?: string | null) {
-  const domain = resolveCookieDomain(hostHeader)
+export function buildSessionCookieOptions(
+  hostHeader?: string | null,
+  protoHeader?: string | null,
+  forwardedHostHeader?: string | null
+) {
+  const domain = resolveCookieDomain(hostHeader, forwardedHostHeader)
+  const effectiveHost = (forwardedHostHeader || hostHeader || '').split(',')[0].split(':')[0].toLowerCase().trim()
+  const isLocal = effectiveHost === 'localhost' || effectiveHost === '127.0.0.1'
   const isSecure =
-    Boolean(domain) ||
-    protoHeader === 'https' ||
-    process.env.NODE_ENV === 'production'
+    !isLocal &&
+    (Boolean(domain) ||
+      protoHeader === 'https' ||
+      process.env.NODE_ENV === 'production')
 
   return {
     path: '/',

@@ -495,8 +495,18 @@ export default function TripsPage() {
           ))}
         </div>
         <div className="flex items-center gap-3 text-xs font-bold">
-          <a href="https://bushola.com" className="text-sky-600 hover:underline">Book BusHola →</a>
-          <a href="https://tourshola.com" className="text-emerald-600 hover:underline">Explore ToursHola →</a>
+          <a
+            href="/api/auth/sso-handoff?target=https%3A%2F%2Fbushola.com%2F"
+            className="text-sky-600 hover:underline"
+          >
+            Book BusHola →
+          </a>
+          <a
+            href="/api/auth/sso-handoff?target=https%3A%2F%2Ftourshola.com%2F"
+            className="text-emerald-600 hover:underline"
+          >
+            Explore ToursHola →
+          </a>
         </div>
       </div>
 

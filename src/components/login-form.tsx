@@ -28,7 +28,10 @@ import {
   BotShieldBadge,
   ensureFreshBotShieldToken,
 } from "@/components/security/bot-shield-badge"
-import { sanitizeClientRedirect } from "@/lib/security/url-taxonomy"
+import {
+  sanitizeClientRedirect,
+  isTrustedExternalBrandRedirect,
+} from "@/lib/security/url-taxonomy"
 
 export function LoginForm({
   className,
@@ -83,6 +86,23 @@ export function LoginForm({
           setValue("rememberMe", true)
       }
   }, [setValue])
+
+  // Seamless Cross-Brand SSO Continuity: if user already has an active Client Portal session and arrived with an external brand redirect (e.g. BusHola), hand off immediately without asking to sign in again
+  useEffect(() => {
+      if (!redirectTarget || !isTrustedExternalBrandRedirect(redirectTarget)) return
+      let cancelled = false
+      fetch("/api/auth/me", { credentials: "include", cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+              if (!cancelled && d?.authenticated && d?.user?.id) {
+                  window.location.replace(`/api/auth/sso-handoff?target=${encodeURIComponent(redirectTarget)}`)
+              }
+          })
+          .catch(() => {})
+      return () => {
+          cancelled = true
+      }
+  }, [redirectTarget])
 
   useEffect(() => {
       if (resendCooldown <= 0) return

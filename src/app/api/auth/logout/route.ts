@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   CLIENT_SESSION_COOKIE,
   SUPABASE_SSR_COOKIE,
+  isTrustedEcosystemUrl,
   resolveCookieDomain,
 } from '@/lib/auth/clientSession'
 
@@ -85,8 +86,7 @@ export async function GET(request: NextRequest) {
   const host = request.headers.get('x-forwarded-host') || request.headers.get('host')
   const redirectParam = request.nextUrl.searchParams.get('redirect') || '/login'
   const safeTarget =
-    redirectParam.startsWith('https://transhola.com') ||
-    redirectParam.startsWith('https://client.transhola.com') ||
+    isTrustedEcosystemUrl(redirectParam) ||
     (redirectParam.startsWith('/') && !redirectParam.startsWith('//'))
       ? redirectParam
       : '/login'

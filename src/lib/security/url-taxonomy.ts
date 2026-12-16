@@ -247,18 +247,58 @@ export function resolveClientUrl(rawPathname: string): ClientRouteResolution {
   return { action: "pass" }
 }
 
+const TRUSTED_BRAND_REDIRECT_HOSTS = [
+  "transhola.com",
+  "bushola.com",
+  "tourshola.com",
+  "tourhola.com",
+  "carshola.com",
+  "rideshola.com",
+  "ridehola.com",
+  "truckshola.com",
+  "truckhola.com",
+]
+
+export function isTrustedExternalBrandRedirect(rawUrl: string | null | undefined): boolean {
+  if (!rawUrl) return false
+  try {
+    const u = new URL(rawUrl.trim())
+    if (u.protocol !== "https:" && u.hostname !== "localhost") return false
+    const h = u.hostname.toLowerCase()
+    if (h === "client.transhola.com") return false
+    if (h === "localhost") return true
+    return TRUSTED_BRAND_REDIRECT_HOSTS.some((d) => h === d || h.endsWith(`.${d}`))
+  } catch {
+    return false
+  }
+}
+
 export function sanitizeClientRedirect(
   rawRedirect: string | null | undefined,
   fallback: string = "/"
 ): string {
   if (!rawRedirect) return fallback
   const trimmed = rawRedirect.trim()
+  if (MALICIOUS_PATH_REGEX.test(trimmed)) {
+    return fallback
+  }
+  if (trimmed.includes("://")) {
+    try {
+      const extUrl = new URL(trimmed)
+      if (extUrl.hostname.toLowerCase() === "client.transhola.com") {
+        const resolved = resolveClientUrl(extUrl.pathname)
+        return (resolved.action === "redirect" ? resolved.canonicalPath : extUrl.pathname) + extUrl.search
+      }
+      if (isTrustedExternalBrandRedirect(trimmed)) {
+        return `/api/auth/sso-handoff?target=${encodeURIComponent(extUrl.toString())}`
+      }
+    } catch {}
+    return fallback
+  }
   if (
     !trimmed.startsWith("/") ||
     trimmed.startsWith("//") ||
-    trimmed.startsWith("/\\") ||
-    trimmed.includes("://") ||
-    MALICIOUS_PATH_REGEX.test(trimmed)
+    trimmed.startsWith("/\\")
   ) {
     return fallback
   }

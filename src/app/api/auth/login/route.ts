@@ -21,6 +21,8 @@ import {
   SUPABASE_SSR_COOKIE,
   buildSessionCookieOptions,
   createClientSessionBundle,
+  isTrustedEcosystemHost,
+  isTrustedEcosystemOrigin,
 } from '@/lib/auth/clientSession'
 import {
   checkPortalSecurityGate,
@@ -32,14 +34,12 @@ import {
 import { verifyBotShieldSubmission } from '@/lib/security/bot-shield'
 
 function withCors(res: NextResponse, origin?: string | null) {
-  const allowed =
-    origin && (origin === 'https://transhola.com' || origin.endsWith('.transhola.com') || origin.startsWith('http://localhost'))
-      ? origin
-      : 'https://client.transhola.com'
+  const allowed = isTrustedEcosystemOrigin(origin) ? origin! : 'https://client.transhola.com'
   res.headers.set('Access-Control-Allow-Origin', allowed)
   res.headers.set('Access-Control-Allow-Credentials', 'true')
   res.headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  res.headers.set('Vary', 'Origin')
   return res
 }
 
@@ -311,8 +311,12 @@ export async function POST(request: NextRequest) {
         ? `/verify?email=${encodeURIComponent(normalizedEmail)}&phone=${encodeURIComponent(userPhone)}`
         : '/'
 
-    // 5. Enforce 7-digit Email Verification on direct Client Portal logins unless trusted device cookie is present
-    const isExpressLandingCheckout = origin === 'https://transhola.com'
+    // 5. Enforce 7-digit Email Verification on direct Client Portal logins unless trusted device cookie is present or express brand checkout
+    const forwardedHost = request.headers.get('x-forwarded-host')
+    const effectiveBrandHost = (forwardedHost || host || '').split(',')[0].split(':')[0].toLowerCase().trim()
+    const isExpressLandingCheckout =
+      (Boolean(origin) && isTrustedEcosystemOrigin(origin) && origin !== 'https://client.transhola.com') ||
+      (Boolean(effectiveBrandHost) && isTrustedEcosystemHost(effectiveBrandHost) && effectiveBrandHost !== 'client.transhola.com')
     const trustedCookie = request.cookies.get(CLIENT_TRUSTED_DEVICE_COOKIE)?.value
     const isDeviceTrusted = verifyClientTrustedDeviceCookie(
       trustedCookie,
@@ -400,7 +404,7 @@ export async function POST(request: NextRequest) {
       redirectTo,
     })
 
-    const cookieOpts = buildSessionCookieOptions(host, proto)
+    const cookieOpts = buildSessionCookieOptions(host, proto, request.headers.get('x-forwarded-host'))
     res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
     res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
 
