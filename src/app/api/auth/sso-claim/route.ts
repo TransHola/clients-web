@@ -9,6 +9,7 @@ import {
   verifySsoHandoffTicket,
 } from '@/lib/auth/clientSession'
 import { loadCustomerSavedPaymentCards } from '@/app/api/auth/me/route'
+import { normalizePreferredCurrencyCode } from '@/lib/currency-preferences'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,12 +65,20 @@ async function handleClaim(request: NextRequest, ticket: string) {
     bundle.user.user_metadata?.client_type ||
     (bundle.user.user_metadata?.company_name ? 'Corporate' : 'Individual')
 
+  const resolvedPreferredCurrency = normalizePreferredCurrencyCode(
+    profile?.preferences?.preferredCurrency ||
+      bundle.user.user_metadata?.preferred_currency ||
+      'AED',
+    'AED'
+  )
+
   const normalizedProfile = profile
     ? {
         ...profile,
         preferences: {
           ...(profile.preferences || {}),
           clientType: resolvedClientType,
+          preferredCurrency: resolvedPreferredCurrency,
           companyName:
             profile.preferences?.companyName ||
             bundle.user.user_metadata?.company_name ||
@@ -87,6 +96,7 @@ async function handleClaim(request: NextRequest, ticket: string) {
         status: 'Active',
         preferences: {
           clientType: resolvedClientType,
+          preferredCurrency: resolvedPreferredCurrency,
           companyName: bundle.user.user_metadata?.company_name || null,
         },
       }
@@ -101,6 +111,7 @@ async function handleClaim(request: NextRequest, ticket: string) {
 
   const res = NextResponse.json({
     authenticated: true,
+    preferredCurrency: resolvedPreferredCurrency,
     user: bundle.user,
     profile: normalizedProfile,
     savedCards,
@@ -128,3 +139,4 @@ export async function POST(request: NextRequest) {
   const ticket = String(body?.ticket || body?.th_sso || '').trim()
   return handleClaim(request, ticket)
 }
+

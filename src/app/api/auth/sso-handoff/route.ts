@@ -74,9 +74,17 @@ export async function GET(request: NextRequest) {
   })
 
   if (mode === 'json') {
+    const preferredCurrency = String(
+      profile?.preferences?.preferredCurrency ||
+        enrichedUser.user_metadata?.preferred_currency ||
+        'AED'
+    )
+      .toUpperCase()
+      .trim()
     return withCors(
       NextResponse.json({
         authenticated: true,
+        preferredCurrency,
         ssoTicket,
         user: enrichedUser,
         profile,
@@ -91,3 +99,4 @@ export async function GET(request: NextRequest) {
   redirectRes.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate')
   return redirectRes
 }
+

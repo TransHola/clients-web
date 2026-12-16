@@ -9,6 +9,13 @@
  *     Preferences -> Vehicle Selection -> Booking Summary -> Payment Intent -> Checkout -> DB -> E-Ticket & PDF.
  */
 
+import {
+  convertCurrencyAmount,
+  convertFleetOptionToCurrency,
+  getCurrencyDisplaySymbol,
+  normalizePreferredCurrencyCode,
+} from '@/lib/currency-preferences'
+
 export interface ChargeableServiceLine {
   code: 'meet_and_greet' | 'outside_coordinator' | 'onboard_coordinator' | 'vehicle_branding'
   rawAmenity: string
@@ -197,11 +204,10 @@ const COUNTRY_TO_CURRENCY: Record<string, string> = {
 }
 
 export function normalizeCurrencyCode(rawCurrency?: string | null, countryCode?: string | null): string {
-  const clean = String(rawCurrency || '').trim().toUpperCase()
-  if (clean === '€') return 'EUR'
-  if (clean === '$') return 'USD'
-  if (clean === '£') return 'GBP'
-  if (/^[A-Z]{3}$/.test(clean)) return clean
+  const clean = String(rawCurrency || '').trim()
+  if (clean) {
+    return normalizePreferredCurrencyCode(clean, COUNTRY_TO_CURRENCY[String(countryCode || '').trim().toUpperCase()] || 'AED')
+  }
   const cc = String(countryCode || '').trim().toUpperCase()
   return COUNTRY_TO_CURRENCY[cc] || 'AED'
 }
@@ -212,32 +218,33 @@ export function getMarketExtraTariff(
   customOverrides?: Partial<MarketExtraTariff> | null
 ): MarketExtraTariff {
   const code = normalizeCurrencyCode(rawCurrency, countryCode)
+  const usdRef = MARKET_EXTRA_TARIFFS_BY_CURRENCY.USD
   const base = MARKET_EXTRA_TARIFFS_BY_CURRENCY[code] || {
     currency: code,
-    meetAndGreetPerGreeter: 45,
-    outsideCoordinatorPerDay: 95,
-    onboardCoordinatorPerVehicleDay: 110,
-    vehicleBrandingPerVehicle: 250,
+    meetAndGreetPerGreeter: Math.round(convertCurrencyAmount(usdRef.meetAndGreetPerGreeter, 'USD', code)),
+    outsideCoordinatorPerDay: Math.round(convertCurrencyAmount(usdRef.outsideCoordinatorPerDay, 'USD', code)),
+    onboardCoordinatorPerVehicleDay: Math.round(convertCurrencyAmount(usdRef.onboardCoordinatorPerVehicleDay, 'USD', code)),
+    vehicleBrandingPerVehicle: Math.round(convertCurrencyAmount(usdRef.vehicleBrandingPerVehicle, 'USD', code)),
   }
   if (!customOverrides) return base
+  const overrideSourceCurr = customOverrides.currency
+    ? normalizeCurrencyCode(customOverrides.currency, countryCode)
+    : code
+  const convOverride = (val: number | undefined, fallbackVal: number) => {
+    if (!(Number(val) > 0)) return fallbackVal
+    return overrideSourceCurr === code
+      ? Number(val)
+      : convertCurrencyAmount(Number(val), overrideSourceCurr, code)
+  }
   return {
     currency: code,
-    meetAndGreetPerGreeter:
-      Number(customOverrides.meetAndGreetPerGreeter) > 0
-        ? Number(customOverrides.meetAndGreetPerGreeter)
-        : base.meetAndGreetPerGreeter,
-    outsideCoordinatorPerDay:
-      Number(customOverrides.outsideCoordinatorPerDay) > 0
-        ? Number(customOverrides.outsideCoordinatorPerDay)
-        : base.outsideCoordinatorPerDay,
-    onboardCoordinatorPerVehicleDay:
-      Number(customOverrides.onboardCoordinatorPerVehicleDay) > 0
-        ? Number(customOverrides.onboardCoordinatorPerVehicleDay)
-        : base.onboardCoordinatorPerVehicleDay,
-    vehicleBrandingPerVehicle:
-      Number(customOverrides.vehicleBrandingPerVehicle) > 0
-        ? Number(customOverrides.vehicleBrandingPerVehicle)
-        : base.vehicleBrandingPerVehicle,
+    meetAndGreetPerGreeter: convOverride(customOverrides.meetAndGreetPerGreeter, base.meetAndGreetPerGreeter),
+    outsideCoordinatorPerDay: convOverride(customOverrides.outsideCoordinatorPerDay, base.outsideCoordinatorPerDay),
+    onboardCoordinatorPerVehicleDay: convOverride(
+      customOverrides.onboardCoordinatorPerVehicleDay,
+      base.onboardCoordinatorPerVehicleDay
+    ),
+    vehicleBrandingPerVehicle: convOverride(customOverrides.vehicleBrandingPerVehicle, base.vehicleBrandingPerVehicle),
   }
 }
 
@@ -414,8 +421,12 @@ export function computeOptionPricingBreakdown(
   const cCode = String(
     context?.countryCode || option?.countryCode || option?.bookingDetails?.countryCode || 'AE'
   ).toUpperCase()
+  const optionSourceCurrency = normalizeCurrencyCode(
+    option?.currency || option?.bookingDetails?.currency,
+    cCode
+  )
   const currency = normalizeCurrencyCode(
-    context?.currency || option?.currency || option?.bookingDetails?.currency,
+    context?.currency || optionSourceCurrency,
     cCode
   )
 
@@ -448,10 +459,20 @@ export function computeOptionPricingBreakdown(
           ? +option.vehicles.reduce((s: number, v: any) => s + Number(v.price || 0), 0).toFixed(2)
           : Number(option?.price || 0)
 
-  const vehicleGrossCost = +Math.max(0, existingStoredVehicleCost).toFixed(2)
-  const vehicleNetCost =
+  const rawVehicleGrossCost = +Math.max(0, existingStoredVehicleCost).toFixed(2)
+  const vehicleGrossCost =
+    optionSourceCurrency !== currency
+      ? convertCurrencyAmount(rawVehicleGrossCost, optionSourceCurrency, currency)
+      : rawVehicleGrossCost
+  const rawStoredNet =
     typeof option?.vehicleBaseSubtotal === 'number' && option.vehicleBaseSubtotal > 0
       ? Number(option.vehicleBaseSubtotal)
+      : null
+  const vehicleNetCost =
+    rawStoredNet !== null
+      ? optionSourceCurrency !== currency
+        ? convertCurrencyAmount(rawStoredNet, optionSourceCurrency, currency)
+        : rawStoredNet
       : taxRatePct > 0
         ? +(vehicleGrossCost / (1 + taxRatePct / 100)).toFixed(2)
         : vehicleGrossCost
@@ -517,9 +538,25 @@ export function applyAdditionalServicesToOption(
   }
 ): any {
   if (!option) return option
-  const breakdown = computeOptionPricingBreakdown(option, selectedAmenities, context)
+  const cCode = String(
+    context?.countryCode || option?.countryCode || option?.bookingDetails?.countryCode || 'AE'
+  ).toUpperCase()
+  const optCurr = normalizeCurrencyCode(option?.currency || option?.bookingDetails?.currency, cCode)
+  const targetCurr = normalizeCurrencyCode(context?.currency || optCurr, cCode)
+  const alignedOption =
+    optCurr !== targetCurr
+      ? convertFleetOptionToCurrency(option, optCurr, targetCurr)
+      : option
+
+  const breakdown = computeOptionPricingBreakdown(alignedOption, selectedAmenities, {
+    ...context,
+    countryCode: cCode,
+    currency: targetCurr,
+  })
   return {
-    ...option,
+    ...alignedOption,
+    currency: breakdown.currency,
+    currencySymbol: getCurrencyDisplaySymbol(breakdown.currency),
     vehicleBasePrice: breakdown.vehicleGrossCost,
     vehicleBaseSubtotal: breakdown.vehicleNetCost,
     vehicleBaseTaxAmount: breakdown.vehicleTaxAmount,

@@ -15,6 +15,12 @@ import { LiveMapWrapper } from "@/components/map/live-map-wrapper"
 import { useRouter } from "next/navigation"
 import { resolveTripSchedule } from "@/lib/schedule-utils"
 import { applyAdditionalServicesToOption } from "@/lib/additional-services-pricing"
+import {
+  convertCurrencyAmount,
+  getCachedAccountPreferredCurrency,
+  normalizePreferredCurrencyCode,
+  setCachedAccountPreferredCurrency,
+} from "@/lib/currency-preferences"
 
 export default function QuotationsPage() {
   const router = useRouter()
@@ -44,6 +50,24 @@ export default function QuotationsPage() {
           headers['Authorization'] = `Bearer ${session.access_token}`
         }
 
+        let activeAccountCurrency: string | null = getCachedAccountPreferredCurrency()
+        try {
+          const meRes = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+          if (meRes.ok) {
+            const meJson = await meRes.json()
+            if (meJson?.authenticated && meJson?.user) {
+              const prefCurr =
+                meJson.preferredCurrency ||
+                meJson.profile?.preferences?.preferredCurrency ||
+                meJson.user?.user_metadata?.preferred_currency
+              if (prefCurr) {
+                activeAccountCurrency = normalizePreferredCurrencyCode(prefCurr, 'AED')
+                setCachedAccountPreferredCurrency(activeAccountCurrency, { silent: true })
+              }
+            }
+          }
+        } catch {}
+
         const res = await fetch(`/api/client-records?mode=quotations${refsQuery}`, {
           credentials: 'include',
           headers,
@@ -58,7 +82,10 @@ export default function QuotationsPage() {
              details.option.price = details.option.priceAED;
           }
           // Inject actual DB row currency & schedule metadata downward into rawDetails
-          details.currency = row.currency || details.currency || "AED";
+          const nativeRowCurrency = normalizePreferredCurrencyCode(row.currency || details.currency || "AED", "AED");
+          const displayCurrency = activeAccountCurrency || nativeRowCurrency;
+          details.nativeCurrency = nativeRowCurrency;
+          details.currency = displayCurrency;
           const dbScheduleMeta = {
             start_date: row.start_date,
             pickup_date: row.pickup_date,
@@ -75,23 +102,30 @@ export default function QuotationsPage() {
           }
           
           if (details.option) {
+             if (!details.option.currency) {
+               details.option.currency = nativeRowCurrency;
+             }
              details.option = applyAdditionalServicesToOption(
                details.option,
                details.selectedAmenities || row.amenities || [],
                {
                  countryCode: row.country_code || details.countryCode,
-                 currency: details.currency,
+                 currency: displayCurrency,
                  daysCount: Array.isArray(details.multiDayStore) ? details.multiDayStore.length : 1,
                }
              );
           }
 
           const expiresAt = new Date(new Date(row.created_at).getTime() + 86400000);
-          const rawRowPrice = Number(row.price ?? row.total_price ?? details.option?.price ?? 0);
+          const rawNativeRowPrice = Number(row.price ?? row.total_price ?? 0);
+          const convertedRowPrice =
+            rawNativeRowPrice > 0 && displayCurrency !== nativeRowCurrency
+              ? convertCurrencyAmount(rawNativeRowPrice, nativeRowCurrency, displayCurrency)
+              : rawNativeRowPrice;
           const resolvedDisplayPrice =
-            details.option?.price && Number(details.option.price) > rawRowPrice
+            details.option?.price && Number(details.option.price) > convertedRowPrice
               ? Number(details.option.price)
-              : rawRowPrice;
+              : (convertedRowPrice || Number(details.option?.price ?? 0));
 
           return {
             db_id: row.id,
@@ -122,6 +156,15 @@ export default function QuotationsPage() {
 
   React.useEffect(() => {
     loadQuotes()
+    const onCurrencyUpdate = () => {
+      loadQuotes()
+    }
+    window.addEventListener("transhola:currency-changed", onCurrencyUpdate)
+    window.addEventListener("th:profile-updated", onCurrencyUpdate)
+    return () => {
+      window.removeEventListener("transhola:currency-changed", onCurrencyUpdate)
+      window.removeEventListener("th:profile-updated", onCurrencyUpdate)
+    }
   }, [loadQuotes])
 
   useClientRealtime(["bookings"], () => {

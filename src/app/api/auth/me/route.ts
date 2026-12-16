@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import {
+  CLIENT_SESSION_COOKIE,
+  SUPABASE_SSR_COOKIE,
+  buildSessionCookieOptions,
   buildSupabaseUserObject,
+  createClientSessionBundle,
   isTrustedEcosystemOrigin,
   resolveVerifiedUserFromCookiesOrHeader,
 } from '@/lib/auth/clientSession'
+import { normalizePreferredCurrencyCode } from '@/lib/currency-preferences'
 
 export const dynamic = 'force-dynamic'
 
@@ -169,12 +174,20 @@ export async function GET(request: NextRequest) {
     enrichedUser.user_metadata?.client_type ||
     (enrichedUser.user_metadata?.company_name ? 'Corporate' : 'Individual')
 
+  const resolvedPreferredCurrency = normalizePreferredCurrencyCode(
+    profile?.preferences?.preferredCurrency ||
+      enrichedUser.user_metadata?.preferred_currency ||
+      'AED',
+    'AED'
+  )
+
   const normalizedProfile = profile
     ? {
         ...profile,
         preferences: {
           ...(profile.preferences || {}),
           clientType: resolvedClientType,
+          preferredCurrency: resolvedPreferredCurrency,
           companyName:
             profile.preferences?.companyName ||
             enrichedUser.user_metadata?.company_name ||
@@ -192,6 +205,7 @@ export async function GET(request: NextRequest) {
         status: 'Active',
         preferences: {
           clientType: resolvedClientType,
+          preferredCurrency: resolvedPreferredCurrency,
           companyName: enrichedUser.user_metadata?.company_name || null,
         },
       }
@@ -207,6 +221,7 @@ export async function GET(request: NextRequest) {
   return withCors(
     NextResponse.json({
       authenticated: true,
+      preferredCurrency: resolvedPreferredCurrency,
       user: enrichedUser,
       profile: normalizedProfile,
       savedCards,
@@ -269,6 +284,66 @@ export async function POST(request: NextRequest) {
         .eq('id', resolved.user.id)
 
       return withCors(NextResponse.json({ success: true, savedCards: nextCards }), origin)
+    }
+
+    if (body?.action === 'update_preferred_currency' && body?.preferredCurrency) {
+      const nextCurrency = normalizePreferredCurrencyCode(body.preferredCurrency, 'AED')
+      const adminClient = createAdminClient() as any
+      const { data: prof } = await adminClient
+        .from('profiles')
+        .select('*')
+        .eq('id', resolved.user.id)
+        .maybeSingle()
+
+      const prevPrefs = prof?.preferences && typeof prof.preferences === 'object' ? prof.preferences : {}
+      const updatedPrefs = {
+        ...prevPrefs,
+        preferredCurrency: nextCurrency,
+      }
+
+      const { data: savedProf } = await adminClient
+        .from('profiles')
+        .update({
+          preferences: updatedPrefs,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', resolved.user.id)
+        .select('*')
+        .maybeSingle()
+
+      try {
+        await adminClient.rpc('sync_client_auth_metadata', {
+          p_user_id: resolved.user.id,
+          p_meta: {
+            ...(resolved.user.user_metadata || {}),
+            preferred_currency: nextCurrency,
+          },
+        })
+      } catch {}
+
+      const bundle = await createClientSessionBundle({
+        id: resolved.user.id,
+        email: resolved.user.email,
+        user_metadata: {
+          ...(resolved.user.user_metadata || {}),
+          preferred_currency: nextCurrency,
+        },
+        app_metadata: resolved.user.app_metadata,
+        profile: savedProf || { ...(prof || {}), preferences: updatedPrefs },
+      })
+
+      const res = NextResponse.json({
+        success: true,
+        preferredCurrency: nextCurrency,
+      })
+      const host = request.headers.get('host')
+      const forwardedHost = request.headers.get('x-forwarded-host')
+      const proto = request.headers.get('x-forwarded-proto') || 'https'
+      const cookieOpts = buildSessionCookieOptions(host, proto, forwardedHost)
+      res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
+      res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+
+      return withCors(res, origin)
     }
 
     return withCors(NextResponse.json({ error: 'Unsupported action' }, { status: 400 }), origin)

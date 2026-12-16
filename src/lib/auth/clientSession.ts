@@ -128,6 +128,14 @@ export function buildSupabaseUserObject(input: ClientUserBuildInput) {
     ''
   ).trim()
   const role = (input.profile?.role || meta.role || 'client').toLowerCase().trim()
+  const preferredCurrency = String(
+    prefs.preferredCurrency || meta.preferred_currency || meta.preferredCurrency || 'AED'
+  )
+    .toUpperCase()
+    .trim()
+  const preferredLanguage = String(
+    prefs.preferredLanguage || meta.preferred_language || 'English'
+  ).trim()
   const nowIso = new Date().toISOString()
 
   return {
@@ -161,6 +169,8 @@ export function buildSupabaseUserObject(input: ClientUserBuildInput) {
         : Array.isArray(meta.permissions)
           ? meta.permissions
           : [],
+      preferred_currency: preferredCurrency || 'AED',
+      preferred_language: preferredLanguage || 'English',
       phone,
       role,
     },

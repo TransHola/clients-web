@@ -23,6 +23,12 @@ import { useRouter } from "next/navigation"
 import { resolveTripSchedule, resolveBookingLifecycleState } from "@/lib/schedule-utils"
 import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
 import {
+  convertCurrencyAmount,
+  getCachedAccountPreferredCurrency,
+  normalizePreferredCurrencyCode,
+  setCachedAccountPreferredCurrency,
+} from "@/lib/currency-preferences"
+import {
   CLIENT_CANCELLATION_REASONS,
   resolveClientCancellationSubmission,
   extractBookingCancellationReason,
@@ -222,17 +228,24 @@ export default function TripsPage() {
       // Fetch session or user (including HTTP-only .transhola.com session cookie via /api/auth/me)
       const { data: { session } } = await supabase.auth.getSession()
       let user: any = session?.user || (await supabase.auth.getUser()).data.user
-      if (!user) {
-        try {
-          const meRes = await fetch('/api/auth/me', { credentials: 'include' })
-          if (meRes.ok) {
-            const meJson = await meRes.json()
-            if (meJson?.authenticated && meJson?.user) {
-              user = meJson.user
+      let activeAccountCurrency: string | null = getCachedAccountPreferredCurrency()
+      try {
+        const meRes = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' })
+        if (meRes.ok) {
+          const meJson = await meRes.json()
+          if (meJson?.authenticated && meJson?.user) {
+            user = meJson.user
+            const prefCurr =
+              meJson.preferredCurrency ||
+              meJson.profile?.preferences?.preferredCurrency ||
+              meJson.user?.user_metadata?.preferred_currency
+            if (prefCurr) {
+              activeAccountCurrency = normalizePreferredCurrencyCode(prefCurr, 'AED')
+              setCachedAccountPreferredCurrency(activeAccountCurrency, { silent: true })
             }
           }
-        } catch { }
-      }
+        }
+      } catch { }
       setCurrentUser(user || null)
 
       const savedRefsStr = typeof window !== 'undefined' ? localStorage.getItem('transhola_recent_booking_refs') : null
@@ -283,25 +296,31 @@ export default function TripsPage() {
 
           const displayDate = resolvedSched.displayDateWithWeekday
 
-          const currency = b.currency || details.currency || "EUR"
+          const nativeCurrency = normalizePreferredCurrencyCode(b.currency || details.currency || "AED", "AED")
           const rawSavedPrice = Number(b.price || b.total_amount || b.total_price || details.option?.price || 0)
           const breakdown = computeOptionPricingBreakdown(
             details.option || {
+              currency: nativeCurrency,
               price: rawSavedPrice,
               vehicleBasePrice: details.vehicleBasePrice ?? details.pricingBreakdown?.vehicleGrossCost,
             },
             details.selectedAmenities || b.amenities || [],
             {
               countryCode: b.country_code || details.countryCode,
-              currency,
+              currency: nativeCurrency,
               daysCount: Array.isArray(details.multiDayStore) ? details.multiDayStore.length : 1,
             }
           )
-          const rawPrice =
+          const nativeGrossPrice =
             breakdown.additionalServices.length > 0 && breakdown.finalGrossTotal > rawSavedPrice
               ? breakdown.finalGrossTotal
               : rawSavedPrice || breakdown.finalGrossTotal
-          const priceFormatted = formatPrice(rawPrice, currency)
+          const displayCurrency = activeAccountCurrency || nativeCurrency
+          const rawPrice =
+            displayCurrency !== nativeCurrency
+              ? convertCurrencyAmount(nativeGrossPrice, nativeCurrency, displayCurrency)
+              : nativeGrossPrice
+          const priceFormatted = formatPrice(rawPrice, displayCurrency)
 
           const fromAddress = details.pickup?.address || details.pickupLoc?.address || details.pickupLoc?.name ||
             b.pickup_location || b.pickup_address || "Pickup Location"
@@ -358,6 +377,15 @@ export default function TripsPage() {
 
   React.useEffect(() => {
     loadBookings()
+    const onCurrencyUpdate = () => {
+      loadBookings()
+    }
+    window.addEventListener("transhola:currency-changed", onCurrencyUpdate)
+    window.addEventListener("th:profile-updated", onCurrencyUpdate)
+    return () => {
+      window.removeEventListener("transhola:currency-changed", onCurrencyUpdate)
+      window.removeEventListener("th:profile-updated", onCurrencyUpdate)
+    }
   }, [loadBookings])
 
   useClientRealtime(

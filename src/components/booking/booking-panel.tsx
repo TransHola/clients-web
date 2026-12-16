@@ -7,6 +7,12 @@ import { useRouter } from "next/navigation"
 
 import { QuotationPanel } from "./quotation-panel"
 import { getMarketExtraTariff, formatCurrencyAmount, isChargeableAmenity } from "@/lib/additional-services-pricing"
+import {
+  convertCurrencyAmount,
+  getCachedAccountPreferredCurrency,
+  normalizePreferredCurrencyCode,
+  setCachedAccountPreferredCurrency,
+} from "@/lib/currency-preferences"
 import { StatusTimeline } from "./status-timeline"
 import { LocationSearchInput, saveRecentLocation, getRecentLocations } from "./location-search"
 import { GisClient } from "@/lib/gis-client"
@@ -285,6 +291,55 @@ export function BookingPanel({
   const [quotePrice, setQuotePrice] = React.useState<number | null>(null)
   const [quoteCurrency, setQuoteCurrency] = React.useState<string>("EUR")
   const [hydratedOption, setHydratedOption] = React.useState<any>(null)
+  const [accountPreferredCurrency, setAccountPreferredCurrency] = React.useState<string | null>(() =>
+    getCachedAccountPreferredCurrency()
+  )
+
+  React.useEffect(() => {
+    let active = true
+    const syncAccountCurrency = async () => {
+      try {
+        const res = await fetch("/api/auth/me", {
+          credentials: "include",
+          cache: "no-store",
+        })
+        if (!res.ok) return
+        const data = await res.json()
+        if (!active) return
+        if (data?.authenticated && data?.user) {
+          const pref = normalizePreferredCurrencyCode(
+            data.preferredCurrency ||
+              data.profile?.preferences?.preferredCurrency ||
+              data.user?.user_metadata?.preferred_currency ||
+              "AED",
+            "AED"
+          )
+          setAccountPreferredCurrency(pref)
+          setCachedAccountPreferredCurrency(pref, { silent: true })
+        } else if (data?.authenticated === false) {
+          setAccountPreferredCurrency(null)
+        }
+      } catch {}
+    }
+    syncAccountCurrency()
+
+    const onCurrencyChanged = (ev: Event) => {
+      const next = (ev as CustomEvent)?.detail?.currency
+      if (next) {
+        setAccountPreferredCurrency(normalizePreferredCurrencyCode(next, "AED"))
+      }
+    }
+    const onProfileUpdated = () => {
+      syncAccountCurrency()
+    }
+    window.addEventListener("transhola:currency-changed", onCurrencyChanged)
+    window.addEventListener("th:profile-updated", onProfileUpdated)
+    return () => {
+      active = false
+      window.removeEventListener("transhola:currency-changed", onCurrencyChanged)
+      window.removeEventListener("th:profile-updated", onProfileUpdated)
+    }
+  }, [])
 
   // Advanced Amenities
   const [showAmenities, setShowAmenities] = React.useState(false)
@@ -5040,7 +5095,7 @@ export function BookingPanel({
                       {/* Chargeable Extras */}
                       {(() => {
                         const prefCountry = (pickupLoc?.countryCode || clientGeoContext.countryCode || 'AE').toUpperCase();
-                        const extraTariff = getMarketExtraTariff(undefined, prefCountry);
+                        const extraTariff = getMarketExtraTariff(accountPreferredCurrency || undefined, prefCountry);
                         return (
                       <div style={{ marginBottom: '24px' }}>
                         <h5 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#94a3b8', margin: '0 0 12px' }}>Event &amp; Custom Options</h5>
@@ -5321,7 +5376,13 @@ export function BookingPanel({
                 ) : (
                   <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <Zap style={{ width: '16px', height: '16px', color: isFormValid ? '#fbbf24' : '#94a3b8' }} />
-                    {editingQuoteRef ? `UPDATE QUOTATION ${quotePrice ? '— ' + quoteCurrency + ' ' + Number(quotePrice).toLocaleString('en-US', { minimumFractionDigits: Math.abs(Number(quotePrice) - Math.round(Number(quotePrice))) > 0.005 ? 2 : 0, maximumFractionDigits: 2 }) : ''}` : 'REQUEST PRICE'}
+                    {editingQuoteRef ? (() => {
+                      const displayQuoteCurr = accountPreferredCurrency || quoteCurrency
+                      const displayQuotePrice = quotePrice
+                        ? convertCurrencyAmount(Number(quotePrice), quoteCurrency, displayQuoteCurr)
+                        : null
+                      return `UPDATE QUOTATION ${displayQuotePrice ? '— ' + displayQuoteCurr + ' ' + Number(displayQuotePrice).toLocaleString('en-US', { minimumFractionDigits: Math.abs(Number(displayQuotePrice) - Math.round(Number(displayQuotePrice))) > 0.005 ? 2 : 0, maximumFractionDigits: 2 }) : ''}`
+                    })() : 'REQUEST PRICE'}
                   </span>
                 )}
               </button>
@@ -5395,6 +5456,7 @@ export function BookingPanel({
               shuttleVehicleEndings,
               shuttleVehicleCustomLoops,
               countryCode: (pickupLoc?.countryCode || clientGeoContext.countryCode || "US").toUpperCase(),
+              preferredCurrency: accountPreferredCurrency || undefined,
               passengers: tripType === 'shuttle' ? shuttleVehicles : passengers,
               stops,
               multiDayStore,

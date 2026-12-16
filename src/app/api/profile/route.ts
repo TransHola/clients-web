@@ -8,6 +8,7 @@ import {
   resolveVerifiedUserFromCookiesOrHeader,
 } from '@/lib/auth/clientSession'
 import { resolveEffectivePortalAccess } from '@/lib/corporate-rbac'
+import { normalizePreferredCurrencyCode } from '@/lib/currency-preferences'
 
 export const dynamic = 'force-dynamic'
 
@@ -71,7 +72,10 @@ export async function GET(request: NextRequest) {
       jobTitle: String(prefs.jobTitle || (access.isCorporate && access.isOwner ? 'Account Director' : '')),
       department: String(prefs.department || (access.isCorporate && access.isOwner ? 'Executive Management' : '')),
       preferredLanguage: String(prefs.preferredLanguage || 'English'),
-      preferredCurrency: String(prefs.preferredCurrency || 'AED'),
+      preferredCurrency: normalizePreferredCurrencyCode(
+        prefs.preferredCurrency || meta.preferred_currency || 'AED',
+        'AED'
+      ),
     },
     corporate: {
       companyName: String(orgPrefs.companyName || prefs.companyName || meta.company_name || ''),
@@ -166,7 +170,10 @@ export async function PUT(request: NextRequest) {
       jobTitle: String(personal.jobTitle ?? prevPrefs.jobTitle ?? '').slice(0, 100).trim(),
       department: String(personal.department ?? prevPrefs.department ?? '').slice(0, 100).trim(),
       preferredLanguage: String(personal.preferredLanguage ?? prevPrefs.preferredLanguage ?? 'English'),
-      preferredCurrency: String(personal.preferredCurrency ?? prevPrefs.preferredCurrency ?? 'AED'),
+      preferredCurrency: normalizePreferredCurrencyCode(
+        personal.preferredCurrency ?? prevPrefs.preferredCurrency ?? 'AED',
+        'AED'
+      ),
       emailAlerts: Boolean(notifications.emailAlerts ?? prevPrefs.emailAlerts ?? true),
       smsDispatchAlerts: Boolean(notifications.smsDispatchAlerts ?? prevPrefs.smsDispatchAlerts ?? true),
       invoiceAutoForward: Boolean(notifications.invoiceAutoForward ?? prevPrefs.invoiceAutoForward ?? true),
@@ -228,6 +235,8 @@ export async function PUT(request: NextRequest) {
         company_name: updatedPrefs.companyName || '',
         is_company: requestedTier === 'Corporate',
         client_type: requestedTier,
+        preferred_currency: updatedPrefs.preferredCurrency,
+        preferred_language: updatedPrefs.preferredLanguage,
       },
     })
 
@@ -264,6 +273,7 @@ export async function PUT(request: NextRequest) {
     const res = NextResponse.json({
       success: true,
       message: 'Profile updated successfully.',
+      preferredCurrency: updatedPrefs.preferredCurrency,
     })
     const cookieOpts = buildSessionCookieOptions(host, proto)
     res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)

@@ -2,6 +2,12 @@
 import { LiveMapWrapper } from "@/components/map/live-map-wrapper"
 import { resolveBookingLifecycleState } from "@/lib/schedule-utils"
 import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
+import {
+   convertCurrencyAmount,
+   getCachedAccountPreferredCurrency,
+   getCurrencyDisplaySymbol,
+   normalizePreferredCurrencyCode,
+} from "@/lib/currency-preferences"
 import { useParams, useRouter, useSearchParams } from "next/navigation"
 import { useState, useRef } from "react"
 import { Button } from "@/components/ui/button"
@@ -537,26 +543,39 @@ export default function BookingDetailsProfile() {
             status: data.status,
             customerName: details.contact?.firstName ? `${details.contact.firstName} ${details.contact.lastName || ''}`.trim() : fallbackName,
             ...(() => {
-               const resolvedCurr = details.currency || (data.currency || (resolvedCountryCode === 'AE' ? 'AED' : 'EUR'));
+               const nativeCurr = normalizePreferredCurrencyCode(
+                  details.currency || (data.currency || (resolvedCountryCode === 'AE' ? 'AED' : 'EUR')),
+                  'AED'
+               );
+               const preferredAcctCurr = getCachedAccountPreferredCurrency();
+               const displayCurr = preferredAcctCurr
+                  ? normalizePreferredCurrencyCode(preferredAcctCurr, nativeCurr)
+                  : nativeCurr;
+               const conv = (amt: number) =>
+                  displayCurr !== nativeCurr
+                     ? convertCurrencyAmount(amt, nativeCurr, displayCurr)
+                     : Math.round(Number(amt || 0) * 100) / 100;
+
                const bd = computeOptionPricingBreakdown(
                   details.option || {
+                     currency: nativeCurr,
                      price: Number(data.total_price ?? data.price ?? 0),
                      vehicleBasePrice: details.vehicleBasePrice ?? details.pricingBreakdown?.vehicleGrossCost,
                   },
                   details.selectedAmenities || data.amenities || [],
                   {
                      countryCode: resolvedCountryCode,
-                     currency: resolvedCurr,
+                     currency: nativeCurr,
                      daysCount: Array.isArray(details.multiDayStore) ? details.multiDayStore.length : 1,
                   }
                );
                const rawDbPrice = Number(data.total_price ?? data.price ?? 0);
-               const effPrice =
+               const effPriceNative =
                   bd.additionalServices.length > 0 && bd.finalGrossTotal > rawDbPrice
                      ? bd.finalGrossTotal
                      : rawDbPrice || bd.finalGrossTotal;
                const modHist = Array.isArray(details.modificationHistory) ? details.modificationHistory : [];
-               const origBookingAmt = (() => {
+               const origBookingAmtNative = (() => {
                   const explicitOrig = Number(details.originalBookingAmount || 0);
                   if (explicitOrig > 0) return Math.round(explicitOrig * 100) / 100;
                   if (modHist.length > 0) {
@@ -566,37 +585,60 @@ export default function BookingDetailsProfile() {
                   }
                   const optOrig = Number(details.option?.originalPrice || 0);
                   if (optOrig > 0 && modHist.length > 0) return Math.round(optOrig * 100) / 100;
-                  return effPrice;
+                  return effPriceNative;
                })();
-               const stopCharge = Number(
+               const stopChargeNative = Number(
                   details.intermediateStopChargeGross ??
                      details.option?.intermediateStopChargeGross ??
                      modHist[0]?.intermediateStopChargeGross ??
                      0
                );
-               const paxCharge = Number(
+               const paxChargeNative = Number(
                   details.passengerChargeGross ??
                      details.option?.passengerChargeGross ??
                      modHist[0]?.passengerChargeGross ??
                      0
                );
-               const baseVehCharter = Math.max(
+               const baseVehCharterNative = Math.max(
                   0,
-                  Math.round((Number(bd.vehicleGrossCost || effPrice) - stopCharge) * 100) / 100
+                  Math.round((Number(bd.vehicleGrossCost || effPriceNative) - stopChargeNative) * 100) / 100
                );
+               const convertedAdditionalServices = Array.isArray(bd.additionalServices)
+                  ? bd.additionalServices.map((svc: any) => ({
+                       ...svc,
+                       unitGrossAmount: conv(Number(svc.unitGrossAmount || 0)),
+                       grossAmount: conv(Number(svc.grossAmount || 0)),
+                       netAmount: conv(Number(svc.netAmount || 0)),
+                       taxAmount: conv(Number(svc.taxAmount || 0)),
+                    }))
+                  : [];
+               const convertedLedger = Array.isArray(details.paymentLedger)
+                  ? details.paymentLedger.map((item: any) => {
+                       const itemSrcCurr = normalizePreferredCurrencyCode(item?.currency || nativeCurr, nativeCurr);
+                       return {
+                          ...item,
+                          amount:
+                             itemSrcCurr !== displayCurr
+                                ? convertCurrencyAmount(Number(item?.amount || 0), itemSrcCurr, displayCurr)
+                                : Number(item?.amount || 0),
+                          currency: displayCurr,
+                       };
+                    })
+                  : [];
                return {
-                  price: effPrice,
-                  originalBookingAmount: origBookingAmt,
-                  baseVehicleCharterCost: baseVehCharter,
-                  intermediateStopCharge: stopCharge,
-                  passengerUpgradeCharge: paxCharge,
-                  vehicleCost: bd.vehicleGrossCost,
-                  additionalServices: bd.additionalServices,
-                  paymentLedger: Array.isArray(details.paymentLedger) ? details.paymentLedger : [],
-                  currency: resolvedCurr,
+                  price: conv(effPriceNative),
+                  originalBookingAmount: conv(origBookingAmtNative),
+                  baseVehicleCharterCost: conv(baseVehCharterNative),
+                  intermediateStopCharge: conv(stopChargeNative),
+                  passengerUpgradeCharge: conv(paxChargeNative),
+                  vehicleCost: conv(Number(bd.vehicleGrossCost || effPriceNative)),
+                  additionalServices: convertedAdditionalServices,
+                  paymentLedger: convertedLedger,
+                  currency: displayCurr,
+                  nativeCurrency: nativeCurr,
+                  currencySymbol: getCurrencyDisplaySymbol(displayCurr),
                };
             })(),
-            currencySymbol: details.currencySymbol || details.option?.currencySymbol || (details.currency === 'EUR' ? '€' : details.currency === 'AED' ? 'AED ' : '$'),
             countryCode: resolvedCountryCode,
             countryName: resolvedCountryName,
             regionName: resolvedRegionName,
@@ -782,6 +824,15 @@ export default function BookingDetailsProfile() {
 
    useEffect(() => {
       fetchBooking();
+      const onCurrencyChange = () => {
+         fetchBooking();
+      };
+      window.addEventListener("transhola:currency-changed", onCurrencyChange);
+      window.addEventListener("th:profile-updated", onCurrencyChange);
+      return () => {
+         window.removeEventListener("transhola:currency-changed", onCurrencyChange);
+         window.removeEventListener("th:profile-updated", onCurrencyChange);
+      };
    }, [decodedId]);
 
    useEffect(() => {

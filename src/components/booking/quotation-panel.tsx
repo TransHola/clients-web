@@ -12,6 +12,13 @@ import {
   getMarketExtraTariff,
   isAirportLocationText,
 } from "@/lib/additional-services-pricing"
+import {
+  convertFleetOptionToCurrency,
+  getCachedAccountPreferredCurrency,
+  getCurrencyDisplaySymbol,
+  normalizePreferredCurrencyCode,
+  setCachedAccountPreferredCurrency,
+} from "@/lib/currency-preferences"
 import { createPortal } from "react-dom"
 import { ReceiptModal } from "./receipt-modal"
 import { CancellationModal } from "./cancellation-modal"
@@ -37,34 +44,49 @@ const BOOKING_API_URL =
     ? process.env.NEXT_PUBLIC_BOOKING_API_URL
     : '/api/booking-engine';
 
-let _cachedClientAuth: { user: any | null; token?: string; ts: number } | null = null;
+let _cachedClientAuth: { user: any | null; token?: string; preferredCurrency?: string | null; ts: number } | null = null;
 
-async function resolveActiveClientAuth(): Promise<{ user: any | null; token?: string }> {
+async function resolveActiveClientAuth(): Promise<{ user: any | null; token?: string; preferredCurrency?: string | null }> {
   if (_cachedClientAuth && Date.now() - _cachedClientAuth.ts < 15000 && _cachedClientAuth.user) {
-    return { user: _cachedClientAuth.user, token: _cachedClientAuth.token };
+    return {
+      user: _cachedClientAuth.user,
+      token: _cachedClientAuth.token,
+      preferredCurrency: _cachedClientAuth.preferredCurrency || getCachedAccountPreferredCurrency(),
+    };
   }
-
-  try {
-    const supabase = createClient();
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      _cachedClientAuth = { user: session.user, token: session.access_token, ts: Date.now() };
-      return { user: session.user, token: session.access_token };
-    }
-  } catch {}
 
   try {
     const meRes = await fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' });
     if (meRes.ok) {
       const meJson = await meRes.json();
       if (meJson?.authenticated && meJson?.user) {
-        _cachedClientAuth = { user: meJson.user, token: undefined, ts: Date.now() };
-        return { user: meJson.user, token: undefined };
+        const prefCurr = normalizePreferredCurrencyCode(
+          meJson.preferredCurrency ||
+            meJson.profile?.preferences?.preferredCurrency ||
+            meJson.user?.user_metadata?.preferred_currency ||
+            'AED',
+          'AED'
+        );
+        setCachedAccountPreferredCurrency(prefCurr, { silent: true });
+        _cachedClientAuth = { user: meJson.user, token: undefined, preferredCurrency: prefCurr, ts: Date.now() };
+        return { user: meJson.user, token: undefined, preferredCurrency: prefCurr };
       }
     }
   } catch {}
 
-  return { user: null, token: undefined };
+  try {
+    const supabase = createClient();
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.user) {
+      const prefCurr = session.user.user_metadata?.preferred_currency
+        ? normalizePreferredCurrencyCode(session.user.user_metadata.preferred_currency, 'AED')
+        : getCachedAccountPreferredCurrency();
+      _cachedClientAuth = { user: session.user, token: session.access_token, preferredCurrency: prefCurr, ts: Date.now() };
+      return { user: session.user, token: session.access_token, preferredCurrency: prefCurr };
+    }
+  } catch {}
+
+  return { user: null, token: undefined, preferredCurrency: null };
 }
 const SUPERADMIN_EMAIL_BASE_URL =
   process.env.NEXT_PUBLIC_SUPERADMIN_URL ||
@@ -635,19 +657,60 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
 }) {
   const router = useRouter();
   const [user, setUser] = React.useState<any>(null);
+  const [accountPreferredCurrency, setAccountPreferredCurrency] = React.useState<string | null>(() =>
+    bookingDetails?.preferredCurrency
+      ? normalizePreferredCurrencyCode(bookingDetails.preferredCurrency, "AED")
+      : getCachedAccountPreferredCurrency()
+  );
   const [showAuthDialog, setShowAuthDialog] = React.useState(false);
   const [pendingAction, setPendingAction] = React.useState<"book" | "quote" | null>(null);
 
   React.useEffect(() => {
+    if (bookingDetails?.preferredCurrency) {
+      setAccountPreferredCurrency(normalizePreferredCurrencyCode(bookingDetails.preferredCurrency, "AED"));
+    }
+  }, [bookingDetails?.preferredCurrency]);
+
+  React.useEffect(() => {
+    let mounted = true;
     async function checkAuth() {
-      const { user: resolvedUser } = await resolveActiveClientAuth();
+      const { user: resolvedUser, preferredCurrency: resolvedPrefCurr } = await resolveActiveClientAuth();
+      if (!mounted) return;
       setUser(resolvedUser);
+      if (resolvedUser && resolvedPrefCurr) {
+        setAccountPreferredCurrency(normalizePreferredCurrencyCode(resolvedPrefCurr, "AED"));
+      }
     }
     checkAuth();
+
+    const onCurrencyChanged = (ev: Event) => {
+      const next = (ev as CustomEvent)?.detail?.currency;
+      if (next) {
+        _cachedClientAuth = null;
+        setAccountPreferredCurrency(normalizePreferredCurrencyCode(next, "AED"));
+      }
+    };
+    const onProfileUpdated = () => {
+      _cachedClientAuth = null;
+      checkAuth();
+    };
+    window.addEventListener("transhola:currency-changed", onCurrencyChanged);
+    window.addEventListener("th:profile-updated", onProfileUpdated);
+    return () => {
+      mounted = false;
+      window.removeEventListener("transhola:currency-changed", onCurrencyChanged);
+      window.removeEventListener("th:profile-updated", onProfileUpdated);
+    };
   }, []);
+  const [nativeOptions, setNativeOptions] = React.useState<VehicleOption[]>([]);
+  const [nativeCurrency, setNativeCurrency] = React.useState<string>("AED");
   const [options, setOptions] = React.useState<VehicleOption[]>([]);
-  const [currency, setCurrency] = React.useState<string>("USD");
-  const [currencySymbol, setCurrencySymbol] = React.useState<string>("");
+  const [currency, setCurrency] = React.useState<string>(
+    () => accountPreferredCurrency || "USD"
+  );
+  const [currencySymbol, setCurrencySymbol] = React.useState<string>(
+    () => (accountPreferredCurrency ? getCurrencyDisplaySymbol(accountPreferredCurrency) : "")
+  );
   const [globalTaxes, setGlobalTaxes] = React.useState<any[]>([]);
   const [isLoading, setIsLoading] = React.useState<boolean>(true);
   const [capacityNotice, setCapacityNotice] = React.useState<string | null>(null);
@@ -984,14 +1047,24 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
             waitMinutesTotal: waitTotal,
           };
           const enrichedFallback = fallbackList.map((opt: any) => enrichOptionWithRateBreakdown(opt, enrichCtx));
-          setOptions(enrichedFallback);
-          setCurrency(fallbackCurrency);
-          setCurrencySymbol(fallbackSymbol);
+          const activeTargetCurr = normalizePreferredCurrencyCode(
+            accountPreferredCurrency || getCachedAccountPreferredCurrency() || fallbackCurrency,
+            fallbackCurrency
+          );
+          const activeTargetSym = getCurrencyDisplaySymbol(activeTargetCurr);
+          const convertedFallback = enrichedFallback.map((opt: any) =>
+            convertFleetOptionToCurrency(opt, fallbackCurrency, activeTargetCurr)
+          );
+          setNativeOptions(enrichedFallback);
+          setNativeCurrency(fallbackCurrency);
+          setOptions(convertedFallback);
+          setCurrency(activeTargetCurr);
+          setCurrencySymbol(activeTargetSym);
           setIsEstimatedUnservedArea(!localIsServed);
           setUnservedNoticeText(!localIsServed ? "This is an estimated rate — we don't serve this area yet." : null);
-          if (enrichedFallback.length > 0) {
-            setSelected(enrichedFallback[0]);
-            if (onSelectionChange) onSelectionChange(enrichedFallback[0]);
+          if (convertedFallback.length > 0) {
+            setSelected(convertedFallback[0]);
+            if (onSelectionChange) onSelectionChange(convertedFallback[0]);
           }
           return;
         }
@@ -1036,9 +1109,20 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
         };
         returnedOptions = returnedOptions.map((opt: any) => enrichOptionWithRateBreakdown(opt, enrichCtx));
 
-        setOptions(returnedOptions);
-        setCurrency(retCurrency);
-        setCurrencySymbol(retSymbol);
+        const activeTargetCurr = normalizePreferredCurrencyCode(
+          accountPreferredCurrency || getCachedAccountPreferredCurrency() || retCurrency,
+          retCurrency
+        );
+        const activeTargetSym = getCurrencyDisplaySymbol(activeTargetCurr);
+        const convertedOptions = returnedOptions.map((opt: any) =>
+          convertFleetOptionToCurrency(opt, retCurrency, activeTargetCurr)
+        );
+
+        setNativeOptions(returnedOptions);
+        setNativeCurrency(retCurrency);
+        setOptions(convertedOptions);
+        setCurrency(activeTargetCurr);
+        setCurrencySymbol(activeTargetSym);
         if (data.data?.taxes) setGlobalTaxes(data.data.taxes);
 
         if (data.data?.capacityExceeded && data.data?.message) {
@@ -1048,16 +1132,21 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
         }
 
         if (bookingDetails?.option) {
-          const match = returnedOptions.find((o: any) => o.id === bookingDetails.option.id || o.label === bookingDetails.option.label);
+          const match = convertedOptions.find((o: any) => o.id === bookingDetails.option.id || o.label === bookingDetails.option.label);
           if (match) {
             setSelected(match);
             if (onSelectionChange) onSelectionChange(match);
           } else {
-            setSelected(bookingDetails.option);
-            if (onSelectionChange) onSelectionChange(bookingDetails.option);
+            const convertedExisting = convertFleetOptionToCurrency(
+              bookingDetails.option,
+              bookingDetails.option.currency || retCurrency,
+              activeTargetCurr
+            );
+            setSelected(convertedExisting);
+            if (onSelectionChange) onSelectionChange(convertedExisting);
           }
-        } else if (returnedOptions.length > 0) {
-          const rec = returnedOptions.find((o: any) => o.isRecommended) || returnedOptions[0];
+        } else if (convertedOptions.length > 0) {
+          const rec = convertedOptions.find((o: any) => o.isRecommended) || convertedOptions[0];
           setSelected(rec);
           if (onSelectionChange) onSelectionChange(rec);
         }
@@ -1075,6 +1164,25 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
     bookingDetails?.shuttleVehicles, bookingDetails?.effectiveTotalHours, liveConfigRevision]);
 
   const [selected, setSelected] = React.useState<VehicleOption | null>(null)
+
+  // Live instant currency re-conversion whenever accountPreferredCurrency updates (0ms, no network round-trip)
+  React.useEffect(() => {
+    if (!accountPreferredCurrency || nativeOptions.length === 0) return;
+    const targetCurr = normalizePreferredCurrencyCode(accountPreferredCurrency, nativeCurrency);
+    const targetSym = getCurrencyDisplaySymbol(targetCurr);
+    const reConverted = nativeOptions.map((opt: any) =>
+      convertFleetOptionToCurrency(opt, nativeCurrency, targetCurr)
+    );
+    setOptions(reConverted);
+    setCurrency(targetCurr);
+    setCurrencySymbol(targetSym);
+    setSelected((prev) => {
+      if (!prev) return reConverted[0] || null;
+      const found = reConverted.find((o: any) => o.id === prev.id || o.label === prev.label);
+      return found || convertFleetOptionToCurrency(prev, (prev as any).currency || nativeCurrency, targetCurr);
+    });
+  }, [accountPreferredCurrency, nativeOptions, nativeCurrency]);
+
   const [localAmenities, setLocalAmenities] = React.useState<string[]>(() =>
     Array.isArray(bookingDetails?.selectedAmenities) ? bookingDetails.selectedAmenities : []
   )
@@ -1115,6 +1223,12 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
       daysCount: resolvedDaysCount,
     })
   }, [selected, activeAmenities, resolvedCountryForPricing, currency, resolvedDaysCount])
+
+  React.useEffect(() => {
+    if (effectiveSelected && onSelectionChange) {
+      onSelectionChange(effectiveSelected)
+    }
+  }, [effectiveSelected, onSelectionChange])
 
   const effectiveBookingDetails = React.useMemo(
     () => ({
@@ -2074,8 +2188,12 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
           isOpen={showAuthDialog} 
           onClose={() => { setShowAuthDialog(false); setPendingAction(null); }} 
           onSuccess={async () => {
-            const { user: resolvedUser } = await resolveActiveClientAuth();
+            _cachedClientAuth = null;
+            const { user: resolvedUser, preferredCurrency: resolvedPrefCurr } = await resolveActiveClientAuth();
             setUser(resolvedUser);
+            if (resolvedUser && resolvedPrefCurr) {
+              setAccountPreferredCurrency(normalizePreferredCurrencyCode(resolvedPrefCurr, "AED"));
+            }
             setShowAuthDialog(false);
             if (pendingAction === "book") setStep("payment");
             if (pendingAction === "quote") handleSaveQuote();

@@ -34,6 +34,11 @@ import {
   validatePhoneAgainstSuperAdminRule,
 } from '@/lib/superadmin-phone-config'
 import {
+  SUPPORTED_CURRENCY_LIST,
+  getCurrencyMeta,
+  setCachedAccountPreferredCurrency,
+} from '@/lib/currency-preferences'
+import {
   Building2,
   User,
   Users,
@@ -356,6 +361,9 @@ function ProfileInner() {
       if (res.ok && json?.id) {
         setData(json)
         setDraft(JSON.parse(JSON.stringify(json)))
+        if (json?.personal?.preferredCurrency) {
+          setCachedAccountPreferredCurrency(json.personal.preferredCurrency, { silent: true })
+        }
       }
     } catch (err) {
       console.error('Failed to load profile:', err)
@@ -386,6 +394,29 @@ function ProfileInner() {
         }
       })
       .catch(() => {})
+
+    const onCurrencyChanged = (ev: Event) => {
+      const nextCurr = (ev as CustomEvent)?.detail?.currency
+      if (!nextCurr) return
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              personal: { ...prev.personal, preferredCurrency: nextCurr },
+            }
+          : prev
+      )
+      setDraft((prev) =>
+        prev
+          ? {
+              ...prev,
+              personal: { ...prev.personal, preferredCurrency: nextCurr },
+            }
+          : prev
+      )
+    }
+    window.addEventListener('transhola:currency-changed', onCurrencyChanged)
+    return () => window.removeEventListener('transhola:currency-changed', onCurrencyChanged)
   }, [fetchProfileData])
 
   React.useEffect(() => {
@@ -455,6 +486,9 @@ function ProfileInner() {
         return
       }
 
+      if (draft.personal.preferredCurrency) {
+        setCachedAccountPreferredCurrency(draft.personal.preferredCurrency)
+      }
       await fetchProfileData()
       setIsEditMode(false)
       setBanner({ type: 'success', text: 'Profile changes saved cleanly.' })
@@ -1763,7 +1797,7 @@ function ProfileInner() {
               />
               <ReadOnlyFieldTile
                 label="Preferred Currency"
-                value={activeView.personal.preferredCurrency}
+                value={getCurrencyMeta(activeView.personal.preferredCurrency).label}
               />
             </div>
 
@@ -1802,10 +1836,11 @@ function ProfileInner() {
                     className="w-full h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-sm font-semibold"
                   >
                     <option value="AED">AED (د.إ)</option>
-                    <option value="EUR">EUR (€)</option>
-                    <option value="USD">USD ($)</option>
-                    <option value="MAD">MAD (DH)</option>
-                    <option value="GBP">GBP (£)</option>
+                    {SUPPORTED_CURRENCY_LIST.filter((c) => c.code !== 'AED').map((curr) => (
+                      <option key={curr.code} value={curr.code}>
+                        {curr.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
