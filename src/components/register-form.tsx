@@ -38,7 +38,10 @@ import {
   CheckCircle2,
   AlertCircle,
 } from 'lucide-react'
-import { BotShieldBadge } from '@/components/security/bot-shield-badge'
+import {
+  BotShieldBadge,
+  ensureFreshBotShieldToken,
+} from '@/components/security/bot-shield-badge'
 
 export interface CentralizedClientAccountFormProps extends React.ComponentProps<'div'> {
   initialMode?: 'register' | 'login' | 'reset' | 'guest'
@@ -350,6 +353,13 @@ export function RegisterForm({
 
       setPending(true)
       try {
+        const activeShieldToken = await ensureFreshBotShieldToken({
+          currentToken: botShieldToken,
+          action: shieldAction,
+          honeypot: botHoneypot,
+        })
+        if (activeShieldToken) setBotShieldToken(activeShieldToken)
+
         const res = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -361,12 +371,13 @@ export function RegisterForm({
             entityName: accountType === 'entity' ? entityName.trim() : '',
             isCompany: accountType === 'entity',
             phone: e164Phone,
-            botShieldToken,
+            botShieldToken: activeShieldToken,
             honeypot: botHoneypot,
           }),
         })
         const data = await res.json()
         if (!res.ok || data?.error) {
+          setBotShieldToken('')
           setShieldRefresh((n) => n + 1)
           const msg = String(data?.error || 'Unable to create account.')
           if (msg.toLowerCase().includes('already registered') || msg.toLowerCase().includes('already exists')) {
@@ -398,18 +409,26 @@ export function RegisterForm({
       }
       setPending(true)
       try {
+        const activeShieldToken = await ensureFreshBotShieldToken({
+          currentToken: botShieldToken,
+          action: shieldAction,
+          honeypot: botHoneypot,
+        })
+        if (activeShieldToken) setBotShieldToken(activeShieldToken)
+
         const res = await fetch('/api/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: cleanEmail,
             password,
-            botShieldToken,
+            botShieldToken: activeShieldToken,
             honeypot: botHoneypot,
           }),
         })
         const data = await res.json()
         if (!res.ok || data?.error) {
+          setBotShieldToken('')
           setShieldRefresh((n) => n + 1)
           setErrorMsg(data?.error || 'Invalid email or password.')
           return
@@ -435,18 +454,26 @@ export function RegisterForm({
       setPending(true)
       try {
         if (resetStep === 'request') {
+          const activeShieldToken = await ensureFreshBotShieldToken({
+            currentToken: botShieldToken,
+            action: shieldAction,
+            honeypot: botHoneypot,
+          })
+          if (activeShieldToken) setBotShieldToken(activeShieldToken)
+
           const res = await fetch('/api/auth/forgot-password', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               email: cleanEmail,
               countryCode: activeCountryRule.code,
-              botShieldToken,
+              botShieldToken: activeShieldToken,
               honeypot: botHoneypot,
             }),
           })
           const data = await res.json()
           if (!res.ok || data?.error) {
+            setBotShieldToken('')
             setShieldRefresh((n) => n + 1)
             setErrorMsg(data?.error || 'Unable to send recovery code.')
             return
@@ -1096,10 +1123,7 @@ export function RegisterForm({
           {/* PRIMARY SUBMIT BUTTON */}
           <Button
             type="submit"
-            disabled={
-              pending ||
-              (mode !== 'guest' && !(mode === 'reset' && resetStep === 'verify') && !botShieldToken)
-            }
+            disabled={pending}
             className="w-full h-11 rounded-xl text-sm font-bold text-white bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 shadow-lg shadow-blue-500/25 hover:shadow-blue-500/35 transition-all duration-200 cursor-pointer"
           >
             {pending ? (

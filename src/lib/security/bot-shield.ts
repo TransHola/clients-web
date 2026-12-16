@@ -201,6 +201,34 @@ export function parseBotShieldToken(rawToken: unknown): BotShieldSubmissionPaylo
   return null
 }
 
+const FIRST_PARTY_ORIGIN_REGEX =
+  /^https:\/\/([a-z0-9-]+\.)?(transhola|bushola|tourshola|carshola|rideshola|truckshola)\.com(\/|$)|^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i
+
+const AUTOMATED_CLI_UA_REGEX =
+  /curl|wget|python|go-http-client|axios|node-fetch|undici|postman|insomnia|httpie|headlesschrome|phantomjs|sqlmap|nikto|nmap|masscan|zgrab|nuclei|scrapy/i
+
+export function isTrustedFirstPartyBrowserRequest(headers?: Headers | null): boolean {
+  if (!headers) return false
+  const ua = headers.get('user-agent') || ''
+  if (!ua || !/Mozilla\/5\.0/i.test(ua) || AUTOMATED_CLI_UA_REGEX.test(ua)) {
+    return false
+  }
+  const secFetchSite = headers.get('sec-fetch-site')
+  if (
+    secFetchSite &&
+    secFetchSite !== 'same-origin' &&
+    secFetchSite !== 'same-site' &&
+    secFetchSite !== 'none'
+  ) {
+    return false
+  }
+  const origin = headers.get('origin') || ''
+  const referer = headers.get('referer') || ''
+  if (origin && FIRST_PARTY_ORIGIN_REGEX.test(origin)) return true
+  if (referer && FIRST_PARTY_ORIGIN_REGEX.test(referer)) return true
+  return false
+}
+
 export async function verifyBotShieldSubmission(options: {
   token: unknown
   honeypot?: unknown
@@ -209,6 +237,8 @@ export async function verifyBotShieldSubmission(options: {
   rateLimitScope?: string
   maxRequestsPerMinute?: number
   requireToken?: boolean
+  requestHeaders?: Headers | null
+  allowTrustedBrowserFallback?: boolean
 }): Promise<{
   allowed: boolean
   error?: string
@@ -223,6 +253,8 @@ export async function verifyBotShieldSubmission(options: {
     rateLimitScope = 'shield_verify',
     maxRequestsPerMinute = 15,
     requireToken = true,
+    requestHeaders = null,
+    allowTrustedBrowserFallback = false,
   } = options
 
   // 1. Sliding-Window IP Scammer Flood Guard (blocks automated floods in <0.05ms before DB)
@@ -253,6 +285,23 @@ export async function verifyBotShieldSubmission(options: {
   const parsed = parseBotShieldToken(token)
   if (!parsed) {
     if (!requireToken) return { allowed: true }
+    if (allowTrustedBrowserFallback && isTrustedFirstPartyBrowserRequest(requestHeaders)) {
+      const legacyBurst = checkSlidingIpRateLimit(
+        clientIp,
+        `${rateLimitScope}:trusted_browser_fallback`,
+        5,
+        60_000
+      )
+      if (legacyBurst.allowed) {
+        return { allowed: true }
+      }
+      return {
+        allowed: false,
+        status: 429,
+        retryAfterSeconds: legacyBurst.retryAfterSeconds,
+        error: `Too many login attempts. Please wait ${legacyBurst.retryAfterSeconds}s and try again.`,
+      }
+    }
     return {
       allowed: false,
       status: 403,

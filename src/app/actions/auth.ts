@@ -40,9 +40,11 @@ export async function login(formData: FormData) {
   let userAgent = 'Unknown Browser'
   let hostHeader: string | null = null
   let protoHeader: string | null = 'https'
+  let reqHeadersObj: Headers | null = null
 
   try {
     const reqHeaders = await headers()
+    reqHeadersObj = reqHeaders
     clientIp = extractClientIp(reqHeaders)
     userAgent = reqHeaders.get('user-agent') || 'Unknown Browser'
     hostHeader = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host')
@@ -65,6 +67,8 @@ export async function login(formData: FormData) {
     clientIp,
     rateLimitScope: 'client_login_action',
     maxRequestsPerMinute: 12,
+    requestHeaders: reqHeadersObj,
+    allowTrustedBrowserFallback: true,
   })
   if (!shield.allowed) {
     await enforceConstantTime(startTime, 250)

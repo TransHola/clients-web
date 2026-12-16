@@ -2,6 +2,9 @@ import { Suspense } from "react"
 import { ResetPasswordForm } from "@/components/reset-password-form"
 import { CustomerAuthSplitLayout } from "@/components/auth/customer-auth-showcase"
 
+export const dynamic = "force-dynamic"
+export const revalidate = 0
+
 export default function ResetPasswordPage() {
   return (
     <CustomerAuthSplitLayout mode="reset">

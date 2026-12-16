@@ -27,7 +27,10 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { BotShieldBadge } from "@/components/security/bot-shield-badge"
+import {
+  BotShieldBadge,
+  ensureFreshBotShieldToken,
+} from "@/components/security/bot-shield-badge"
 
 export interface LostFoundItem {
   id: string
@@ -271,17 +274,25 @@ export function LostFoundTracker() {
 
     setIsSubmitting(true)
     try {
+      const activeShieldToken = await ensureFreshBotShieldToken({
+        currentToken: botShieldToken,
+        action: "support_lost_found",
+        honeypot: botHoneypot,
+      })
+      if (activeShieldToken) setBotShieldToken(activeShieldToken)
+
       const shieldRes = await fetch("/api/support/verify-submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "support_lost_found",
-          botShieldToken,
+          botShieldToken: activeShieldToken,
           honeypot: botHoneypot,
         }),
       })
       const shieldJson = await shieldRes.json().catch(() => ({}))
       if (!shieldRes.ok || !shieldJson?.ok) {
+        setBotShieldToken("")
         setShieldRefresh((n) => n + 1)
         throw new Error(shieldJson?.error || "Security verification failed. Please submit again.")
       }
@@ -665,7 +676,7 @@ export function LostFoundTracker() {
               </Button>
               <Button
                 type="submit"
-                disabled={isSubmitting || !selectedTrip || !botShieldToken}
+                disabled={isSubmitting || !selectedTrip}
                 className="h-11 px-6 rounded-xl font-black bg-blue-600 hover:bg-blue-700 text-white gap-2 text-xs shadow-sm disabled:opacity-50 cursor-pointer"
               >
                 {isSubmitting ? (

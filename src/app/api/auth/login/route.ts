@@ -79,6 +79,8 @@ export async function POST(request: NextRequest) {
       rateLimitScope: 'client_login_api',
       maxRequestsPerMinute: 12,
       requireToken: true,
+      requestHeaders: request.headers,
+      allowTrustedBrowserFallback: true,
     })
     if (!shield.allowed) {
       await enforceConstantTime(startTime, 250)

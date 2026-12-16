@@ -33,7 +33,10 @@ import {
   Download
 } from "lucide-react"
 import { LostFoundTracker } from "@/components/support/lost-found-tracker"
-import { BotShieldBadge } from "@/components/security/bot-shield-badge"
+import {
+  BotShieldBadge,
+  ensureFreshBotShieldToken,
+} from "@/components/security/bot-shield-badge"
 import {
   CHAT_FILE_ACCEPT,
   encodeChatAttachmentMessage,
@@ -262,17 +265,25 @@ export default function SupportPage() {
 
     setIsSubmittingTicket(true)
     try {
+      const activeShieldToken = await ensureFreshBotShieldToken({
+        currentToken: botShieldToken,
+        action: "support_ticket",
+        honeypot: botHoneypot,
+      })
+      if (activeShieldToken) setBotShieldToken(activeShieldToken)
+
       const shieldRes = await fetch("/api/support/verify-submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "support_ticket",
-          botShieldToken,
+          botShieldToken: activeShieldToken,
           honeypot: botHoneypot,
         }),
       })
       const shieldJson = await shieldRes.json().catch(() => ({}))
       if (!shieldRes.ok || !shieldJson?.ok) {
+        setBotShieldToken("")
         setShieldRefresh((n) => n + 1)
         throw new Error(shieldJson?.error || "Security verification failed. Please submit again.")
       }
@@ -778,7 +789,7 @@ export default function SupportPage() {
                   </Button>
                   <Button
                     type="submit"
-                    disabled={isSubmittingTicket || !botShieldToken}
+                    disabled={isSubmittingTicket}
                     className="h-11 px-6 rounded-xl font-black bg-blue-600 hover:bg-blue-700 text-white gap-2 text-xs shadow-sm cursor-pointer disabled:opacity-50"
                   >
                     {isSubmittingTicket ? (

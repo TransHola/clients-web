@@ -2,6 +2,9 @@ import { Suspense } from "react"
 import { RegisterForm } from "@/components/register-form"
 import { CustomerAuthSplitLayout } from "@/components/auth/customer-auth-showcase"
 
+export const dynamic = "force-dynamic"
+export const revalidate = 0
+
 export default function RegisterPage() {
   return (
     <CustomerAuthSplitLayout mode="register">
