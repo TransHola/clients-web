@@ -85,6 +85,11 @@ export default function BookingSuccessPage() {
     booking?.booking_ref ||
     details?.ref ||
     (id ? `TRN-${String(id).substring(0, 8).toUpperCase()}` : "TRN-CONFIRMED")
+  const amendmentRef =
+    details?.latestAmendmentRef ||
+    (Array.isArray(details?.modificationHistory) && details.modificationHistory.length > 0
+      ? `${ref}-R${details.modificationHistory.length}`
+      : undefined)
 
   const sched = useMemo(() => resolveTripSchedule(details, booking), [details, booking])
 
@@ -207,6 +212,7 @@ export default function BookingSuccessPage() {
       <div className="w-full z-10">
         <AirlineBoardingPass
           bookingRef={ref}
+          amendmentRef={amendmentRef}
           passengerName={passengerName}
           passengersCount={passengersCount}
           fleetLabel={exactVehicles}

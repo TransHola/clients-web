@@ -1,14 +1,18 @@
 "use client"
 
 import React, { useEffect, useMemo, useRef, useState } from "react"
+import { useRouter } from "next/navigation"
 import {
   AlertTriangle,
   ArrowRight,
   Bus,
   Calendar,
+  Check,
   CheckCircle2,
   Clock,
   Coins,
+  Copy,
+  FileText,
   Loader2,
   MapPin,
   Minus,
@@ -37,6 +41,20 @@ interface EditableStop {
   address: string
   coord: CoordPair | null
   waitMin: number
+}
+
+interface BaselineSnapshot {
+  tripType: "one-way" | "roundtrip" | "shuttle"
+  passengers: number
+  startDate: string
+  startTime: string
+  endDate: string
+  endTime: string
+  pickupAddress: string
+  dropoffAddress: string
+  stopsSig: string
+  stopsDisplay: string
+  notes: string
 }
 
 export interface EditUpcomingTripDialogProps {
@@ -68,8 +86,15 @@ export interface EditUpcomingTripDialogProps {
   onSaved: () => void
 }
 
-function toLocalDateInput(iso?: string): string {
+function toLocalDateInput(iso?: string, explicitDate?: string): string {
+  if (explicitDate && /^\d{4}-\d{2}-\d{2}$/.test(explicitDate.trim())) {
+    return explicitDate.trim()
+  }
   if (!iso) return new Date(Date.now() + 86400_000).toISOString().slice(0, 10)
+  const directMatch = String(iso).match(/^(\d{4}-\d{2}-\d{2})/)
+  if (directMatch && !String(iso).endsWith("Z") && !/[+-]\d{2}:?\d{2}$/.test(String(iso))) {
+    return directMatch[1]
+  }
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return new Date(Date.now() + 86400_000).toISOString().slice(0, 10)
   const yyyy = d.getFullYear()
@@ -78,10 +103,35 @@ function toLocalDateInput(iso?: string): string {
   return `${yyyy}-${mm}-${dd}`
 }
 
-function toLocalTimeInput(iso?: string): string {
-  if (!iso) return "09:00"
+function normalizeExplicitTime24(raw?: string): string | null {
+  if (!raw || !String(raw).trim()) return null
+  const t = String(raw).trim()
+  const ampm = t.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/i)
+  if (ampm) {
+    let h = parseInt(ampm[1], 10)
+    const m = ampm[2]
+    const mer = ampm[3].toUpperCase()
+    if (mer === "PM" && h < 12) h += 12
+    if (mer === "AM" && h === 12) h = 0
+    return `${String(h).padStart(2, "0")}:${m}`
+  }
+  const h24 = t.match(/^(\d{1,2}):(\d{2})/)
+  if (h24) {
+    return `${String(Math.min(23, Math.max(0, parseInt(h24[1], 10)))).padStart(2, "0")}:${h24[2]}`
+  }
+  return null
+}
+
+function toLocalTimeInput(iso?: string, explicitTime?: string, fallback = "09:00"): string {
+  const normExplicit = normalizeExplicitTime24(explicitTime)
+  if (normExplicit) return normExplicit
+  if (!iso) return fallback
+  const wallMatch = String(iso).match(/T(\d{2}:\d{2})/)
+  if (wallMatch && !String(iso).endsWith("Z") && !/[+-]\d{2}:?\d{2}$/.test(String(iso))) {
+    return wallMatch[1]
+  }
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return "09:00"
+  if (Number.isNaN(d.getTime())) return fallback
   const hh = String(d.getHours()).padStart(2, "0")
   const min = String(d.getMinutes()).padStart(2, "0")
   return `${hh}:${min}`
@@ -92,6 +142,12 @@ function normalizeTripType(raw?: string): "one-way" | "roundtrip" | "shuttle" {
   if (s.includes("round") || s === "multi-day") return "roundtrip"
   if (s.includes("shuttle")) return "shuttle"
   return "one-way"
+}
+
+function formatTripTypeDisplay(slug: string): string {
+  if (slug === "roundtrip") return "Round Trip"
+  if (slug === "shuttle") return "Shuttle"
+  return "One Way"
 }
 
 function formatMoney(amount: number, currency = "AED"): string {
@@ -167,7 +223,7 @@ function GisAddressField({
       } finally {
         setIsSearching(false)
       }
-    }, 180)
+    }, 160)
   }
 
   return (
@@ -242,35 +298,15 @@ export function EditUpcomingTripDialog({
   booking,
   onSaved,
 }: EditUpcomingTripDialogProps) {
+  const router = useRouter()
   const currency = booking.currency || "AED"
-
-  const initialStops = useMemo<EditableStop[]>(() => {
-    const rawStops =
-      booking.rawDetails?.stops ||
-      booking.route?.stops ||
-      []
-    if (!Array.isArray(rawStops)) return []
-    return rawStops
-      .map((s: any, idx: number) => {
-        const addr = String(s?.address || s?.value || s?.name || "").trim()
-        const cLat = Number(s?.coord?.lat ?? s?.loc?.coordinate?.lat ?? s?.latitude)
-        const cLon = Number(s?.coord?.lon ?? s?.loc?.coordinate?.lon ?? s?.longitude)
-        return {
-          id: `stop-${idx}-${Date.now()}`,
-          address: addr,
-          coord: Number.isFinite(cLat) && Number.isFinite(cLon) && cLat !== 0 ? { lat: cLat, lon: cLon } : null,
-          waitMin: Math.max(0, Number(s?.waitMin ?? 15)),
-        }
-      })
-      .filter((s) => Boolean(s.address))
-  }, [booking])
 
   const [tripType, setTripType] = useState<"one-way" | "roundtrip" | "shuttle">("one-way")
   const [passengers, setPassengers] = useState<number>(1)
   const [startDate, setStartDate] = useState<string>("")
   const [startTime, setStartTime] = useState<string>("09:00")
   const [endDate, setEndDate] = useState<string>("")
-  const [endTime, setEndTime] = useState<string>("13:00")
+  const [endTime, setEndTime] = useState<string>("17:00")
   const [pickupAddress, setPickupAddress] = useState<string>("")
   const [pickupCoord, setPickupCoord] = useState<CoordPair | null>(null)
   const [dropoffAddress, setDropoffAddress] = useState<string>("")
@@ -278,47 +314,231 @@ export function EditUpcomingTripDialog({
   const [stops, setStops] = useState<EditableStop[]>([])
   const [notes, setNotes] = useState<string>("")
 
+  const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null)
+  const hydratedSessionKeyRef = useRef<string | null>(null)
+
   const [preview, setPreview] = useState<any>(null)
   const [isPreviewLoading, setIsPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState(false)
-  const [saveSuccess, setSaveSuccess] = useState(false)
+  const [committedResult, setCommittedResult] = useState<any>(null)
+  const [copiedRef, setCopiedRef] = useState(false)
 
-  // Hydrate editor whenever dialog opens
+  // Hydrate strictly ONCE when dialog opens for a booking — NEVER wipe user edits on background realtime refreshes!
   useEffect(() => {
-    if (!open || !booking) return
-    setTripType(normalizeTripType(booking.rawDetails?.tripType || booking.activityType))
-    setPassengers(Math.max(1, Number(booking.totalPax || 1)))
-    setStartDate(toLocalDateInput(booking.schedule?.start))
-    setStartTime(toLocalTimeInput(booking.schedule?.start))
-    setEndDate(toLocalDateInput(booking.schedule?.end || booking.schedule?.start))
-    setEndTime(toLocalTimeInput(booking.schedule?.end))
-    setPickupAddress(booking.route?.pickup === "Unknown" ? "" : booking.route?.pickup || "")
+    if (!open) {
+      hydratedSessionKeyRef.current = null
+      return
+    }
+    if (!booking?.id) return
+    const sessionKey = `${booking.id}`
+    if (hydratedSessionKeyRef.current === sessionKey) {
+      return
+    }
+    hydratedSessionKeyRef.current = sessionKey
+
+    const rawDetails = booking.rawDetails || {}
+    const initTripType = normalizeTripType(rawDetails.tripType || booking.activityType)
+    const initPax = Math.max(1, Number(booking.totalPax || rawDetails.passengers || 1))
+    const initStartDate = toLocalDateInput(
+      booking.schedule?.start,
+      rawDetails.startDate || rawDetails.date || rawDetails.pickupDate
+    )
+    const initStartTime = toLocalTimeInput(
+      booking.schedule?.start,
+      rawDetails.startTime || rawDetails.time || rawDetails.pickupTime,
+      "09:00"
+    )
+    const initEndDate = toLocalDateInput(
+      booking.schedule?.end || booking.schedule?.start,
+      rawDetails.endDate || initStartDate
+    )
+    const initEndTime = toLocalTimeInput(
+      booking.schedule?.end,
+      rawDetails.endTime,
+      "17:00"
+    )
+    const initPickup = booking.route?.pickup === "Unknown" ? "" : (booking.route?.pickup || "").trim()
+    const initDropoff =
+      booking.route?.destination === "Unknown" ? "" : (booking.route?.destination || "").trim()
+
+    const rawStops = Array.isArray(rawDetails.stops)
+      ? rawDetails.stops
+      : Array.isArray(booking.route?.stops)
+        ? booking.route.stops
+        : []
+    const parsedStops: EditableStop[] = rawStops
+      .map((s: any, idx: number) => {
+        const addr = String(s?.address || s?.value || s?.loc?.address || s?.name || "").trim()
+        const cLat = Number(s?.coord?.lat ?? s?.loc?.coordinate?.lat ?? s?.latitude)
+        const cLon = Number(s?.coord?.lon ?? s?.loc?.coordinate?.lon ?? s?.longitude)
+        return {
+          id: `stop-init-${idx}-${Date.now()}`,
+          address: addr,
+          coord:
+            Number.isFinite(cLat) && Number.isFinite(cLon) && (cLat !== 0 || cLon !== 0)
+              ? { lat: cLat, lon: cLon }
+              : null,
+          waitMin: Math.max(0, Number(s?.waitMin ?? s?.stopDurationMin ?? 15)),
+        }
+      })
+      .filter((s: EditableStop) => Boolean(s.address))
+
+    const initNotes =
+      booking.notes && booking.notes !== "No special instructions or notes provided."
+        ? booking.notes.trim()
+        : String(rawDetails.notes || rawDetails.specialInstructions || "").trim()
+
+    setTripType(initTripType)
+    setPassengers(initPax)
+    setStartDate(initStartDate)
+    setStartTime(initStartTime)
+    setEndDate(initEndDate)
+    setEndTime(initEndTime)
+    setPickupAddress(initPickup)
     setPickupCoord(
       booking.route?.pickupLoc?.lat && booking.route?.pickupLoc?.lng
         ? { lat: booking.route.pickupLoc.lat, lon: booking.route.pickupLoc.lng }
         : null
     )
-    setDropoffAddress(booking.route?.destination === "Unknown" ? "" : booking.route?.destination || "")
+    setDropoffAddress(initDropoff)
     setDropoffCoord(
       booking.route?.dropoffLoc?.lat && booking.route?.dropoffLoc?.lng
         ? { lat: booking.route.dropoffLoc.lat, lon: booking.route.dropoffLoc.lng }
         : null
     )
-    setStops(initialStops)
-    const cleanNotes =
-      booking.notes && booking.notes !== "No special instructions or notes provided."
-        ? booking.notes
-        : booking.rawDetails?.notes || ""
-    setNotes(cleanNotes)
+    setStops(parsedStops)
+    setNotes(initNotes)
+
+    setBaseline({
+      tripType: initTripType,
+      passengers: initPax,
+      startDate: initStartDate,
+      startTime: initStartTime,
+      endDate: initEndDate,
+      endTime: initEndTime,
+      pickupAddress: initPickup,
+      dropoffAddress: initDropoff,
+      stopsSig: parsedStops.map((s) => `${s.address.toLowerCase()}@${s.waitMin}`).join("||"),
+      stopsDisplay:
+        parsedStops.length > 0
+          ? parsedStops.map((s) => `${s.address.split(",")[0]} (${s.waitMin}m)`).join(" → ")
+          : "Direct (0 stops)",
+      notes: initNotes,
+    })
+
     setPreview(null)
     setPreviewError(null)
-    setSaveSuccess(false)
-  }, [open, booking, initialStops])
+    setIsSaving(false)
+    setCommittedResult(null)
+  }, [open, booking])
 
-  // Live debounced route & fee recalculation preview
+  const validFilledStops = useMemo(
+    () => stops.filter((s) => s.address.trim().length > 0),
+    [stops]
+  )
+  const hasBlankIncompleteStop = useMemo(
+    () => stops.some((s) => s.address.trim().length === 0),
+    [stops]
+  )
+
+  // Instant deterministic client-side diff so the Confirm button & Audit Log preview respond at 0ms
+  const localChanges = useMemo(() => {
+    if (!baseline) return []
+    const list: Array<{ field: string; label: string; before: string; after: string }> = []
+    if (pickupAddress.trim() && pickupAddress.trim() !== baseline.pickupAddress) {
+      list.push({
+        field: "pickup_location",
+        label: "Pickup Location",
+        before: baseline.pickupAddress || "Origin",
+        after: pickupAddress.trim(),
+      })
+    }
+    if (dropoffAddress.trim() && dropoffAddress.trim() !== baseline.dropoffAddress) {
+      list.push({
+        field: "dropoff_location",
+        label: "Destination Location",
+        before: baseline.dropoffAddress || "Destination",
+        after: dropoffAddress.trim(),
+      })
+    }
+    const currentStopsSig = validFilledStops
+      .map((s) => `${s.address.trim().toLowerCase()}@${s.waitMin}`)
+      .join("||")
+    if (currentStopsSig !== baseline.stopsSig) {
+      list.push({
+        field: "stops",
+        label: "Intermediate Stops",
+        before: baseline.stopsDisplay,
+        after:
+          validFilledStops.length > 0
+            ? validFilledStops
+                .map((s) => `${s.address.trim().split(",")[0]} (${s.waitMin}m)`)
+                .join(" → ")
+            : "Direct (0 stops)",
+      })
+    }
+    if (startDate !== baseline.startDate || startTime !== baseline.startTime) {
+      list.push({
+        field: "pickup_date",
+        label: "Pickup Schedule",
+        before: `${baseline.startDate} · ${baseline.startTime}`,
+        after: `${startDate} · ${startTime}`,
+      })
+    }
+    if (
+      tripType !== "one-way" &&
+      (endDate !== baseline.endDate || endTime !== baseline.endTime)
+    ) {
+      list.push({
+        field: "end_time",
+        label: "Return / Finish Time",
+        before: `${baseline.endDate} · ${baseline.endTime}`,
+        after: `${endDate} · ${endTime}`,
+      })
+    }
+    if (passengers !== baseline.passengers) {
+      list.push({
+        field: "passengers",
+        label: "Passengers",
+        before: `${baseline.passengers} Pax`,
+        after: `${passengers} Pax`,
+      })
+    }
+    if (tripType !== baseline.tripType) {
+      list.push({
+        field: "trip_type",
+        label: "Trip Type",
+        before: formatTripTypeDisplay(baseline.tripType),
+        after: formatTripTypeDisplay(tripType),
+      })
+    }
+    if (notes.trim() !== baseline.notes) {
+      list.push({
+        field: "notes",
+        label: "Special Instructions",
+        before: baseline.notes || "None",
+        after: notes.trim() || "None",
+      })
+    }
+    return list
+  }, [
+    baseline,
+    pickupAddress,
+    dropoffAddress,
+    validFilledStops,
+    startDate,
+    startTime,
+    endDate,
+    endTime,
+    passengers,
+    tripType,
+    notes,
+  ])
+
+  // Live debounced route & SuperAdmin Go Rate Engine recalculation preview
   useEffect(() => {
-    if (!open || !booking?.id) return
+    if (!open || !booking?.id || committedResult) return
     if (!pickupAddress.trim() || !dropoffAddress.trim() || !startDate) return
 
     const ctrl = new AbortController()
@@ -339,18 +559,16 @@ export function EditUpcomingTripDialog({
             startTime,
             endDate: tripType !== "one-way" ? endDate || startDate : startDate,
             endTime: tripType !== "one-way" ? endTime : undefined,
-            pickupAddress,
+            pickupAddress: pickupAddress.trim(),
             pickupCoord,
-            dropoffAddress,
+            dropoffAddress: dropoffAddress.trim(),
             dropoffCoord,
-            stops: stops
-              .filter((s) => s.address.trim().length > 0)
-              .map((s) => ({
-                address: s.address.trim(),
-                coord: s.coord,
-                waitMin: s.waitMin,
-              })),
-            notes,
+            stops: validFilledStops.map((s) => ({
+              address: s.address.trim(),
+              coord: s.coord,
+              waitMin: s.waitMin,
+            })),
+            notes: notes.trim(),
           }),
         })
         const json = await res.json().catch(() => ({}))
@@ -361,12 +579,12 @@ export function EditUpcomingTripDialog({
         }
       } catch (err: any) {
         if (err?.name !== "AbortError") {
-          setPreviewError("Network timeout while previewing fare adjustment.")
+          setPreviewError("Unable to reach rate calculator. You can still confirm to compute on save.")
         }
       } finally {
         setIsPreviewLoading(false)
       }
-    }, 320)
+    }, 240)
 
     return () => {
       clearTimeout(timer)
@@ -375,6 +593,7 @@ export function EditUpcomingTripDialog({
   }, [
     open,
     booking?.id,
+    committedResult,
     tripType,
     passengers,
     startDate,
@@ -385,17 +604,25 @@ export function EditUpcomingTripDialog({
     pickupCoord,
     dropoffAddress,
     dropoffCoord,
-    stops,
+    validFilledStops,
     notes,
   ])
 
   const handleCommitChanges = async () => {
     if (!booking?.id || isSaving) return
+
+    if (hasBlankIncompleteStop) {
+      setPreviewError(
+        "Please enter an address for your added Intermediate Stop (or click the trash icon to remove the blank stop) before confirming."
+      )
+      return
+    }
+
     setIsSaving(true)
     setPreviewError(null)
     try {
       const ctrl = new AbortController()
-      const timeout = setTimeout(() => ctrl.abort(), 6000)
+      const timeout = setTimeout(() => ctrl.abort(), 15000)
       const res = await fetch(`/api/trips/${encodeURIComponent(booking.id)}/modify`, {
         method: "POST",
         credentials: "include",
@@ -409,18 +636,16 @@ export function EditUpcomingTripDialog({
           startTime,
           endDate: tripType !== "one-way" ? endDate || startDate : startDate,
           endTime: tripType !== "one-way" ? endTime : undefined,
-          pickupAddress,
+          pickupAddress: pickupAddress.trim(),
           pickupCoord,
-          dropoffAddress,
+          dropoffAddress: dropoffAddress.trim(),
           dropoffCoord,
-          stops: stops
-            .filter((s) => s.address.trim().length > 0)
-            .map((s) => ({
-              address: s.address.trim(),
-              coord: s.coord,
-              waitMin: s.waitMin,
-            })),
-          notes,
+          stops: validFilledStops.map((s) => ({
+            address: s.address.trim(),
+            coord: s.coord,
+            waitMin: s.waitMin,
+          })),
+          notes: notes.trim(),
         }),
       })
       clearTimeout(timeout)
@@ -430,23 +655,235 @@ export function EditUpcomingTripDialog({
         setIsSaving(false)
         return
       }
-      setSaveSuccess(true)
+
+      setCommittedResult(json)
+      setIsSaving(false)
       onSaved()
-      setTimeout(() => {
-        setIsSaving(false)
-        onOpenChange(false)
-      }, 650)
     } catch (err: any) {
-      setPreviewError(err?.message || "Unable to commit trip modification.")
+      const msg =
+        err?.name === "AbortError"
+          ? "Request timed out while saving modifications. Please click Confirm & Update Trip again."
+          : err?.message || "Unable to commit trip modification."
+      setPreviewError(msg)
       setIsSaving(false)
     }
   }
 
   if (!open) return null
 
+  // ─── POST-COMMIT UPDATED BOOKING CONFIRMATION VIEW ──────────────────────────
+  if (committedResult?.committed) {
+    const sum = committedResult.updatedSummary || {}
+    const finCommitted = committedResult.financial || {}
+    const delta = Number(finCommitted.feeDelta ?? sum.feeDelta ?? 0)
+    const amendmentRef = String(
+      committedResult.amendmentRef || sum.amendmentRef || `${booking.ref}-R1`
+    )
+
+    const handleCopyAmendment = () => {
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        navigator.clipboard.writeText(amendmentRef).catch(() => {})
+        setCopiedRef(true)
+        setTimeout(() => setCopiedRef(false), 2000)
+      }
+    }
+
+    return (
+      <div className="fixed inset-0 z-[10020] flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-3 sm:p-5 overflow-y-auto">
+        <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200">
+          {/* Dark Aviation Confirmation Header */}
+          <div className="px-6 py-5 bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 text-white flex items-center justify-between">
+            <div className="flex items-center gap-3.5">
+              <div className="h-11 w-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 shrink-0">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-lg font-black tracking-tight">
+                    Updated Booking Confirmed
+                  </h2>
+                  <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                    OK to Board
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Your updated itinerary &amp; revised E-Ticket have been generated and saved to your account.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              className="h-9 w-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-slate-300 hover:text-white transition-colors cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="p-6 space-y-5 bg-slate-50/60">
+            {/* PNR & Updated Confirmation Reference Banner */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="bg-white rounded-2xl border border-slate-200 p-3.5">
+                <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400 block">
+                  Booking Reference (PNR)
+                </span>
+                <span className="font-mono text-base font-black text-slate-900 mt-0.5 block">
+                  #{sum.bookingRef || booking.ref}
+                </span>
+              </div>
+              <div className="bg-blue-50/80 rounded-2xl border border-blue-200 p-3.5 flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-widest text-blue-700 block">
+                    Updated Confirmation Ref
+                  </span>
+                  <span className="font-mono text-base font-black text-blue-950 mt-0.5 block">
+                    {amendmentRef}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCopyAmendment}
+                  className="px-2.5 py-1.5 rounded-lg bg-white border border-blue-200 text-blue-700 hover:bg-blue-100 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedRef ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedRef ? "Copied" : "Copy"}
+                </button>
+              </div>
+            </div>
+
+            {/* Updated Route, Stops & Fleet Card */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
+              <div className="flex items-center justify-between flex-wrap gap-2 pb-2.5 border-b border-slate-100">
+                <div className="flex items-center gap-2 text-xs font-black text-slate-900">
+                  <Bus className="w-4 h-4 text-blue-600" />
+                  <span>{sum.fleetLabel || "Reserved Fleet"}</span>
+                  <span className="text-slate-400">&bull;</span>
+                  <span>{sum.passengers || passengers} Pax</span>
+                  <span className="text-slate-400">&bull;</span>
+                  <span>{sum.tripTypeLabel || formatTripTypeDisplay(tripType)}</span>
+                </div>
+                <span className="text-[11px] font-bold text-slate-600">
+                  {sum.scheduleDisplay}
+                </span>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex items-start gap-2.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mt-1 shrink-0" />
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                      Pickup
+                    </span>
+                    <span className="font-bold text-slate-900">{sum.pickupAddress || pickupAddress}</span>
+                  </div>
+                </div>
+
+                {Array.isArray(sum.stops) &&
+                  sum.stops.map((st: any, idx: number) => (
+                    <div key={idx} className="flex items-start gap-2.5 pl-1">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500 mt-1 shrink-0" />
+                      <div>
+                        <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-700 block">
+                          Intermediate Stop {idx + 1} ({st.waitMin ?? 15} min wait)
+                        </span>
+                        <span className="font-bold text-slate-900">{st.address}</span>
+                      </div>
+                    </div>
+                  ))}
+
+                <div className="flex items-start gap-2.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-blue-600 mt-1 shrink-0" />
+                  <div>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
+                      Destination
+                    </span>
+                    <span className="font-bold text-slate-900">{sum.dropoffAddress || dropoffAddress}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Financial Settlement Summary */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-slate-600">
+                <span>Previous Booking Total</span>
+                <span className="font-mono font-bold text-slate-900">
+                  {formatMoney(finCommitted.previousTotal ?? booking.price, currency)}
+                </span>
+              </div>
+              {Array.isArray(finCommitted.additionalServices) &&
+                finCommitted.additionalServices.length > 0 && (
+                  <>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span>Updated Vehicle Cost</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatMoney(finCommitted.vehicleCostAfter ?? 0, currency)}
+                      </span>
+                    </div>
+                    {finCommitted.additionalServices.map((svc: any, idx: number) => (
+                      <div key={idx} className="flex items-center justify-between text-blue-700">
+                        <span className="font-semibold">{svc.label}</span>
+                        <span className="font-mono font-bold">
+                          +{formatMoney(svc.grossAmount ?? 0, currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                <span className="text-sm font-black text-slate-900">Revised Booking Total</span>
+                <span className="font-mono text-lg font-black text-emerald-700">
+                  {formatMoney(finCommitted.newTotal ?? sum.newTotal ?? booking.price, currency)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                <span>Net Adjustment</span>
+                <span className="font-mono">
+                  {delta > 0.01
+                    ? `+${formatMoney(delta, currency)} (Additional Charge Applied)`
+                    : delta < -0.01
+                      ? `-${formatMoney(Math.abs(delta), currency)} (Credited to Account)`
+                      : `${formatMoney(0, currency)} (No Extra Charge)`}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="px-6 py-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-center justify-end gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                onOpenChange(false)
+                router.push(`/booking-success/${encodeURIComponent(booking.id)}`)
+              }}
+              className="rounded-xl font-bold text-xs h-10 px-4 gap-1.5 w-full sm:w-auto cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-blue-600" />
+              View Updated E-Ticket Pass
+            </Button>
+            <Button
+              type="button"
+              onClick={() => onOpenChange(false)}
+              className="rounded-xl font-black text-xs h-10 px-5 bg-slate-950 hover:bg-slate-800 text-white gap-1.5 w-full sm:w-auto cursor-pointer"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+              Done — View Updated Booking
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const fin = preview?.financial
   const feeDelta = Number(fin?.feeDelta ?? 0)
-  const hasChanges = Boolean(preview?.hasChanges)
+  const displayedChanges =
+    Array.isArray(preview?.changes) && preview.changes.length > 0
+      ? preview.changes
+      : localChanges
+  const hasChanges = displayedChanges.length > 0
   const minDate = new Date().toISOString().slice(0, 10)
 
   return (
@@ -668,13 +1105,14 @@ export function EditUpcomingTripDialog({
                         countryCode={booking.countryCode}
                         city={booking.regionName}
                         biasCoord={stop.coord || pickupCoord}
-                        onChange={(addr, coord) =>
+                        onChange={(addr, coord) => {
+                          if (previewError) setPreviewError(null)
                           setStops((prev) =>
                             prev.map((item) =>
                               item.id === stop.id ? { ...item, address: addr, coord } : item
                             )
                           )
-                        }
+                        }}
                       />
                     </div>
                     <div className="w-24 shrink-0">
@@ -700,7 +1138,10 @@ export function EditUpcomingTripDialog({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setStops((prev) => prev.filter((item) => item.id !== stop.id))}
+                      onClick={() => {
+                        if (previewError) setPreviewError(null)
+                        setStops((prev) => prev.filter((item) => item.id !== stop.id))
+                      }}
                       title="Remove stop"
                       className="h-10 w-9 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 cursor-pointer"
                     >
@@ -793,12 +1234,31 @@ export function EditUpcomingTripDialog({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-slate-600">
-                  <span className="font-medium">Recalculated Trip Fare</span>
-                  <span className="font-mono font-bold text-slate-900">
-                    {formatMoney(fin?.newBaseFare ?? booking.price, currency)}
-                  </span>
-                </div>
+                {Array.isArray(fin?.additionalServices) && fin.additionalServices.length > 0 ? (
+                  <>
+                    <div className="flex items-center justify-between text-slate-600">
+                      <span className="font-medium">Recalculated Vehicle Cost</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatMoney(fin.vehicleCostAfter ?? fin.newBaseFare ?? booking.price, currency)}
+                      </span>
+                    </div>
+                    {fin.additionalServices.map((svc: any, idx: number) => (
+                      <div key={idx} className="flex items-center justify-between text-blue-700">
+                        <span className="font-semibold">{svc.label}</span>
+                        <span className="font-mono font-bold">
+                          +{formatMoney(svc.grossAmount ?? 0, currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between text-slate-600">
+                    <span className="font-medium">Recalculated Trip Fare</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatMoney(fin?.newBaseFare ?? booking.price, currency)}
+                    </span>
+                  </div>
+                )}
 
                 {Boolean(fin?.isShortNotice && fin?.shortNoticeAmendmentFee > 0) && (
                   <div className="flex items-center justify-between text-amber-700 bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-200">
@@ -825,23 +1285,23 @@ export function EditUpcomingTripDialog({
                     feeDelta > 0.01
                       ? "bg-amber-50/90 border-amber-200 text-amber-900"
                       : feeDelta < -0.01
-                      ? "bg-emerald-50/90 border-emerald-200 text-emerald-900"
-                      : "bg-slate-100/80 border-slate-200 text-slate-700"
+                        ? "bg-emerald-50/90 border-emerald-200 text-emerald-900"
+                        : "bg-slate-100/80 border-slate-200 text-slate-700"
                   }`}
                 >
                   <span className="text-[11px] font-black uppercase tracking-wider">
                     {feeDelta > 0.01
                       ? "Additional Fee Due"
                       : feeDelta < -0.01
-                      ? "Account Fare Credit"
-                      : "Fee Difference"}
+                        ? "Account Fare Credit"
+                        : "Fee Difference"}
                   </span>
                   <span className="font-mono text-sm font-black">
                     {feeDelta > 0.01
                       ? `+${formatMoney(feeDelta, currency)}`
                       : feeDelta < -0.01
-                      ? `-${formatMoney(Math.abs(feeDelta), currency)}`
-                      : `${formatMoney(0, currency)} (No Change)`}
+                        ? `-${formatMoney(Math.abs(feeDelta), currency)}`
+                        : `${formatMoney(0, currency)} (No Change)`}
                   </span>
                 </div>
               </div>
@@ -852,7 +1312,7 @@ export function EditUpcomingTripDialog({
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                  Audit Log Changes ({preview?.changes?.length || 0})
+                  Audit Log Changes ({displayedChanges.length})
                 </span>
                 <span className="text-[10px] font-semibold text-emerald-700 flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3" /> Logged on Client &amp; SuperAdmin
@@ -861,7 +1321,7 @@ export function EditUpcomingTripDialog({
 
               {hasChanges ? (
                 <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                  {preview.changes.map((ch: any, i: number) => (
+                  {displayedChanges.map((ch: any, i: number) => (
                     <div
                       key={`${ch.field}-${i}`}
                       className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs space-y-1"
@@ -894,20 +1354,13 @@ export function EditUpcomingTripDialog({
                 <span>{previewError}</span>
               </div>
             )}
-
-            {saveSuccess && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
-                <span>Trip updated &amp; recorded in Audit Log History!</span>
-              </div>
-            )}
           </div>
         </div>
 
         {/* Footer Actions */}
         <div className="px-6 py-4 bg-white border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <p className="text-[11px] text-slate-500 font-medium">
-            All modifications immediately notify your assigned Fleet Operator and record an immutable receipt in <strong>Log History</strong>.
+            All modifications immediately notify your assigned Fleet Operator, issue an updated confirmation reference, and record an immutable receipt in <strong>Log History</strong>.
           </p>
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
             <Button
@@ -922,19 +1375,19 @@ export function EditUpcomingTripDialog({
             <Button
               type="button"
               onClick={handleCommitChanges}
-              disabled={!hasChanges || isSaving || isPreviewLoading || Boolean(previewError)}
-              className="rounded-xl font-black text-xs h-10 px-5 bg-blue-600 hover:bg-blue-700 text-white gap-2 shadow-sm cursor-pointer"
+              disabled={(!hasChanges && !hasBlankIncompleteStop) || isSaving}
+              className="rounded-xl font-black text-xs h-10 px-5 bg-blue-600 hover:bg-blue-700 text-white gap-2 shadow-sm cursor-pointer disabled:opacity-50"
             >
               {isSaving ? (
                 <>
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Saving &amp; Updating Fee...
+                  Confirming Updated Booking...
                 </>
               ) : (
                 <>
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   Confirm &amp; Update Trip
-                  {hasChanges && Math.abs(feeDelta) > 0.01
+                  {hasChanges && !isPreviewLoading && Math.abs(feeDelta) > 0.01
                     ? ` (${feeDelta > 0 ? "+" : "-"}${formatMoney(Math.abs(feeDelta), currency)})`
                     : ""}
                 </>

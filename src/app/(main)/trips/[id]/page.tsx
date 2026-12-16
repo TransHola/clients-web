@@ -601,7 +601,7 @@ export default function BookingDetailsProfile() {
                };
             })(),
             vehicles: details.option?.vehicles?.reduce((acc: number, v: any) => acc + v.count, 0) || data.vehicle_count || 1,
-            totalPax: details.passengers || details.option?.totalSeats || 1,
+            totalPax: Number(data.passengers ?? details.passengers ?? details.option?.totalSeats ?? 1),
             vehicleType: details.option?.vehicles?.[0]?.type || details.option?.label || data.vehicle_type || "Van",
             activityType: details.tripType || "Multi-Day",
             contact: {
@@ -840,6 +840,11 @@ export default function BookingDetailsProfile() {
                                     {copiedRef ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />}
                                  </button>
                               </div>
+                              {(booking.rawDetails?.latestAmendmentRef || (Array.isArray(modificationHistory) && modificationHistory.length > 0)) && (
+                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-mono font-black">
+                                    Updated Ref: {booking.rawDetails?.latestAmendmentRef || `${booking.ref}-R${modificationHistory.length}`}
+                                 </span>
+                              )}
 
                               {/* Status Pill — Unmistakable Semantic Colors (Cancelled is Always Rose/Red, Never Green) */}
                               <div className="flex items-center gap-2">
@@ -2467,7 +2472,12 @@ export default function BookingDetailsProfile() {
          {booking && (
             <EditUpcomingTripDialog
                open={isEditTripOpen}
-               onOpenChange={setIsEditTripOpen}
+               onOpenChange={(nextOpen) => {
+                  setIsEditTripOpen(nextOpen);
+                  if (!nextOpen && searchParams?.get("edit") === "1") {
+                     router.replace(`/trips/${encodeURIComponent(String(booking.id))}`, { scroll: false });
+                  }
+               }}
                booking={booking}
                onSaved={() => {
                   fetchBooking();

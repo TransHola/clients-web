@@ -226,6 +226,7 @@ function AviationBarcodeSvg({ value }: { value: string }) {
 
 export interface AirlineBoardingPassProps {
   bookingRef: string
+  amendmentRef?: string
   passengerName: string
   passengersCount: number
   fleetLabel: string
@@ -252,6 +253,7 @@ export interface AirlineBoardingPassProps {
 
 export function AirlineBoardingPass({
   bookingRef,
+  amendmentRef,
   passengerName,
   passengersCount,
   fleetLabel,
@@ -333,12 +335,17 @@ export function AirlineBoardingPass({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-                E-Ticket Issued &amp; Confirmed
+                {amendmentRef ? "Updated E-Ticket Issued & Confirmed" : "E-Ticket Issued & Confirmed"}
               </h1>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 OK to Board
               </span>
+              {amendmentRef && (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-black uppercase tracking-wider bg-sky-500/20 text-sky-300 border border-sky-400/30">
+                  Updated Ref: {amendmentRef}
+                </span>
+              )}
             </div>
             <p className="text-xs sm:text-sm text-slate-400 font-medium mt-0.5">
               Your official charter boarding pass is ready. A copy has been sent to your email.
