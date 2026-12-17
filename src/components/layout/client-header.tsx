@@ -389,25 +389,27 @@ export function ClientHeader() {
                   <ChevronDown className="w-3 h-3 text-slate-400" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-56 max-h-80 overflow-y-auto rounded-xl shadow-xl border-muted p-1.5">
-                  <DropdownMenuLabel className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Account Currency
-                  </DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {SUPPORTED_CURRENCY_LIST.slice(0, 16).map((curr) => {
-                    const active = curr.code === preferredCurrency
-                    return (
-                      <DropdownMenuItem
-                        key={curr.code}
-                        onClick={() => handleQuickCurrencyUpdate(curr.code)}
-                        className={`flex items-center justify-between gap-2 cursor-pointer py-1.5 px-2.5 rounded-lg text-xs font-semibold ${
-                          active ? "bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300" : ""
-                        }`}
-                      >
-                        <span>{curr.label}</span>
-                        {active && <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />}
-                      </DropdownMenuItem>
-                    )
-                  })}
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel className="px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      Account Currency
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {SUPPORTED_CURRENCY_LIST.map((curr) => {
+                      const active = curr.code === preferredCurrency
+                      return (
+                        <DropdownMenuItem
+                          key={curr.code}
+                          onClick={() => handleQuickCurrencyUpdate(curr.code)}
+                          className={`flex items-center justify-between gap-2 cursor-pointer py-1.5 px-2.5 rounded-lg text-xs font-semibold ${
+                            active ? "bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300" : ""
+                          }`}
+                        >
+                          <span>{curr.label}</span>
+                          {active && <Check className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />}
+                        </DropdownMenuItem>
+                      )
+                    })}
+                  </DropdownMenuGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
 

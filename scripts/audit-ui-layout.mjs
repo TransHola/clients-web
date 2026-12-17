@@ -39,6 +39,19 @@ if (fs.existsSync(billingPath)) {
   }
 }
 
+// 4. Verify Base UI GroupLabel primitives are never exposed unwrapped (prevents MenuGroupRootContext runtime crashes)
+for (const rel of ["src/components/ui/dropdown-menu.tsx", "src/components/ui/select.tsx"]) {
+  const full = path.join(rootDir, rel)
+  if (fs.existsSync(full)) {
+    const content = fs.readFileSync(full, "utf8")
+    if (content.includes("Primitive.GroupLabel")) {
+      errors.push(
+        `${rel} uses *Primitive.GroupLabel directly, which crashes at runtime when rendered outside Group. Use a safe presentation element instead.`
+      )
+    }
+  }
+}
+
 if (errors.length > 0) {
   console.error("\n✖ UI Layout Integrity Audit Failed:")
   for (const e of errors) console.error(`  - ${e}`)
