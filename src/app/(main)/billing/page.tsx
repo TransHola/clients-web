@@ -1349,29 +1349,29 @@ export default function BillingPage() {
       {/* ===================================================================== */}
       {/* SEGMENTED NAVIGATION TABS */}
       {/* ===================================================================== */}
-      <Tabs defaultValue="invoices" className="space-y-5">
-        <TabsList className="bg-slate-100/90 p-1 rounded-xl h-auto flex flex-wrap gap-1 w-full sm:w-fit border border-slate-200/70">
+      <Tabs defaultValue="invoices" className="w-full flex-col space-y-5">
+        <TabsList className="bg-slate-100/90 p-1 rounded-xl !h-auto flex flex-wrap gap-1 w-full sm:w-fit border border-slate-200/70">
           <TabsTrigger
             value="invoices"
-            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-active:bg-white data-active:text-slate-900 data-active:shadow-xs aria-selected:bg-white aria-selected:text-slate-900 aria-selected:shadow-xs cursor-pointer"
           >
             Booked Invoices ({invoices.length})
           </TabsTrigger>
           <TabsTrigger
             value="ledger"
-            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-active:bg-white data-active:text-slate-900 data-active:shadow-xs aria-selected:bg-white aria-selected:text-slate-900 aria-selected:shadow-xs cursor-pointer"
           >
             Payments Ledger ({paymentsLedger.length})
           </TabsTrigger>
           <TabsTrigger
             value="payment_methods"
-            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-active:bg-white data-active:text-slate-900 data-active:shadow-xs aria-selected:bg-white aria-selected:text-slate-900 aria-selected:shadow-xs cursor-pointer"
           >
             Saved Cards ({paymentMethods.length})
           </TabsTrigger>
           <TabsTrigger
             value="tax_profile"
-            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-active:bg-white data-active:text-slate-900 data-active:shadow-xs aria-selected:bg-white aria-selected:text-slate-900 aria-selected:shadow-xs cursor-pointer"
           >
             Tax & Billing Profile
           </TabsTrigger>
@@ -1459,47 +1459,232 @@ export default function BillingPage() {
             </div>
           ) : (
             <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
-              {/* Desktop Column Header */}
-              <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-5 py-3 bg-slate-50/90 border-b border-slate-200 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
-                <div className="col-span-4">Booked Event & Itinerary</div>
-                <div className="col-span-2">Schedule & Ref</div>
-                <div className="col-span-1 text-right">Due</div>
-                <div className="col-span-1 text-right">Paid</div>
-                <div className="col-span-1 text-right">Remaining</div>
-                <div className="col-span-1 text-center">Status</div>
-                <div className="col-span-2 text-right">Actions</div>
+              {/* Desktop Collision-Proof Semantic Financial Table */}
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/90 border-b border-slate-200 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
+                      <th className="py-3.5 px-5 min-w-[280px]">Booked Event &amp; Itinerary</th>
+                      <th className="py-3.5 px-4 whitespace-nowrap">Schedule &amp; Ref</th>
+                      <th className="py-3.5 px-4 text-right whitespace-nowrap">Due</th>
+                      <th className="py-3.5 px-4 text-right whitespace-nowrap">Paid</th>
+                      <th className="py-3.5 px-4 text-right whitespace-nowrap">Remaining</th>
+                      <th className="py-3.5 px-4 text-center whitespace-nowrap">Status</th>
+                      <th className="py-3.5 px-5 text-right whitespace-nowrap">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredInvoices.map((inv) => {
+                      const statusMeta =
+                        INVOICE_STATUS_META[inv.invoiceStatus] || INVOICE_STATUS_META.paid
+                      const TripIcon =
+                        inv.tripTypeCode === "shuttle"
+                          ? Repeat
+                          : inv.tripTypeCode === "round-trip"
+                            ? ArrowLeftRight
+                            : ArrowRight
+
+                      const canPayRemaining =
+                        inv.remainingAmount > 0.01 &&
+                        !["cancelled", "refunded", "credited"].includes(inv.invoiceStatus)
+
+                      return (
+                        <tr
+                          key={inv.id}
+                          className="hover:bg-slate-50/60 transition-colors align-middle"
+                        >
+                          {/* Column 1: Booked Event & Itinerary */}
+                          <td className="py-4 px-5 max-w-[400px]">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200/80 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                                <FileText className="w-4.5 h-4.5" />
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className="text-[13px] font-black text-slate-900 truncate max-w-[260px]"
+                                    title={inv.eventTitle}
+                                  >
+                                    {inv.eventTitle}
+                                  </span>
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 shrink-0">
+                                    <Users className="w-2.5 h-2.5 text-slate-500" />
+                                    {inv.passengers} Pax
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-1 text-[11.5px] font-medium text-slate-600">
+                                  <MapPin className="w-3 h-3 text-blue-600 shrink-0" />
+                                  <span
+                                    className="truncate max-w-[310px]"
+                                    title={inv.routeSummary}
+                                  >
+                                    {inv.routeSummary}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                                  <span className="text-[10.5px] font-mono font-bold text-slate-500">
+                                    {inv.invoiceNumber}
+                                  </span>
+                                  {inv.stopsCount > 0 && (
+                                    <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                      {inv.stopsCount} {inv.stopsCount === 1 ? "Stop" : "Stops"}
+                                    </span>
+                                  )}
+                                  {inv.convertedBreakdown.additionalServices.map((srv, idx) => (
+                                    <span
+                                      key={idx}
+                                      className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200"
+                                    >
+                                      + {srv.label}
+                                    </span>
+                                  ))}
+                                  {inv.isAmended && (
+                                    <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                      Rev. {inv.revisionNumber}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Column 2: Schedule & Ref */}
+                          <td className="py-4 px-4 whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-1">
+                              <Link
+                                href={`/trips/${inv.bookingId}`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-extrabold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
+                              >
+                                <span>#{inv.bookingRef}</span>
+                                <ExternalLink className="w-2.5 h-2.5" />
+                              </Link>
+                              <div className="text-[11px] text-slate-700 font-semibold flex items-center gap-1">
+                                <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span>Trip: {formatShortDate(inv.tripDateIso)}</span>
+                              </div>
+                              <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                                <TripIcon className="w-2.5 h-2.5" />
+                                <span>Issued {formatShortDate(inv.issuedAtIso)}</span>
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* Column 3: Due */}
+                          <td className="py-4 px-4 text-right whitespace-nowrap">
+                            <div className="text-xs font-black text-slate-900">
+                              {formatCurrencyAmount(displayCurrency, inv.dueAmount)}
+                            </div>
+                            {inv.originalAmount !== null &&
+                              Math.abs(inv.originalAmount - inv.dueAmount) > 0.01 && (
+                                <div className="text-[10px] text-slate-400 line-through">
+                                  {formatCurrencyAmount(displayCurrency, inv.originalAmount)}
+                                </div>
+                              )}
+                          </td>
+
+                          {/* Column 4: Paid */}
+                          <td className="py-4 px-4 text-right whitespace-nowrap">
+                            <div
+                              className={`text-xs font-black ${
+                                inv.paidAmount > 0 ? "text-emerald-700" : "text-slate-400"
+                              }`}
+                            >
+                              {formatCurrencyAmount(displayCurrency, inv.paidAmount)}
+                            </div>
+                            {inv.refundedAmount > 0 && (
+                              <div className="text-[10px] font-bold text-violet-600">
+                                -{formatCurrencyAmount(displayCurrency, inv.refundedAmount)} rfd
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Column 5: Remaining */}
+                          <td className="py-4 px-4 text-right whitespace-nowrap">
+                            <div
+                              className={`text-xs font-black ${
+                                inv.remainingAmount > 0.01 ? "text-amber-700" : "text-slate-500"
+                              }`}
+                            >
+                              {formatCurrencyAmount(displayCurrency, inv.remainingAmount)}
+                            </div>
+                          </td>
+
+                          {/* Column 6: Status */}
+                          <td className="py-4 px-4 text-center whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border ${statusMeta.pillClass}`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
+                              />
+                              {statusMeta.label}
+                            </span>
+                          </td>
+
+                          {/* Column 7: Actions */}
+                          <td className="py-4 px-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {canPayRemaining && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  onClick={() => openPayInvoiceModal(inv)}
+                                  className="h-8 px-3 rounded-lg text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                                >
+                                  Pay Now
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setSelectedInvoiceId(inv.id)}
+                                className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5 text-slate-500" />
+                                Details
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleDownloadInvoicePdf(inv)}
+                                className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5 text-blue-600" />
+                                PDF
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
               </div>
 
-              <div className="divide-y divide-slate-100">
+              {/* Mobile & Tablet Responsive Stacked Cards (< lg) */}
+              <div className="lg:hidden divide-y divide-slate-100">
                 {filteredInvoices.map((inv) => {
                   const statusMeta =
                     INVOICE_STATUS_META[inv.invoiceStatus] || INVOICE_STATUS_META.paid
                   const StatusIcon = statusMeta.icon
-                  const TripIcon =
-                    inv.tripTypeCode === "shuttle"
-                      ? Repeat
-                      : inv.tripTypeCode === "round-trip"
-                        ? ArrowLeftRight
-                        : ArrowRight
-
                   const canPayRemaining =
                     inv.remainingAmount > 0.01 &&
                     !["cancelled", "refunded", "credited"].includes(inv.invoiceStatus)
 
                   return (
-                    <div
-                      key={inv.id}
-                      className="p-4 sm:px-5 sm:py-4 hover:bg-slate-50/60 transition-colors"
-                    >
-                      <div className="lg:grid lg:grid-cols-12 lg:items-center gap-4 space-y-3.5 lg:space-y-0">
-                        {/* Column 1: Booked Event & Itinerary (4 cols) */}
-                        <div className="lg:col-span-4 flex items-start gap-3 min-w-0">
-                          <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200/80 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
-                            <FileText className="w-4.5 h-4.5" />
+                    <div key={inv.id} className="p-4 sm:p-5 space-y-3.5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center shrink-0">
+                            <FileText className="w-4 h-4" />
                           </div>
-                          <div className="min-w-0 flex-1 space-y-1">
+                          <div className="min-w-0 space-y-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs sm:text-[13px] font-black text-slate-900 truncate">
+                              <span className="text-xs sm:text-sm font-black text-slate-900">
                                 {inv.eventTitle}
                               </span>
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
@@ -1507,195 +1692,106 @@ export default function BillingPage() {
                                 {inv.passengers} Pax
                               </span>
                             </div>
-
-                            {/* Route Pickup -> Stops -> Dropoff */}
-                            <div className="flex items-center gap-1 text-[11.5px] font-medium text-slate-600 truncate">
+                            <div className="flex items-center gap-1 text-[11.5px] font-medium text-slate-600">
                               <MapPin className="w-3 h-3 text-blue-600 shrink-0" />
-                              <span className="truncate" title={inv.routeSummary}>
-                                {inv.routeSummary}
-                              </span>
+                              <span className="truncate">{inv.routeSummary}</span>
                             </div>
-
-                            {/* Invoice # + Additional Services / Amendment Badges */}
-                            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                              <span className="text-[10.5px] font-mono font-bold text-slate-500">
-                                {inv.invoiceNumber}
-                              </span>
-                              {inv.stopsCount > 0 && (
-                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                  {inv.stopsCount} {inv.stopsCount === 1 ? "Stop" : "Stops"}
-                                </span>
-                              )}
-                              {inv.convertedBreakdown.additionalServices.map((srv, idx) => (
-                                <span
-                                  key={idx}
-                                  className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200"
-                                >
-                                  + {srv.label}
-                                </span>
-                              ))}
-                              {inv.isAmended && (
-                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                  Rev. {inv.revisionNumber}
-                                </span>
-                              )}
+                            <div className="flex items-center gap-2 text-[10.5px] text-slate-500 flex-wrap">
+                              <span className="font-mono font-bold">{inv.invoiceNumber}</span>
+                              <span>•</span>
+                              <span>Trip: {formatShortDate(inv.tripDateIso)}</span>
                             </div>
                           </div>
                         </div>
 
-                        {/* Column 2: Schedule & Booking Ref (2 cols) */}
-                        <div className="lg:col-span-2 flex lg:flex-col items-center lg:items-start justify-between gap-1.5">
-                          <Link
-                            href={`/trips/${inv.bookingId}`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-extrabold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
-                          >
-                            <span>#{inv.bookingRef}</span>
-                            <ExternalLink className="w-2.5 h-2.5" />
-                          </Link>
-                          <div className="text-[11px] text-slate-600 font-semibold flex items-center gap-1">
-                            <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
-                            <span>Trip: {formatShortDate(inv.tripDateIso)}</span>
-                          </div>
-                          <div className="hidden lg:flex items-center gap-1 text-[10px] text-slate-400">
-                            <TripIcon className="w-2.5 h-2.5" />
-                            <span>Issued {formatShortDate(inv.issuedAtIso)}</span>
-                          </div>
-                        </div>
+                        <Link
+                          href={`/trips/${inv.bookingId}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-extrabold bg-blue-50 text-blue-700 border border-blue-200 shrink-0"
+                        >
+                          <span>#{inv.bookingRef}</span>
+                          <ExternalLink className="w-2.5 h-2.5" />
+                        </Link>
+                      </div>
 
-                        {/* Mobile/Tablet 4-Box Financial Summary Strip (Due / Paid / Remaining / Status) */}
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 lg:hidden pt-1">
-                          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
-                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                              Due (Cost)
-                            </span>
-                            <span className="text-xs font-black text-slate-900 mt-0.5 block">
-                              {formatCurrencyAmount(displayCurrency, inv.dueAmount)}
-                            </span>
-                          </div>
-                          <div className="rounded-xl bg-emerald-50/50 border border-emerald-200/70 p-2.5">
-                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700 block">
-                              Paid
-                            </span>
-                            <span className="text-xs font-black text-emerald-700 mt-0.5 block">
-                              {formatCurrencyAmount(displayCurrency, inv.paidAmount)}
-                            </span>
-                          </div>
-                          <div
-                            className={`rounded-xl border p-2.5 ${
-                              inv.remainingAmount > 0.01
-                                ? "bg-amber-50 border-amber-200"
-                                : "bg-slate-50 border-slate-200/80"
-                            }`}
-                          >
-                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                              Remaining
-                            </span>
-                            <span
-                              className={`text-xs font-black mt-0.5 block ${
-                                inv.remainingAmount > 0.01 ? "text-amber-700" : "text-slate-700"
-                              }`}
-                            >
-                              {formatCurrencyAmount(displayCurrency, inv.remainingAmount)}
-                            </span>
-                          </div>
-                          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 flex flex-col justify-between">
-                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                              Status
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-extrabold border mt-0.5 ${statusMeta.pillClass}`}
-                            >
-                              <StatusIcon className="w-3 h-3" />
-                              {statusMeta.label}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Desktop Column 3: Due (Associated Booking Cost) */}
-                        <div className="hidden lg:block lg:col-span-1 text-right">
-                          <div className="text-xs font-black text-slate-900 whitespace-nowrap">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                          <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                            Due (Cost)
+                          </span>
+                          <span className="text-xs font-black text-slate-900 mt-0.5 block">
                             {formatCurrencyAmount(displayCurrency, inv.dueAmount)}
-                          </div>
-                          {inv.originalAmount !== null &&
-                            Math.abs(inv.originalAmount - inv.dueAmount) > 0.01 && (
-                              <div className="text-[10px] text-slate-400 line-through whitespace-nowrap">
-                                {formatCurrencyAmount(displayCurrency, inv.originalAmount)}
-                              </div>
-                            )}
+                          </span>
                         </div>
-
-                        {/* Desktop Column 4: Paid */}
-                        <div className="hidden lg:block lg:col-span-1 text-right">
-                          <div
-                            className={`text-xs font-black whitespace-nowrap ${
-                              inv.paidAmount > 0 ? "text-emerald-700" : "text-slate-400"
-                            }`}
-                          >
+                        <div className="rounded-xl bg-emerald-50/50 border border-emerald-200/70 p-2.5">
+                          <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700 block">
+                            Paid
+                          </span>
+                          <span className="text-xs font-black text-emerald-700 mt-0.5 block">
                             {formatCurrencyAmount(displayCurrency, inv.paidAmount)}
-                          </div>
-                          {inv.refundedAmount > 0 && (
-                            <div className="text-[10px] font-bold text-violet-600 whitespace-nowrap">
-                              -{formatCurrencyAmount(displayCurrency, inv.refundedAmount)} rfd
-                            </div>
-                          )}
+                          </span>
                         </div>
-
-                        {/* Desktop Column 5: Remaining */}
-                        <div className="hidden lg:block lg:col-span-1 text-right">
-                          <div
-                            className={`text-xs font-black whitespace-nowrap ${
-                              inv.remainingAmount > 0.01 ? "text-amber-700" : "text-slate-500"
+                        <div
+                          className={`rounded-xl border p-2.5 ${
+                            inv.remainingAmount > 0.01
+                              ? "bg-amber-50 border-amber-200"
+                              : "bg-slate-50 border-slate-200/80"
+                          }`}
+                        >
+                          <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                            Remaining
+                          </span>
+                          <span
+                            className={`text-xs font-black mt-0.5 block ${
+                              inv.remainingAmount > 0.01 ? "text-amber-700" : "text-slate-700"
                             }`}
                           >
                             {formatCurrencyAmount(displayCurrency, inv.remainingAmount)}
-                          </div>
+                          </span>
                         </div>
-
-                        {/* Desktop Column 6: Status */}
-                        <div className="hidden lg:flex lg:col-span-1 justify-center">
+                        <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 flex flex-col justify-between">
+                          <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                            Status
+                          </span>
                           <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap ${statusMeta.pillClass}`}
+                            className={`inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-extrabold border mt-0.5 ${statusMeta.pillClass}`}
                           >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
-                            />
+                            <StatusIcon className="w-3 h-3" />
                             {statusMeta.label}
                           </span>
                         </div>
+                      </div>
 
-                        {/* Column 7: Actions (2 cols) */}
-                        <div className="lg:col-span-2 flex items-center justify-end gap-1.5 pt-1 lg:pt-0">
-                          {canPayRemaining && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => openPayInvoiceModal(inv)}
-                              className="h-8 px-3 rounded-lg text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
-                            >
-                              Pay Now
-                            </Button>
-                          )}
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        {canPayRemaining && (
                           <Button
                             type="button"
-                            variant="outline"
                             size="sm"
-                            onClick={() => setSelectedInvoiceId(inv.id)}
-                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 cursor-pointer"
+                            onClick={() => openPayInvoiceModal(inv)}
+                            className="h-8 px-3 rounded-lg text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                           >
-                            <Eye className="w-3.5 h-3.5 text-slate-500" />
-                            Details
+                            Pay Now
                           </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleDownloadInvoicePdf(inv)}
-                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 cursor-pointer"
-                          >
-                            <Download className="w-3.5 h-3.5 text-blue-600" />
-                            PDF
-                          </Button>
-                        </div>
+                        )}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setSelectedInvoiceId(inv.id)}
+                          className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5 text-slate-500" />
+                          Details
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleDownloadInvoicePdf(inv)}
+                          className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 gap-1 cursor-pointer"
+                        >
+                          <Download className="w-3.5 h-3.5 text-blue-600" />
+                          PDF
+                        </Button>
                       </div>
                     </div>
                   )
