@@ -1,8 +1,12 @@
 "use client"
 
 import * as React from "react"
-import { Printer, Download, X, CalendarDays, Clock, Car, Users, QrCode, CreditCard, ShieldCheck } from "lucide-react"
+import { Printer, Download, X, Car, Users, QrCode, CreditCard, ShieldCheck } from "lucide-react"
 import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
+import {
+  resolveETicketFleetManifest,
+  resolveETicketItinerary,
+} from "@/components/booking/airline-boarding-pass"
 
 interface ReceiptModalProps {
   isOpen: boolean
@@ -40,18 +44,24 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
 
   const b = bookingDetails || {}
   const ref = b.ref || "TRN-PENDING"
-  const pickup = b.pickup?.name || b.pickup?.address || "Pending Pickup Location"
-  const dropoff = b.dropoff?.name || b.dropoff?.address || "Pending Dropoff Location"
+  const itinerary = resolveETicketItinerary(b)
+  const pickup = itinerary.pickupAddress || "Pending Pickup Location"
+  const dropoff = itinerary.finalDestinationAddress || "Pending Final Destination"
+  const normalizedStops = itinerary.stops
   const startDate = b.startDate ? formatDateStr(b.startDate) : "Pending Date"
   const startTime = b.startTime ? formatTimeStr(b.startTime) : "Pending Time"
   const passengers = b.passengers || 1
   const option = b.option || { label: "Standard Class", price: b.price || 0 }
-  
-  const exactVehicles = option.vehicles && Array.isArray(option.vehicles)
-    ? option.vehicles.map((v: any) => `${v.count}x ${v.type}`).join(' + ')
-    : b.vehicle_type || option.label || 'Premium Fleet'
 
-  const passengerName = b.passengerName || "Charter Passenger"
+  const fleetManifest = resolveETicketFleetManifest({
+    vehicles: option.vehicles || b.vehicles,
+    option,
+    fallbackLabel: b.vehicle_type || option.label || "Premium Fleet",
+    passengersCount: Number(passengers),
+  })
+  const exactVehicles = fleetManifest.summaryWithCapacity
+
+  const passengerName = b.passengerName || "Charter Client"
   const currency = String(b.currency || "AED").toUpperCase()
   const countryCode = String(b.countryCode || b.pickup?.countryCode || "AE").toUpperCase()
   const pricing = computeOptionPricingBreakdown(
@@ -152,11 +162,24 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
             
             <div className="grid grid-cols-3 gap-8 mb-12 pb-12 border-b border-slate-200">
               <div className="col-span-2">
-                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4">Passenger Details</h3>
+                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-4">Client Details</h3>
                 <p className="text-xl font-bold text-slate-900 mb-1">{passengerName}</p>
-                <div className="flex items-center gap-4 mt-3">
+                <div className="flex items-center gap-3 mt-3 flex-wrap">
                   <Badge icon={Users} label={`${passengers} Passenger${passengers !== 1 ? 's' : ''}`} />
-                  <Badge icon={Car} label={exactVehicles} />
+                  {fleetManifest.units.map((u, idx) => (
+                    <Badge
+                      key={idx}
+                      icon={Car}
+                      label={
+                        u.count > 1
+                          ? `${u.count}× ${u.type} (${u.seatsPerUnit} Seats ea. · ${u.totalSeats} Seats)`
+                          : `${u.count}× ${u.type} (${u.seatsPerUnit} Seats)`
+                      }
+                    />
+                  ))}
+                  {fleetManifest.units.length > 1 && (
+                    <Badge icon={Car} label={`Total Capacity: ${fleetManifest.totalSeats} Seats`} />
+                  )}
                 </div>
               </div>
               
@@ -183,12 +206,14 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
                   </div>
                 </div>
 
-                {Array.isArray(b.stops) && b.stops.map((stop: any, idx: number) => (
-                  <div key={idx} className="flex gap-6 relative z-10 mb-12">
-                    <div className="w-4 h-4 rounded-full bg-slate-400 ring-8 ring-slate-50 mt-1 flex-shrink-0" />
+                {normalizedStops.map((stop, idx) => (
+                  <div key={idx} className="flex gap-6 relative z-10 mb-10">
+                    <div className="w-4 h-4 rounded-full bg-amber-500 ring-8 ring-amber-50 mt-1 flex-shrink-0" />
                     <div>
-                      <p className="text-[11px] font-bold text-slate-500 uppercase tracking-widest mb-1">Stop {idx + 1}</p>
-                      <p className="text-lg font-bold text-slate-900 leading-snug">{stop.name || stop.address}</p>
+                      <p className="text-[11px] font-bold text-amber-700 uppercase tracking-widest mb-1">
+                        Stop {idx + 1}{stop.stopDurationMin ? ` (${stop.stopDurationMin} min wait)` : ""}
+                      </p>
+                      <p className="text-lg font-bold text-slate-900 leading-snug">{stop.address || stop.name}</p>
                     </div>
                   </div>
                 ))}
@@ -196,7 +221,7 @@ export function ReceiptModal({ isOpen, onClose, bookingDetails }: ReceiptModalPr
                 <div className="flex gap-6 relative z-10">
                   <div className="w-4 h-4 rounded-full bg-blue-600 ring-8 ring-blue-50 mt-1 flex-shrink-0" />
                   <div>
-                    <p className="text-[11px] font-bold text-blue-600 uppercase tracking-widest mb-1">Destination (ETA {ataTime})</p>
+                    <p className="text-[11px] font-bold text-blue-600 uppercase tracking-widest mb-1">Final Destination (ETA {ataTime})</p>
                     <p className="text-lg font-bold text-slate-900 leading-snug">{dropoff}</p>
                   </div>
                 </div>

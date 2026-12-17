@@ -813,7 +813,7 @@ export function EditUpcomingTripDialog({
                   <span className="w-2.5 h-2.5 rounded-full bg-blue-600 mt-1 shrink-0" />
                   <div>
                     <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                      Destination
+                      Final Destination
                     </span>
                     <span className="font-bold text-slate-900">{sum.dropoffAddress || dropoffAddress}</span>
                   </div>

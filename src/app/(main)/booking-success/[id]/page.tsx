@@ -4,9 +4,18 @@ import React, { useEffect, useState, useMemo } from "react"
 import { useParams, useRouter } from "next/navigation"
 import { createClient } from "@/lib/supabase/client"
 import { ReceiptModal } from "@/components/booking/receipt-modal"
-import { AirlineBoardingPass } from "@/components/booking/airline-boarding-pass"
+import {
+  AirlineBoardingPass,
+  resolveETicketFleetManifest,
+  resolveETicketItinerary,
+} from "@/components/booking/airline-boarding-pass"
 import { resolveTripSchedule } from "@/lib/schedule-utils"
 import { computeOptionPricingBreakdown } from "@/lib/additional-services-pricing"
+import {
+  convertCurrencyAmount,
+  getCachedAccountPreferredCurrency,
+  normalizePreferredCurrencyCode,
+} from "@/lib/currency-preferences"
 
 function formatTripTypeLabel(rawType?: string | null): string {
   const t = String(rawType || "oneway").toLowerCase().replace(/[_\s]+/g, "-")
@@ -21,6 +30,9 @@ export default function BookingSuccessPage() {
   const router = useRouter()
   const [booking, setBooking] = useState<any>(null)
   const [sessionUserName, setSessionUserName] = useState<string | null>(null)
+  const [accountPreferredCurrency, setAccountPreferredCurrency] = useState<string | null>(() =>
+    getCachedAccountPreferredCurrency()
+  )
   const [loading, setLoading] = useState(true)
   const [showReceipt, setShowReceipt] = useState(false)
 
@@ -45,6 +57,24 @@ export default function BookingSuccessPage() {
           session?.user?.email?.split("@")[0] ||
           null
         if (active && metaName) setSessionUserName(metaName)
+
+        if (!metaName) {
+          fetch("/api/auth/me", { credentials: "include" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((me) => {
+              if (!active || !me?.authenticated) return
+              const resolvedName =
+                me?.profile?.full_name ||
+                me?.user?.user_metadata?.full_name ||
+                me?.user?.email?.split("@")[0] ||
+                null
+              if (resolvedName) setSessionUserName(resolvedName)
+              if (me?.preferredCurrency) {
+                setAccountPreferredCurrency(normalizePreferredCurrencyCode(me.preferredCurrency))
+              }
+            })
+            .catch(() => {})
+        }
 
         const rawParam = String(id).trim()
         const res = await fetch(`/api/client-records?id=${encodeURIComponent(rawParam)}`, {
@@ -80,6 +110,17 @@ export default function BookingSuccessPage() {
     }
   }, [id, supabase])
 
+  useEffect(() => {
+    const syncCurrency = (e?: any) => {
+      const incoming = e?.detail?.currency || getCachedAccountPreferredCurrency()
+      if (incoming) setAccountPreferredCurrency(normalizePreferredCurrencyCode(incoming))
+    }
+    window.addEventListener("transhola:currency-changed", syncCurrency as EventListener)
+    return () => {
+      window.removeEventListener("transhola:currency-changed", syncCurrency as EventListener)
+    }
+  }, [])
+
   const details = booking?.booking_details || {}
   const ref =
     booking?.booking_ref ||
@@ -93,51 +134,48 @@ export default function BookingSuccessPage() {
 
   const sched = useMemo(() => resolveTripSchedule(details, booking), [details, booking])
 
-  const exactVehicles =
-    details.option?.vehicles && Array.isArray(details.option.vehicles) && details.option.vehicles.length > 0
-      ? details.option.vehicles.map((v: any) => `${v.count}x ${v.type}`).join(" + ")
-      : booking?.vehicle_type || details.option?.label || details.option?.title || "1x Charter Fleet"
+  const itinerary = useMemo(
+    () => resolveETicketItinerary(details, booking),
+    [details, booking]
+  )
 
-  const pickupAddress =
-    booking?.pickup_address ||
-    booking?.pickup_location ||
-    details?.pickup?.address ||
-    details?.pickup?.name ||
-    details?.multiDayStore?.[0]?.pickupValue ||
-    "Confirmed Pickup Curb"
-
-  const dropoffAddress =
-    booking?.dropoff_address ||
-    booking?.dropoff_location ||
-    details?.dropoff?.address ||
-    details?.dropoff?.name ||
-    details?.multiDayStore?.[0]?.dropoffValue ||
-    pickupAddress
-
-  const rawStops = Array.isArray(details?.stops)
-    ? details.stops
-    : Array.isArray(details?.multiDayStore?.[0]?.stops)
-      ? details.multiDayStore[0].stops
-      : []
-
-  const normalizedStops = rawStops.map((s: any) => ({
-    name: s?.loc?.name || s?.name || undefined,
-    address: s?.loc?.address || s?.address || undefined,
-    stopDurationMin: s?.stopDurationMin,
-  }))
-
-  const passengerName =
+  const clientName =
     (details?.isThirdParty && details?.thirdPartyInfo?.name) ||
     (details?.contact?.firstName
       ? `${details.contact.firstName} ${details.contact.lastName || ""}`.trim()
       : null) ||
+    details?.passengerName ||
     booking?.resolved_passenger_name ||
     sessionUserName ||
     details?.userEmail?.split("@")[0] ||
-    "Lead Charter Passenger"
+    "Charter Client"
 
   const passengersCount = Number(booking?.passengers || details?.passengers || 1)
-  const currency = String(booking?.currency || details?.currency || "AED").toUpperCase()
+  const fleetVehicles = Array.isArray(details?.option?.vehicles)
+    ? details.option.vehicles
+    : Array.isArray(details?.vehicles)
+      ? details.vehicles
+      : undefined
+
+  const fleetManifest = useMemo(
+    () =>
+      resolveETicketFleetManifest({
+        vehicles: fleetVehicles,
+        option: details?.option,
+        fallbackLabel: booking?.vehicle_type || details?.option?.label || details?.option?.title,
+        passengersCount,
+      }),
+    [fleetVehicles, details?.option, booking?.vehicle_type, passengersCount]
+  )
+
+  const nativeCurrency = normalizePreferredCurrencyCode(
+    booking?.currency || details?.currency || "AED",
+    "AED"
+  )
+  const displayCurrency = normalizePreferredCurrencyCode(
+    accountPreferredCurrency || nativeCurrency,
+    nativeCurrency
+  )
   const countryCode = String(booking?.country_code || details?.countryCode || "AE").toUpperCase()
 
   const persistedAmenities: string[] = Array.isArray(details?.selectedAmenities)
@@ -153,19 +191,28 @@ export default function BookingSuccessPage() {
     }
     return computeOptionPricingBreakdown(baseOpt, persistedAmenities, {
       countryCode,
-      currency,
+      currency: nativeCurrency,
       daysCount: Array.isArray(details?.multiDayStore) ? details.multiDayStore.length : 1,
     })
-  }, [details, booking?.total_price, booking?.price, persistedAmenities, countryCode, currency])
+  }, [details, booking?.total_price, booking?.price, persistedAmenities, countryCode, nativeCurrency])
 
   const rawSavedTotal = Number(booking?.total_price ?? booking?.price ?? details?.option?.price ?? 0)
-  const totalPrice =
+  const nativeTotalPrice =
     computedBreakdown.additionalServices.length > 0 &&
     computedBreakdown.finalGrossTotal > rawSavedTotal
       ? computedBreakdown.finalGrossTotal
       : rawSavedTotal || computedBreakdown.finalGrossTotal
-  const vehicleCost = computedBreakdown.vehicleGrossCost
-  const additionalServices = computedBreakdown.additionalServices
+
+  const totalPrice = convertCurrencyAmount(nativeTotalPrice, nativeCurrency, displayCurrency)
+  const vehicleCost = convertCurrencyAmount(
+    computedBreakdown.vehicleGrossCost,
+    nativeCurrency,
+    displayCurrency
+  )
+  const additionalServices = computedBreakdown.additionalServices.map((svc) => ({
+    ...svc,
+    grossAmount: convertCurrencyAmount(svc.grossAmount, nativeCurrency, displayCurrency),
+  }))
 
   const departureDate = sched.hasDate ? sched.displayDate : "Confirmed Date"
   const departureTime = sched.startTimeAmPm || details?.startTime || "Scheduled"
@@ -213,13 +260,15 @@ export default function BookingSuccessPage() {
         <AirlineBoardingPass
           bookingRef={ref}
           amendmentRef={amendmentRef}
-          passengerName={passengerName}
+          passengerName={clientName}
           passengersCount={passengersCount}
-          fleetLabel={exactVehicles}
+          fleetLabel={fleetManifest.summaryWithCapacity}
+          fleetVehicles={fleetVehicles}
+          fleetOption={details?.option}
           tripTypeLabel={formatTripTypeLabel(booking?.trip_type || details?.tripType)}
-          pickupAddress={pickupAddress}
-          dropoffAddress={dropoffAddress}
-          stops={normalizedStops}
+          pickupAddress={itinerary.pickupAddress}
+          dropoffAddress={itinerary.finalDestinationAddress}
+          stops={itinerary.stops}
           countryCode={countryCode}
           departureDate={departureDate}
           departureTime={departureTime}
@@ -229,7 +278,7 @@ export default function BookingSuccessPage() {
           totalPrice={totalPrice}
           vehicleCost={vehicleCost}
           additionalServices={additionalServices}
-          currency={currency}
+          currency={displayCurrency}
           issuedDate={issuedDate}
           onViewTrip={() => router.push(`/trips/${encodeURIComponent(String(tripTargetId))}`)}
           onOpenReceipt={() => setShowReceipt(true)}
@@ -245,18 +294,18 @@ export default function BookingSuccessPage() {
         bookingDetails={{
           ...details,
           ref,
-          passengerName,
+          passengerName: clientName,
           passengers: passengersCount,
-          currency,
+          currency: displayCurrency,
           price: totalPrice,
           vehicleBasePrice: vehicleCost,
           additionalServices,
           selectedAmenities: persistedAmenities,
           countryCode,
-          pickup: { address: pickupAddress },
-          dropoff: { address: dropoffAddress },
-          stops: normalizedStops,
-          vehicle_type: exactVehicles,
+          pickup: { address: itinerary.pickupAddress },
+          dropoff: { address: itinerary.finalDestinationAddress },
+          stops: itinerary.stops,
+          vehicle_type: fleetManifest.summaryWithCapacity,
         }}
       />
     </div>
