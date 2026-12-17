@@ -280,6 +280,8 @@ export default function BookingSuccessPage() {
           additionalServices={additionalServices}
           currency={displayCurrency}
           issuedDate={issuedDate}
+          assignedVehicles={Array.isArray(booking?.assigned_vehicles) ? booking.assigned_vehicles : []}
+          assignedDrivers={Array.isArray(booking?.assigned_drivers) ? booking.assigned_drivers : []}
           onViewTrip={() => router.push(`/trips/${encodeURIComponent(String(tripTargetId))}`)}
           onOpenReceipt={() => setShowReceipt(true)}
           onNewBooking={() => {

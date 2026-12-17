@@ -218,9 +218,17 @@ export async function POST(
       }
       if (patch.vehicleId) {
         dbPatch.vehicle_id = patch.vehicleId
+        nextDetails.assignedVehicleId = patch.vehicleId
       }
       if (patch.driverId) {
         dbPatch.driver_id = patch.driverId
+        nextDetails.assignedDriverId = patch.driverId
+      }
+      if (Array.isArray(patch.secondaryVehicleIds)) {
+        nextDetails.secondaryVehicleIds = patch.secondaryVehicleIds
+      }
+      if (Array.isArray(patch.secondaryDriverIds)) {
+        nextDetails.secondaryDriverIds = patch.secondaryDriverIds
       }
       if (patch.operatorAmendmentNote) {
         nextDetails.operatorAmendmentNote = patch.operatorAmendmentNote

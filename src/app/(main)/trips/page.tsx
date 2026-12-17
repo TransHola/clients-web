@@ -33,6 +33,12 @@ import {
   resolveClientCancellationSubmission,
   extractBookingCancellationReason,
 } from "@/lib/cancellation-reasons"
+import {
+  normalizeAssignedDriver,
+  normalizeAssignedVehicle,
+  type AssignedDriverInfo,
+  type AssignedVehicleInfo,
+} from "@/lib/assigned-fleet-info"
 
 type BusHolaTripTypeCode = "one-way" | "round-trip" | "shuttle"
 
@@ -44,7 +50,9 @@ type Booking = {
   tripTypeCode: BusHolaTripTypeCode
   tripTypeLabel: "One Way" | "Round Trip" | "Shuttle"
   passengers: number
-  driver?: { name: string; phone: string; rating: number; plate: string }
+  driver?: { name: string; firstName: string; lastName: string; phone: string; rating: number; plate: string }
+  assignedVehicles?: AssignedVehicleInfo[]
+  assignedDrivers?: AssignedDriverInfo[]
   operator?: { name: string; phone: string }
   from: string
   to: string
@@ -330,11 +338,27 @@ export default function TripsPage() {
           const resolvedTripType = resolveBusHolaTripType(b.trip_type, details)
           const passengersCount = resolveBookingPassengers(b, details, resolvedTripType.code)
 
+          const assignedVehicles: AssignedVehicleInfo[] = Array.isArray(b.assigned_vehicles)
+            ? b.assigned_vehicles
+                .map((v: any) => normalizeAssignedVehicle(v, passengersCount, b.vehicle_type || ""))
+                .filter((v: AssignedVehicleInfo | null): v is AssignedVehicleInfo => Boolean(v))
+            : []
+          const assignedDrivers: AssignedDriverInfo[] = Array.isArray(b.assigned_drivers)
+            ? b.assigned_drivers
+                .map((d: any) => normalizeAssignedDriver(d))
+                .filter((d: AssignedDriverInfo | null): d is AssignedDriverInfo => Boolean(d))
+            : b.driver
+              ? [normalizeAssignedDriver(b.driver)].filter((d): d is AssignedDriverInfo => Boolean(d))
+              : []
+          const leadDriver = assignedDrivers[0]
+
           return {
             id: b.id,
             ref: b.booking_ref || b.booking_reference || `BK-${b.id.substring(0, 8).toUpperCase()}`,
             brandCode: String(b.brand_code || details.brandCode || 'bushola').toLowerCase(),
-            vehicle: b.requested_vehicle_class || details.option?.name || b.vehicle_type || "Executive Vehicle",
+            vehicle: assignedVehicles[0]
+              ? `${assignedVehicles[0].make} ${assignedVehicles[0].model}`
+              : (b.requested_vehicle_class || details.option?.name || b.vehicle_type || "Executive Vehicle"),
             tripTypeCode: resolvedTripType.code,
             tripTypeLabel: resolvedTripType.label,
             passengers: passengersCount,
@@ -348,11 +372,15 @@ export default function TripsPage() {
             status: computedStatus,
             canCancel: lifecycle.canCancel,
             scheduleState,
-            driver: b.driver ? {
-              name: `${b.driver.first_name} ${b.driver.last_name}`,
-              phone: b.driver.phone || "N/A",
-              rating: 4.9,
-              plate: b.driver.license_class || "CDL",
+            assignedVehicles,
+            assignedDrivers,
+            driver: leadDriver ? {
+              name: leadDriver.fullName,
+              firstName: leadDriver.firstName,
+              lastName: leadDriver.lastName,
+              phone: "Trip Chat",
+              rating: leadDriver.rating || 4.9,
+              plate: assignedVehicles[0]?.plateNumber || leadDriver.licenseClass || "Assigned",
             } : undefined,
             operator: b.operator ? {
               name: b.operator.company_name || "Licensed Transport Partner",
@@ -437,7 +465,9 @@ export default function TripsPage() {
       b.from.toLowerCase().includes(q) ||
       b.to.toLowerCase().includes(q) ||
       b.vehicle.toLowerCase().includes(q) ||
-      b.tripTypeLabel.toLowerCase().includes(q)
+      b.tripTypeLabel.toLowerCase().includes(q) ||
+      (b.assignedVehicles || []).some(v => v.compactSummary.toLowerCase().includes(q)) ||
+      (b.assignedDrivers || []).some(d => d.fullName.toLowerCase().includes(q))
     )
   }, [bookings, searchQuery, brandFilter])
 
@@ -822,6 +852,37 @@ function BookingList({
               </div>
             </div>
 
+            {/* Assigned Vehicle (Make, Model, Serie, Plate, Capacity) & Driver (First, Last Name) */}
+            {((b.assignedVehicles && b.assignedVehicles.length > 0) || (b.assignedDrivers && b.assignedDrivers.length > 0)) && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2.5 space-y-1.5 text-[11px]">
+                {b.assignedVehicles && b.assignedVehicles.map((v, vIdx) => (
+                  <div key={v.id || vIdx} className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block">
+                        Assigned Vehicle{b.assignedVehicles && b.assignedVehicles.length > 1 ? ` #${vIdx + 1}` : ""}
+                      </span>
+                      <span className="font-bold text-slate-900 block truncate">
+                        {v.make} {v.model} · Serie: {v.serie}
+                      </span>
+                      <span className="text-[10px] text-slate-600 font-medium block">
+                        Plate: <strong className="font-mono text-slate-800">{v.plateNumber}</strong> • Capacity: <strong className="text-slate-800">{v.capacity || b.passengers} Pax</strong>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                {b.assignedDrivers && b.assignedDrivers.map((d, dIdx) => (
+                  <div key={d.id || dIdx} className={b.assignedVehicles && b.assignedVehicles.length > 0 ? "pt-1.5 border-t border-slate-200/70" : ""}>
+                    <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block">
+                      Assigned Driver{b.assignedDrivers && b.assignedDrivers.length > 1 ? ` #${dIdx + 1}` : ""}
+                    </span>
+                    <span className="font-bold text-slate-900 block truncate">
+                      {d.firstName} {d.lastName}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Operator Info */}
             {b.operator && (
               <div className="flex items-center justify-between bg-primary/5 rounded-xl px-4 py-3 border border-primary/10 mb-1">
@@ -986,6 +1047,31 @@ function BookingListItem({ b, onCancelClick }: { b: Booking; onCancelClick: (id:
             <p className="text-sm font-bold text-slate-800 line-clamp-2 leading-tight" title={defaultTo}>{defaultTo}</p>
           </div>
         </div>
+
+        {((b.assignedVehicles && b.assignedVehicles.length > 0) || (b.assignedDrivers && b.assignedDrivers.length > 0)) && (
+          <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2 text-[10.5px]">
+            {b.assignedVehicles && b.assignedVehicles.map((v, idx) => (
+              <span
+                key={v.id || idx}
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-700 font-semibold"
+              >
+                <Car className="w-3 h-3 text-blue-600 shrink-0" />
+                <span>
+                  <strong className="text-slate-900">{v.make} {v.model}</strong> · Serie: {v.serie} · Plate: <strong className="font-mono text-slate-900">{v.plateNumber}</strong> · <strong className="text-slate-900">{v.capacity || b.passengers} Pax</strong>
+                </span>
+              </span>
+            ))}
+            {b.assignedDrivers && b.assignedDrivers.map((d, idx) => (
+              <span
+                key={d.id || idx}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50/70 border border-emerald-200 text-emerald-900 font-bold"
+              >
+                <User className="w-3 h-3 text-emerald-600 shrink-0" />
+                <span>Driver: {d.firstName} {d.lastName}</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Schedule Block */}

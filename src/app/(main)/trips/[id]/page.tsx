@@ -98,6 +98,12 @@ import {
    formatVarianceDelta,
    type VarianceTone,
 } from "@/lib/itinerary-comparison"
+import {
+   normalizeAssignedDriver,
+   normalizeAssignedVehicle,
+   type AssignedDriverInfo,
+   type AssignedVehicleInfo,
+} from "@/lib/assigned-fleet-info"
 
 function getVarianceBadgeClasses(tone: VarianceTone): string {
    switch (tone) {
@@ -307,19 +313,30 @@ export default function BookingDetailsProfile() {
       const resourceText = assetAction?.resourceType === "vehicle" ? "Vehicle" : "Driver"
 
       let detailedInfo = ""
+      const detailedVehicleLabel = (v: any) => {
+         const norm = normalizeAssignedVehicle(v)
+         return norm ? norm.compactSummary : `${v?.name || `${v?.make || ''} ${v?.model || ''}`.trim()} (Plate: ${v?.license_plate || 'N/A'})`
+      }
+      const detailedDriverLabel = (d: any) => {
+         const norm = normalizeAssignedDriver(d)
+         return norm ? norm.fullName : `${d?.first_name || ''} ${d?.last_name || ''}`.trim()
+      }
+
       if (assetAction?.resourceType === "vehicle") {
-         detailedInfo = `${item.name || item.make + ' ' + item.model} (Plate: ${item.license_plate || 'N/A'})`
+         detailedInfo = detailedVehicleLabel(item)
+         const normItem = normalizeAssignedVehicle(item) || item
          if (assetAction?.type === "add") {
-            setSecondaryVehicles([...secondaryVehicles, item])
+            setSecondaryVehicles([...secondaryVehicles, normItem])
          } else {
-            setPrimaryVehicle(item)
+            setPrimaryVehicle(normItem)
          }
       } else {
-         detailedInfo = `${item.first_name} ${item.last_name} (License: ${item.license_class || 'N/A'}, Phone: ${item.phone || 'N/A'})`
+         detailedInfo = detailedDriverLabel(item)
+         const normItem = normalizeAssignedDriver(item) || item
          if (assetAction?.type === "add") {
-            setSecondaryDrivers([...secondaryDrivers, item])
+            setSecondaryDrivers([...secondaryDrivers, normItem])
          } else {
-            setPrimaryDriver(item)
+            setPrimaryDriver(normItem)
          }
       }
 
@@ -884,24 +901,58 @@ export default function BookingDetailsProfile() {
          }
       }
 
-      // Fetch dynamic vehicles and drivers
-      const { data: dbVehicles } = await supabase.from('vehicles').select('*');
-      if (Array.isArray(dbVehicles) && dbVehicles.length > 0) {
-         const active = dbVehicles.filter(v => v.status !== 'archived');
-         setAvailableVehicles(active);
-         if (data) {
-            const assignedVehicle = data.vehicle_id ? dbVehicles.find(v => String(v.id) === String(data.vehicle_id)) : null;
-            setPrimaryVehicle(assignedVehicle || null);
+      // Hydrate authoritative server-resolved assigned vehicles (Make, Model, Serie, Plate, Capacity) & drivers (First, Last name)
+      const serverVehicles: AssignedVehicleInfo[] = Array.isArray(data?.assigned_vehicles)
+         ? data.assigned_vehicles
+            .map((v: any) => normalizeAssignedVehicle(v, Number(data?.passengers || 0), String(data?.vehicle_type || "")))
+            .filter((v: AssignedVehicleInfo | null): v is AssignedVehicleInfo => Boolean(v))
+         : [];
+
+      const serverDrivers: AssignedDriverInfo[] = Array.isArray(data?.assigned_drivers)
+         ? data.assigned_drivers
+            .map((d: any) => normalizeAssignedDriver(d))
+            .filter((d: AssignedDriverInfo | null): d is AssignedDriverInfo => Boolean(d))
+         : [];
+
+      if (serverVehicles.length > 0) {
+         setPrimaryVehicle(serverVehicles[0]);
+         setSecondaryVehicles(serverVehicles.slice(1));
+      } else {
+         const { data: dbVehicles } = await supabase.from('vehicles').select('*');
+         if (Array.isArray(dbVehicles) && dbVehicles.length > 0) {
+            const active = dbVehicles.filter(v => v.status !== 'archived');
+            setAvailableVehicles(active);
+            const matched = data?.vehicle_id
+               ? normalizeAssignedVehicle(
+                    dbVehicles.find(v => String(v.id) === String(data.vehicle_id)),
+                    Number(data?.passengers || 0),
+                    String(data?.vehicle_type || "")
+                 )
+               : null;
+            setPrimaryVehicle(matched);
+            setSecondaryVehicles([]);
+         } else {
+            setPrimaryVehicle(null);
+            setSecondaryVehicles([]);
          }
       }
 
-      const { data: dbDrivers } = await supabase.from('drivers').select('*');
-      if (Array.isArray(dbDrivers) && dbDrivers.length > 0) {
-         const active = dbDrivers.filter(d => d.status !== 'archived');
-         setAvailableDrivers(active);
-         if (data) {
-            const assignedDriver = data.driver_id ? dbDrivers.find(d => String(d.id) === String(data.driver_id)) : null;
-            setPrimaryDriver(assignedDriver || null);
+      if (serverDrivers.length > 0) {
+         setPrimaryDriver(serverDrivers[0]);
+         setSecondaryDrivers(serverDrivers.slice(1));
+      } else {
+         const { data: dbDrivers } = await supabase.from('drivers').select('*');
+         if (Array.isArray(dbDrivers) && dbDrivers.length > 0) {
+            const active = dbDrivers.filter(d => d.status !== 'archived');
+            setAvailableDrivers(active);
+            const matched = data?.driver_id
+               ? normalizeAssignedDriver(dbDrivers.find(d => String(d.id) === String(data.driver_id)))
+               : null;
+            setPrimaryDriver(matched);
+            setSecondaryDrivers([]);
+         } else {
+            setPrimaryDriver(null);
+            setSecondaryDrivers([]);
          }
       }
 
@@ -1800,79 +1851,146 @@ export default function BookingDetailsProfile() {
                                     </Button>
                                  </div>
 
-                                 {/* Reserved Fleet Details */}
-                                 <div className="p-2.5 rounded-xl bg-muted/30 border border-border/60 space-y-2">
-                                    <div className="flex items-center justify-between gap-2">
-                                       <div className="flex items-center gap-2.5 min-w-0">
-                                          <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                                             <Bus className="h-4 w-4" />
-                                          </div>
-                                          <div className="min-w-0">
-                                             <p className="font-bold text-xs text-foreground truncate">
-                                                {primaryVehicle?.name || `${booking.vehicles} × ${booking.vehicleType}`}
-                                             </p>
-                                             <p className="text-[10.5px] text-muted-foreground truncate">
-                                                {booking.totalPax} Pax &bull; {primaryVehicle?.license_plate || "Executive Standard"}
-                                             </p>
+                                 {/* Assigned Vehicle(s) Details: Make, Model, Serie, Plate Number, Capacity */}
+                                 {primaryVehicle ? (
+                                    <div className="space-y-2">
+                                       {[primaryVehicle, ...secondaryVehicles].map((veh: any, vIdx: number) => {
+                                          const v = normalizeAssignedVehicle(veh, booking.totalPax, booking.vehicleType) || veh;
+                                          return (
+                                             <div key={v.id || `ov-veh-${vIdx}`} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 space-y-2">
+                                                <div className="flex items-center justify-between gap-2">
+                                                   <div className="flex items-center gap-2.5 min-w-0">
+                                                      <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                                                         <Bus className="h-4 w-4" />
+                                                      </div>
+                                                      <div className="min-w-0">
+                                                         <p className="text-[9px] font-black uppercase tracking-widest text-muted-foreground">
+                                                            {vIdx === 0 ? "Assigned Vehicle" : `Assigned Vehicle #${vIdx + 1}`}
+                                                         </p>
+                                                         <p className="font-black text-xs text-foreground truncate">
+                                                            {v.make} {v.model}
+                                                         </p>
+                                                      </div>
+                                                   </div>
+                                                   <Badge variant="secondary" className="font-mono font-black text-[9.5px] px-1.5 py-0.5 border shrink-0">
+                                                      {v.plateNumber || v.license_plate || "Pending Plate"}
+                                                   </Badge>
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+                                                   <div className="bg-background/80 rounded-lg px-2 py-1 border border-border/50">
+                                                      <span className="block text-[8.5px] font-black uppercase tracking-wider text-muted-foreground">Make / Model</span>
+                                                      <span className="font-bold text-foreground truncate block">{v.make} · {v.model}</span>
+                                                   </div>
+                                                   <div className="bg-background/80 rounded-lg px-2 py-1 border border-border/50">
+                                                      <span className="block text-[8.5px] font-black uppercase tracking-wider text-muted-foreground">Serie</span>
+                                                      <span className="font-bold text-foreground truncate block">{v.serie || v.series || "Standard"}</span>
+                                                   </div>
+                                                   <div className="bg-background/80 rounded-lg px-2 py-1 border border-border/50">
+                                                      <span className="block text-[8.5px] font-black uppercase tracking-wider text-muted-foreground">Plate Number</span>
+                                                      <span className="font-mono font-bold text-foreground truncate block">{v.plateNumber || v.license_plate || "Pending"}</span>
+                                                   </div>
+                                                   <div className="bg-background/80 rounded-lg px-2 py-1 border border-border/50">
+                                                      <span className="block text-[8.5px] font-black uppercase tracking-wider text-muted-foreground">Capacity</span>
+                                                      <span className="font-bold text-foreground truncate block">{v.capacity || v.pax_capacity || booking.totalPax} Pax</span>
+                                                   </div>
+                                                </div>
+                                             </div>
+                                          );
+                                       })}
+                                    </div>
+                                 ) : (
+                                    <div className="p-2.5 rounded-xl bg-muted/30 border border-border/60 space-y-2">
+                                       <div className="flex items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2.5 min-w-0">
+                                             <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                                                <Bus className="h-4 w-4" />
+                                             </div>
+                                             <div className="min-w-0">
+                                                <p className="font-bold text-xs text-foreground truncate">
+                                                   {booking.vehicles} × {booking.vehicleType}
+                                                </p>
+                                                <p className="text-[10.5px] text-muted-foreground truncate">
+                                                   Capacity: {booking.totalPax} Pax &bull; Awaiting Vehicle Plate &amp; Unit Assignment
+                                                </p>
+                                             </div>
                                           </div>
                                        </div>
+                                       <div className="flex flex-wrap gap-1">
+                                          {["A/C", "Luggage", "Clean Cabin", "Insured"].map((amenity) => (
+                                             <span key={amenity} className="text-[9.5px] font-semibold text-muted-foreground bg-background/80 px-1.5 py-0.5 rounded border border-border/50">
+                                                {amenity}
+                                             </span>
+                                          ))}
+                                       </div>
                                     </div>
-                                    <div className="flex flex-wrap gap-1">
-                                       {["A/C", "Luggage", "Clean Cabin", "Insured"].map((amenity) => (
-                                          <span key={amenity} className="text-[9.5px] font-semibold text-muted-foreground bg-background/80 px-1.5 py-0.5 rounded border border-border/50">
-                                             {amenity}
-                                          </span>
-                                       ))}
-                                    </div>
-                                 </div>
+                                 )}
 
-                                 {/* Chauffeur Assignment Status */}
-                                 <div className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center gap-2.5">
-                                    <div className="h-8 w-8 rounded-lg bg-background border flex items-center justify-center text-muted-foreground shrink-0 overflow-hidden">
-                                       {primaryDriver ? (
-                                          <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${primaryDriver.first_name}`} alt="Avatar" className="h-full w-full object-cover" />
-                                       ) : (
-                                          <UserCircle2 className="h-5 w-5 text-muted-foreground/60" />
-                                       )}
+                                 {/* Assigned Driver(s): First Name & Last Name */}
+                                 {primaryDriver ? (
+                                    <div className="space-y-2">
+                                       {[primaryDriver, ...secondaryDrivers].map((drv: any, dIdx: number) => {
+                                          const d = normalizeAssignedDriver(drv) || drv;
+                                          const firstName = d.firstName || d.first_name || "";
+                                          const lastName = d.lastName || d.last_name || "";
+                                          const fullName = d.fullName || `${firstName} ${lastName}`.trim() || "Assigned Driver";
+                                          return (
+                                             <div key={d.id || `ov-drv-${dIdx}`} className="p-2.5 rounded-xl bg-muted/30 border border-border/60 space-y-2">
+                                                <div className="flex items-center gap-2.5">
+                                                   <div className="h-8 w-8 rounded-lg bg-background border flex items-center justify-center text-muted-foreground shrink-0 overflow-hidden">
+                                                      <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(fullName)}`} alt={fullName} className="h-full w-full object-cover" />
+                                                   </div>
+                                                   <div className="min-w-0 flex-1">
+                                                      <div className="flex flex-wrap items-center justify-between gap-1">
+                                                         <p className="font-black text-xs text-foreground truncate">
+                                                            {fullName}
+                                                         </p>
+                                                         <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800">
+                                                            {bookingStatus === "completed" ? "Fulfilled" : dIdx === 0 ? "Assigned" : "Co-Driver"}
+                                                         </span>
+                                                      </div>
+                                                      <p className="text-[10px] text-muted-foreground truncate mt-0.5">
+                                                         First: <span className="font-semibold text-foreground">{firstName || "—"}</span> &bull; Last: <span className="font-semibold text-foreground">{lastName || "—"}</span>
+                                                      </p>
+                                                   </div>
+                                                </div>
+                                             </div>
+                                          );
+                                       })}
                                     </div>
-                                    <div className="min-w-0 flex-1">
-                                       <div className="flex flex-wrap items-center justify-between gap-1">
-                                          <p className="font-bold text-xs text-foreground truncate">
-                                             {primaryDriver ? `${primaryDriver.first_name}` : "Chauffeur"}
-                                          </p>
-                                          <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${
-                                             primaryDriver || bookingStatus === "completed"
-                                                ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800"
-                                                : isCancelledTrip
-                                                   ? "bg-rose-50 text-rose-700 border-rose-200"
-                                                   : itineraryComparison.isStartedOrCompleted
-                                                      ? "bg-indigo-50 text-indigo-700 border-indigo-200"
-                                                      : "bg-amber-50 text-amber-700 border-amber-200"
-                                          }`}>
-                                             {primaryDriver
-                                                ? (bookingStatus === "completed" ? "Fulfilled" : "Assigned")
-                                                : bookingStatus === "completed"
+                                 ) : (
+                                    <div className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center gap-2.5">
+                                       <div className="h-8 w-8 rounded-lg bg-background border flex items-center justify-center text-muted-foreground shrink-0 overflow-hidden">
+                                          <UserCircle2 className="h-5 w-5 text-muted-foreground/60" />
+                                       </div>
+                                       <div className="min-w-0 flex-1">
+                                          <div className="flex flex-wrap items-center justify-between gap-1">
+                                             <p className="font-bold text-xs text-foreground truncate">Driver Assignment</p>
+                                             <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${
+                                                bookingStatus === "completed"
+                                                   ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                                   : isCancelledTrip
+                                                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                                                      : itineraryComparison.isStartedOrCompleted
+                                                         ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                                         : "bg-amber-50 text-amber-700 border-amber-200"
+                                             }`}>
+                                                {bookingStatus === "completed"
                                                    ? "Completed"
                                                    : isCancelledTrip
                                                       ? "Cancelled"
                                                       : itineraryComparison.isStartedOrCompleted
                                                          ? "On Duty"
                                                          : "Pending"}
-                                          </span>
+                                             </span>
+                                          </div>
+                                          <p className="text-[10.5px] text-muted-foreground truncate mt-0.5">
+                                             {isCancelledTrip
+                                                ? "Cancelled prior to dispatch"
+                                                : "Driver First & Last name displayed upon dispatch"}
+                                          </p>
                                        </div>
-                                       <p className="text-[10.5px] text-muted-foreground truncate mt-0.5">
-                                          {primaryDriver
-                                             ? `License: ${primaryDriver.license_class || 'CDL'}`
-                                             : bookingStatus === "completed"
-                                                ? "Fulfilled by certified partner chauffeur"
-                                                : isCancelledTrip
-                                                   ? "Cancelled prior to dispatch"
-                                                   : itineraryComparison.isStartedOrCompleted
-                                                      ? "Certified chauffeur executing trip"
-                                                      : "Dispatched prior to pickup"}
-                                       </p>
                                     </div>
-                                 </div>
+                                 )}
                               </CardContent>
                            </Card>
                         </div>
@@ -2493,65 +2611,93 @@ export default function BookingDetailsProfile() {
                               </CardHeader>
                               <CardContent className="p-4 space-y-4">
                                  {/* Vehicle Block */}
-                                 <div className="p-3 border rounded-xl hover:border-primary/50 hover:bg-primary/5 transition-colors group cursor-pointer relative">
-                                    <div className="flex items-center justify-between mb-2">
+                                 <div className="p-3 border rounded-xl hover:border-primary/50 hover:bg-primary/5 transition-colors group relative space-y-2.5">
+                                    <div className="flex items-center justify-between">
                                        <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">
-                                          {primaryVehicle ? 'Primary Vehicle' : 'Booked Fleet Category'}
+                                          {primaryVehicle ? 'Primary Assigned Vehicle' : 'Booked Fleet Category'}
                                        </p>
-                                       <div className="flex items-center gap-2">
-                                          <Badge variant={primaryVehicle ? "secondary" : "outline"} className="text-[9px] px-1.5 border">
-                                             {primaryVehicle?.license_plate || 'Reserved Fleet'}
-                                          </Badge>
-                                       </div>
+                                       <Badge variant={primaryVehicle ? "secondary" : "outline"} className="font-mono font-black text-[9.5px] px-1.5 border">
+                                          {primaryVehicle ? (primaryVehicle.plateNumber || primaryVehicle.license_plate || 'Pending Plate') : 'Reserved Fleet'}
+                                       </Badge>
                                     </div>
-                                    <div className="flex items-start justify-between">
-                                       <div className="flex items-center gap-3">
-                                          <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary group-hover:scale-110 transition-transform">
+                                    <div className="flex items-start justify-between gap-2">
+                                       <div className="flex items-center gap-3 min-w-0">
+                                          <div className="h-10 w-10 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
                                              <Bus className="h-5 w-5" />
                                           </div>
-                                          <div>
-                                             <p className="font-bold text-sm">
-                                                {primaryVehicle?.name || booking?.option?.label || `${booking?.vehicles || 1} × ${booking?.vehicleType || 'Van'}`}
+                                          <div className="min-w-0">
+                                             <p className="font-bold text-sm truncate">
+                                                {primaryVehicle
+                                                   ? `${primaryVehicle.make} ${primaryVehicle.model}`
+                                                   : (booking?.option?.label || `${booking?.vehicles || 1} × ${booking?.vehicleType || 'Van'}`)}
                                              </p>
-                                             <p className="text-xs text-muted-foreground">
-                                                {primaryVehicle?.type || booking?.vehicleType || 'Van'} • {primaryVehicle?.pax_capacity || booking?.totalPax || 0} Pax Capacity
+                                             <p className="text-xs text-muted-foreground truncate">
+                                                {primaryVehicle
+                                                   ? `Serie: ${primaryVehicle.serie || primaryVehicle.series || 'Standard'} • ${primaryVehicle.capacity || primaryVehicle.pax_capacity || booking?.totalPax || 0} Pax Capacity`
+                                                   : `${booking?.vehicleType || 'Van'} • ${booking?.totalPax || 0} Pax Capacity`}
                                              </p>
                                           </div>
                                        </div>
-                                       <div className="text-right">
-                                          <p className="text-[9px] font-black text-muted-foreground uppercase tracking-wider mb-0.5">Dispatch</p>
-                                          <Badge variant="outline" className="text-xs px-1.5 py-0">
-                                             Verified Fleet
+                                       <div className="text-right shrink-0">
+                                          <p className="text-[9px] font-black text-muted-foreground uppercase tracking-wider mb-0.5">Capacity</p>
+                                          <Badge variant="outline" className="text-xs px-1.5 py-0 font-bold">
+                                             {primaryVehicle?.capacity || primaryVehicle?.pax_capacity || booking?.totalPax || 0} Pax
                                           </Badge>
                                        </div>
                                     </div>
+                                    {primaryVehicle && (
+                                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-1 border-t border-border/50 text-[10.5px]">
+                                          <div>
+                                             <span className="block text-[8.5px] font-black uppercase text-muted-foreground">Make</span>
+                                             <span className="font-bold text-foreground">{primaryVehicle.make}</span>
+                                          </div>
+                                          <div>
+                                             <span className="block text-[8.5px] font-black uppercase text-muted-foreground">Model</span>
+                                             <span className="font-bold text-foreground">{primaryVehicle.model}</span>
+                                          </div>
+                                          <div>
+                                             <span className="block text-[8.5px] font-black uppercase text-muted-foreground">Serie</span>
+                                             <span className="font-bold text-foreground">{primaryVehicle.serie || primaryVehicle.series || 'Standard'}</span>
+                                          </div>
+                                          <div>
+                                             <span className="block text-[8.5px] font-black uppercase text-muted-foreground">Plate Number</span>
+                                             <span className="font-mono font-bold text-foreground">{primaryVehicle.plateNumber || primaryVehicle.license_plate}</span>
+                                          </div>
+                                          <div>
+                                             <span className="block text-[8.5px] font-black uppercase text-muted-foreground">Capacity</span>
+                                             <span className="font-bold text-foreground">{primaryVehicle.capacity || primaryVehicle.pax_capacity || booking?.totalPax || 0} Pax</span>
+                                          </div>
+                                       </div>
+                                    )}
                                  </div>
 
                                  {/* Driver Block */}
-                                 <div className="p-3 border rounded-xl hover:border-emerald-500/50 hover:bg-emerald-50/50 transition-colors group cursor-pointer relative">
-                                    <div className="flex items-center justify-between mb-2">
+                                 <div className="p-3 border rounded-xl hover:border-emerald-500/50 hover:bg-emerald-50/50 transition-colors group relative space-y-2.5">
+                                    <div className="flex items-center justify-between">
                                        <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">
-                                          {primaryDriver ? 'Primary Driver' : 'Driver Assignment'}
+                                          {primaryDriver ? 'Primary Assigned Driver' : 'Driver Assignment'}
                                        </p>
-                                       <div className="flex items-center gap-2">
-                                          <Badge variant="outline" className={`text-[9px] px-1.5 border ${primaryDriver ? 'border-emerald-200 text-emerald-700 bg-emerald-50' : 'border-amber-200 text-amber-700 bg-amber-50'}`}>
-                                             {primaryDriver ? 'Assigned' : 'Awaiting Assignment'}
-                                          </Badge>
-                                       </div>
+                                       <Badge variant="outline" className={`text-[9px] px-1.5 border ${primaryDriver ? 'border-emerald-200 text-emerald-700 bg-emerald-50' : 'border-amber-200 text-amber-700 bg-amber-50'}`}>
+                                          {primaryDriver ? 'Assigned' : 'Awaiting Assignment'}
+                                       </Badge>
                                     </div>
                                     <div className="flex items-start justify-between">
                                        <div className="flex items-center gap-3">
-                                          <div className="h-10 w-10 rounded-full bg-muted border overflow-hidden relative group-hover:ring-2 ring-emerald-500 ring-offset-2 transition-all">
-                                             <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${primaryDriver?.first_name || 'Driver'}`} alt="Avatar" className="object-cover h-full w-full" />
+                                          <div className="h-10 w-10 rounded-full bg-muted border overflow-hidden relative shrink-0">
+                                             <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(primaryDriver?.fullName || primaryDriver?.firstName || primaryDriver?.first_name || 'Driver')}`} alt="Avatar" className="object-cover h-full w-full" />
                                           </div>
                                           <div>
                                              <p className="font-bold text-sm">
-                                                {primaryDriver ? `${primaryDriver.first_name} (Chauffeur)` : 'Driver to be dispatched'}
+                                                {primaryDriver
+                                                   ? (primaryDriver.fullName || `${primaryDriver.firstName || primaryDriver.first_name || ''} ${primaryDriver.lastName || primaryDriver.last_name || ''}`.trim())
+                                                   : 'Driver to be dispatched'}
                                              </p>
                                              <p className="text-xs text-muted-foreground">
                                                 {primaryDriver ? (
-                                                   <span className="inline-flex items-center gap-1.5">
-                                                      <span>{primaryDriver.license_class || 'CDL'}</span>
+                                                   <span className="inline-flex items-center gap-1.5 flex-wrap">
+                                                      <span>First Name: <strong className="text-foreground">{primaryDriver.firstName || primaryDriver.first_name || '—'}</strong></span>
+                                                      <span>•</span>
+                                                      <span>Last Name: <strong className="text-foreground">{primaryDriver.lastName || primaryDriver.last_name || '—'}</strong></span>
                                                       <span>•</span>
                                                       <span className="text-emerald-600 font-semibold">Connected via Trip Chat</span>
                                                    </span>
@@ -2561,66 +2707,65 @@ export default function BookingDetailsProfile() {
                                              </p>
                                           </div>
                                        </div>
-                                       {primaryDriver && (
-                                          <div className="text-right">
-                                             <p className="text-[9px] font-black text-muted-foreground uppercase tracking-wider mb-0.5">Utilization</p>
-                                             <Badge variant="outline" className={`${driverUtilClass} text-xs px-1.5 py-0`}>{driverUtilization}% wtd</Badge>
-                                          </div>
-                                       )}
                                     </div>
                                  </div>
 
                                  {/* Secondary Vehicles Block */}
-                                 {secondaryVehicles.map((vehicle, idx) => (
-                                    <div key={`sv-${idx}`} className="p-3 border rounded-xl border-amber-200 bg-amber-50/20 hover:bg-amber-50/50 transition-colors group cursor-pointer relative">
-                                       <div className="flex items-center justify-between mb-2">
-                                          <p className="text-[10px] font-black uppercase text-amber-700 tracking-widest">Secondary Vehicle</p>
-                                          <div className="flex items-center gap-2">
-                                             <Badge variant="secondary" className="text-[9px] px-1.5 border bg-white">{vehicle.license_plate || 'Assigned'}</Badge>
-
+                                 {secondaryVehicles.map((rawVeh, idx) => {
+                                    const vehicle = normalizeAssignedVehicle(rawVeh, booking?.totalPax, booking?.vehicleType) || rawVeh;
+                                    return (
+                                       <div key={`sv-${idx}`} className="p-3 border rounded-xl border-amber-200 bg-amber-50/20 hover:bg-amber-50/50 transition-colors relative space-y-2">
+                                          <div className="flex items-center justify-between">
+                                             <p className="text-[10px] font-black uppercase text-amber-700 tracking-widest">Assigned Vehicle #{idx + 2}</p>
+                                             <Badge variant="secondary" className="font-mono font-black text-[9.5px] px-1.5 border bg-white">
+                                                {vehicle.plateNumber || vehicle.license_plate || 'Assigned'}
+                                             </Badge>
                                           </div>
-                                       </div>
-                                       <div className="flex items-start justify-between">
                                           <div className="flex items-center gap-3">
-                                             <div className="h-10 w-10 rounded-lg bg-white border flex items-center justify-center text-slate-500">
+                                             <div className="h-10 w-10 rounded-lg bg-white border flex items-center justify-center text-slate-500 shrink-0">
                                                 <Bus className="h-5 w-5" />
                                              </div>
-                                             <div>
-                                                <p className="font-bold text-sm text-slate-700">{vehicle.name || `${vehicle.make || 'Unknown'} ${vehicle.model || 'Vehicle'}`}</p>
-                                                <p className="text-xs text-muted-foreground">{vehicle.type || 'Standard'} • {vehicle.pax_capacity || 0} Pax</p>
+                                             <div className="min-w-0">
+                                                <p className="font-bold text-sm text-slate-800">{vehicle.make} {vehicle.model}</p>
+                                                <p className="text-xs text-muted-foreground">
+                                                   Serie: {vehicle.serie || vehicle.series || 'Standard'} • Plate: {vehicle.plateNumber || vehicle.license_plate} • {vehicle.capacity || vehicle.pax_capacity || 0} Pax
+                                                </p>
                                              </div>
                                           </div>
                                        </div>
-                                    </div>
-                                 ))}
+                                    );
+                                 })}
 
                                  {/* Secondary Drivers Block */}
-                                 {secondaryDrivers.map((driver, idx) => (
-                                    <div key={`sd-${idx}`} className="p-3 border rounded-xl border-amber-200 bg-amber-50/20 hover:bg-amber-50/50 transition-colors group cursor-pointer relative">
-                                       <div className="flex items-center justify-between mb-2">
-                                          <p className="text-[10px] font-black uppercase text-amber-700 tracking-widest">Second Driver · Relief Co-Driver</p>
-                                          <div className="flex items-center gap-2">
+                                 {secondaryDrivers.map((rawDrv, idx) => {
+                                    const driver = normalizeAssignedDriver(rawDrv) || rawDrv;
+                                    const firstName = driver.firstName || driver.first_name || "";
+                                    const lastName = driver.lastName || driver.last_name || "";
+                                    const fullName = driver.fullName || `${firstName} ${lastName}`.trim();
+                                    return (
+                                       <div key={`sd-${idx}`} className="p-3 border rounded-xl border-amber-200 bg-amber-50/20 hover:bg-amber-50/50 transition-colors relative">
+                                          <div className="flex items-center justify-between mb-2">
+                                             <p className="text-[10px] font-black uppercase text-amber-700 tracking-widest">Assigned Driver #{idx + 2} · Co-Driver</p>
                                              <Badge variant="outline" className="text-[9px] px-1.5 border-amber-200 text-amber-700 bg-white">Assigned</Badge>
-
                                           </div>
-                                       </div>
-                                       <div className="flex items-start justify-between">
                                           <div className="flex items-center gap-3">
-                                             <div className="h-10 w-10 rounded-full bg-muted border overflow-hidden relative">
-                                                <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${driver.first_name || 'Driver'}`} alt="Avatar" className="object-cover h-full w-full opacity-80" />
+                                             <div className="h-10 w-10 rounded-full bg-muted border overflow-hidden relative shrink-0">
+                                                <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(fullName || 'Driver')}`} alt="Avatar" className="object-cover h-full w-full opacity-80" />
                                              </div>
                                              <div>
-                                                <p className="font-bold text-sm text-slate-700">{driver.first_name} (Relief Co-Driver)</p>
-                                                <div className="text-xs text-muted-foreground flex items-center gap-1.5 mt-0.5">
-                                                   <span>{driver.license_class || 'CDL'}</span>
+                                                <p className="font-bold text-sm text-slate-800">{fullName}</p>
+                                                <div className="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap mt-0.5">
+                                                   <span>First: <strong className="text-slate-800">{firstName || '—'}</strong></span>
+                                                   <span>•</span>
+                                                   <span>Last: <strong className="text-slate-800">{lastName || '—'}</strong></span>
                                                    <span>•</span>
                                                    <span className="text-emerald-600 font-semibold">Connected via Trip Chat</span>
                                                 </div>
                                              </div>
                                           </div>
                                        </div>
-                                    </div>
-                                 ))}
+                                    );
+                                 })}
 
                                  <div className="flex gap-3">
 
@@ -2644,7 +2789,7 @@ export default function BookingDetailsProfile() {
                         portal="client"
                         pickupLocation={booking.route?.pickup}
                         dropoffLocation={booking.route?.destination}
-                        driverName={primaryDriver ? primaryDriver.first_name : null}
+                        driverName={primaryDriver ? (primaryDriver.fullName || `${primaryDriver.firstName || primaryDriver.first_name || ''} ${primaryDriver.lastName || primaryDriver.last_name || ''}`.trim()) : null}
                         clientName={booking.customerName}
                         countryCode={booking.countryCode}
                         autoStartVoipSignal={voipTriggerCount}

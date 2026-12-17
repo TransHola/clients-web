@@ -6,8 +6,218 @@ import {
   previewBookingPolicyOutcome,
   applyClientCreditAndGovernanceLedger,
 } from '@/lib/client-policy-settlement'
+import {
+  normalizeAssignedDriver,
+  normalizeAssignedVehicle,
+  type AssignedDriverInfo,
+  type AssignedVehicleInfo,
+} from '@/lib/assigned-fleet-info'
 
 export const dynamic = 'force-dynamic'
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function enrichBookingsWithAssignedAssets(adminClient: any, rows: any[]): Promise<any[]> {
+  if (!Array.isArray(rows) || rows.length === 0) return rows
+
+  try {
+    const bookingIds = Array.from(
+      new Set(
+        rows
+          .map((r) => String(r?.id || '').trim())
+          .filter((id) => UUID_RE.test(id))
+      )
+    )
+    const tourScheduleIds = Array.from(
+      new Set(
+        rows
+          .map((r) => String(r?.tour_schedule_id || r?.booking_details?.tourScheduleId || '').trim())
+          .filter((id) => UUID_RE.test(id))
+      )
+    )
+
+    const [daRes, tourDaRes] = await Promise.all([
+      bookingIds.length > 0
+        ? adminClient
+            .from('dispatch_assignments')
+            .select('id, booking_id, vehicle_id, driver_id, status, created_at')
+            .in('booking_id', bookingIds)
+            .order('created_at', { ascending: true })
+        : Promise.resolve({ data: [] }),
+      tourScheduleIds.length > 0
+        ? adminClient
+            .from('tour_day_assignments')
+            .select('tour_schedule_id, day_number, vehicle_id, driver_id, dispatch_units')
+            .in('tour_schedule_id', tourScheduleIds)
+            .order('day_number', { ascending: true })
+        : Promise.resolve({ data: [] }),
+    ])
+
+    const daByBookingId = new Map<string, any[]>()
+    for (const da of Array.isArray(daRes?.data) ? daRes.data : []) {
+      const bId = String(da?.booking_id || '')
+      if (!bId) continue
+      const list = daByBookingId.get(bId) || []
+      list.push(da)
+      daByBookingId.set(bId, list)
+    }
+
+    const tourDaByScheduleId = new Map<string, any[]>()
+    for (const tda of Array.isArray(tourDaRes?.data) ? tourDaRes.data : []) {
+      const sId = String(tda?.tour_schedule_id || '')
+      if (!sId) continue
+      const list = tourDaByScheduleId.get(sId) || []
+      list.push(tda)
+      tourDaByScheduleId.set(sId, list)
+    }
+
+    const vehicleIdSet = new Set<string>()
+    const driverIdSet = new Set<string>()
+
+    const addVehId = (val: unknown) => {
+      const v = String(val || '').trim()
+      if (UUID_RE.test(v)) vehicleIdSet.add(v)
+    }
+    const addDrvId = (val: unknown) => {
+      const d = String(val || '').trim()
+      if (UUID_RE.test(d)) driverIdSet.add(d)
+    }
+
+    for (const row of rows) {
+      if (!row) continue
+      const bd = row.booking_details && typeof row.booking_details === 'object' ? row.booking_details : {}
+      addVehId(row.vehicle_id)
+      addVehId(bd.assignedVehicleId)
+      if (Array.isArray(bd.secondaryVehicleIds)) bd.secondaryVehicleIds.forEach(addVehId)
+
+      addDrvId(row.driver_id)
+      addDrvId(bd.assignedDriverId)
+      if (Array.isArray(bd.secondaryDriverIds)) bd.secondaryDriverIds.forEach(addDrvId)
+
+      const das = daByBookingId.get(String(row.id || '')) || []
+      for (const da of das) {
+        addVehId(da.vehicle_id)
+        addDrvId(da.driver_id)
+      }
+
+      const schedId = String(row.tour_schedule_id || bd.tourScheduleId || '').trim()
+      if (schedId) {
+        for (const tda of tourDaByScheduleId.get(schedId) || []) {
+          addVehId(tda.vehicle_id)
+          addDrvId(tda.driver_id)
+          if (Array.isArray(tda.dispatch_units)) {
+            for (const u of tda.dispatch_units) {
+              addVehId(u?.vehicle_id)
+              addDrvId(u?.driver_id)
+            }
+          }
+        }
+      }
+    }
+
+    const [vehRes, drvRes] = await Promise.all([
+      vehicleIdSet.size > 0
+        ? adminClient
+            .from('vehicles')
+            .select('id, name, make, model, series, year, type, license_plate, pax_capacity, color')
+            .in('id', Array.from(vehicleIdSet))
+        : Promise.resolve({ data: [] }),
+      driverIdSet.size > 0
+        ? adminClient
+            .from('drivers')
+            .select('id, first_name, last_name, full_name, license_class, rating')
+            .in('id', Array.from(driverIdSet))
+        : Promise.resolve({ data: [] }),
+    ])
+
+    const vehicleMap = new Map<string, any>()
+    for (const v of Array.isArray(vehRes?.data) ? vehRes.data : []) {
+      if (v?.id) vehicleMap.set(String(v.id), v)
+    }
+
+    const driverMap = new Map<string, any>()
+    for (const d of Array.isArray(drvRes?.data) ? drvRes.data : []) {
+      if (d?.id) driverMap.set(String(d.id), d)
+    }
+
+    return rows.map((row) => {
+      if (!row) return row
+      const bd = row.booking_details && typeof row.booking_details === 'object' ? row.booking_details : {}
+      const orderedVehIds: string[] = []
+      const orderedDrvIds: string[] = []
+
+      const pushUniqueVeh = (val: unknown) => {
+        const v = String(val || '').trim()
+        if (UUID_RE.test(v) && !orderedVehIds.includes(v)) orderedVehIds.push(v)
+      }
+      const pushUniqueDrv = (val: unknown) => {
+        const d = String(val || '').trim()
+        if (UUID_RE.test(d) && !orderedDrvIds.includes(d)) orderedDrvIds.push(d)
+      }
+
+      pushUniqueVeh(row.vehicle_id)
+      pushUniqueVeh(bd.assignedVehicleId)
+      pushUniqueDrv(row.driver_id)
+      pushUniqueDrv(bd.assignedDriverId)
+
+      for (const da of daByBookingId.get(String(row.id || '')) || []) {
+        pushUniqueVeh(da.vehicle_id)
+        pushUniqueDrv(da.driver_id)
+      }
+
+      if (Array.isArray(bd.secondaryVehicleIds)) bd.secondaryVehicleIds.forEach(pushUniqueVeh)
+      if (Array.isArray(bd.secondaryDriverIds)) bd.secondaryDriverIds.forEach(pushUniqueDrv)
+
+      const schedId = String(row.tour_schedule_id || bd.tourScheduleId || '').trim()
+      if (schedId) {
+        for (const tda of tourDaByScheduleId.get(schedId) || []) {
+          pushUniqueVeh(tda.vehicle_id)
+          pushUniqueDrv(tda.driver_id)
+          if (Array.isArray(tda.dispatch_units)) {
+            for (const u of tda.dispatch_units) {
+              pushUniqueVeh(u?.vehicle_id)
+              pushUniqueDrv(u?.driver_id)
+            }
+          }
+        }
+      }
+
+      const fallbackPax = Number(row.passengers ?? bd.passengers ?? bd.option?.totalSeats ?? 0)
+      const fallbackType = String(row.vehicle_type || bd.option?.label || '')
+
+      const assignedVehicles: AssignedVehicleInfo[] = orderedVehIds
+        .map((id) => normalizeAssignedVehicle(vehicleMap.get(id), fallbackPax, fallbackType))
+        .filter((v): v is AssignedVehicleInfo => Boolean(v))
+
+      if (assignedVehicles.length === 0 && (bd.assignedVehicle || bd.vehicle)) {
+        const snap = normalizeAssignedVehicle(bd.assignedVehicle || bd.vehicle, fallbackPax, fallbackType)
+        if (snap) assignedVehicles.push(snap)
+      }
+
+      const assignedDrivers: AssignedDriverInfo[] = orderedDrvIds
+        .map((id) => normalizeAssignedDriver(driverMap.get(id), { includePhone: false }))
+        .filter((d): d is AssignedDriverInfo => Boolean(d))
+
+      if (assignedDrivers.length === 0 && (bd.driver || bd.assignedDriverName)) {
+        const snap = normalizeAssignedDriver(
+          bd.driver || { full_name: bd.assignedDriverName },
+          { includePhone: false }
+        )
+        if (snap) assignedDrivers.push(snap)
+      }
+
+      return {
+        ...row,
+        assigned_vehicles: assignedVehicles,
+        assigned_drivers: assignedDrivers,
+        primary_vehicle: assignedVehicles[0] || null,
+        primary_driver: assignedDrivers[0] || null,
+      }
+    })
+  } catch {
+    return rows
+  }
+}
 
 async function autoCompleteElapsedBookingsIfNeeded(adminClient: any, rows: any[]): Promise<any[]> {
   if (!Array.isArray(rows) || rows.length === 0) return rows
@@ -48,7 +258,7 @@ async function autoCompleteElapsedBookingsIfNeeded(adminClient: any, rows: any[]
     ).catch(() => {})
   }
 
-  return normalized
+  return enrichBookingsWithAssignedAssets(adminClient, normalized)
 }
 
 export async function GET(request: NextRequest) {

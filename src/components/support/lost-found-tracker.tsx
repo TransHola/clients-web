@@ -68,6 +68,8 @@ export interface BookingTrip {
   price?: number | null
   currency?: string | null
   booking_details?: any
+  primary_driver?: any
+  primary_vehicle?: any
 }
 
 const CATEGORY_OPTIONS = [
@@ -316,8 +318,19 @@ export function LostFoundTracker() {
         pickup_location: selectedTrip.pickup_location || "Pickup Address",
         dropoff_location: selectedTrip.dropoff_location || "Dropoff Address",
         trip_date: selectedTrip.pickup_date || selectedTrip.start_date || new Date().toISOString(),
-        assigned_driver_name: selectedTrip.booking_details?.driver?.name || "Assigned Fleet Chauffeur",
-        vehicle_plate: selectedTrip.booking_details?.vehicle?.plate || selectedTrip.vehicle_type || "Chauffeur Vehicle"
+        assigned_driver_name:
+          selectedTrip.primary_driver?.fullName ||
+          (selectedTrip.primary_driver
+            ? `${selectedTrip.primary_driver.firstName || ""} ${selectedTrip.primary_driver.lastName || ""}`.trim()
+            : "") ||
+          selectedTrip.booking_details?.driver?.name ||
+          "Assigned Fleet Chauffeur",
+        vehicle_plate:
+          selectedTrip.primary_vehicle?.compactSummary ||
+          selectedTrip.primary_vehicle?.plateNumber ||
+          selectedTrip.booking_details?.vehicle?.plate ||
+          selectedTrip.vehicle_type ||
+          "Chauffeur Vehicle"
       }
 
       const { data, error } = await supabase
