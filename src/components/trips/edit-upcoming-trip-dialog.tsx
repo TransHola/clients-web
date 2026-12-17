@@ -952,7 +952,7 @@ export function EditUpcomingTripDialog({
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-base sm:text-lg font-black tracking-tight">
-                  Edit Upcoming Trip
+                  Edit Trip
                 </h2>
                 <Badge className="bg-white/10 text-white border-white/20 font-mono text-[10px] font-bold">
                   #{booking.ref}

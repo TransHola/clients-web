@@ -1119,16 +1119,15 @@ export default function BookingDetailsProfile() {
                      </div>
                   </div>
 
-                  {/* Dynamic Lifecycle Eligibility & Manage Booking Scenario Banner */}
+                  {/* Dynamic Lifecycle Banner (shown strictly when self-service edits are locked / post-trip) */}
+                  {(isCancelledTrip || isMissedOrNoShow || isCompletedTrip || isActiveInMotion) && (
                   <div className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isCancelledTrip
                      ? "bg-rose-50/80 border-rose-200 text-rose-900"
                      : isMissedOrNoShow
                         ? "bg-amber-50/90 border-amber-200 text-amber-950"
                         : isCompletedTrip
                            ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
-                           : isActiveInMotion
-                              ? "bg-indigo-50/80 border-indigo-200 text-indigo-950"
-                              : "bg-blue-50/70 border-blue-200/80 text-slate-900"
+                           : "bg-indigo-50/80 border-indigo-200 text-indigo-950"
                      }`}>
                      <div className="flex items-start sm:items-center gap-3">
                         <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${isCancelledTrip
@@ -1137,18 +1136,14 @@ export default function BookingDetailsProfile() {
                               ? "bg-amber-500 text-white"
                               : isCompletedTrip
                                  ? "bg-emerald-600 text-white"
-                                 : isActiveInMotion
-                                    ? "bg-indigo-600 text-white"
-                                    : "bg-blue-600 text-white"
+                                 : "bg-indigo-600 text-white"
                            }`}>
                            {isCancelledTrip || isMissedOrNoShow ? (
                               <AlertTriangle className="h-4 w-4" />
                            ) : isCompletedTrip ? (
                               <CheckCircle2 className="h-4 w-4" />
-                           ) : isActiveInMotion ? (
-                              <Navigation className="h-4 w-4" />
                            ) : (
-                              <Pencil className="h-4 w-4" />
+                              <Navigation className="h-4 w-4" />
                            )}
                         </div>
                         <div className="text-xs leading-relaxed">
@@ -1188,30 +1183,16 @@ export default function BookingDetailsProfile() {
                                  <p className="font-black">Trip Completed — Post-Trip Actions Available</p>
                                  <p className="text-[11px] opacity-85">Itinerary edits are closed. You can print your official itinerary receipt, rate your service, or submit a Lost &amp; Found inquiry.</p>
                               </>
-                           ) : isActiveInMotion ? (
+                           ) : (
                               <>
                                  <p className="font-black">Live Service Active — Coordinate Directly with Dispatch</p>
                                  <p className="text-[11px] opacity-85">Your fleet/chauffeur is active for this reservation, so self-service route &amp; fare edits are locked. Use Live Tracking or Live Chat &amp; VoIP for instant assistance.</p>
-                              </>
-                           ) : (
-                              <>
-                                 <p className="font-black">Upcoming Reservation — Eligible for Self-Service Updates</p>
-                                 <p className="text-[11px] opacity-80">Update pickup, intermediate stops, destination, schedule, or passenger count with instant fare recalculation and full audit history.</p>
                               </>
                            )}
                         </div>
                      </div>
 
                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        {isEligibleForUpdates && (
-                           <Button
-                              size="sm"
-                              onClick={() => setIsEditTripOpen(true)}
-                              className="h-8 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
-                           >
-                              <Pencil className="h-3.5 w-3.5" /> Modify Itinerary
-                           </Button>
-                        )}
                         {isActiveInMotion && (
                            <Button
                               size="sm"
@@ -1280,6 +1261,7 @@ export default function BookingDetailsProfile() {
                         )}
                      </div>
                   </div>
+                  )}
 
                   {/* Dynamic Journey Stepper */}
                   <div className="pt-2 border-t border-border/60">
@@ -2530,16 +2512,6 @@ export default function BookingDetailsProfile() {
                                  Complete immutable record of every update on Trip #{booking.ref}, who performed it, fare adjustments, and Client / SuperAdmin operator-change decisions.
                               </CardDescription>
                            </div>
-                           {isEligibleForUpdates && (
-                              <Button
-                                 size="sm"
-                                 onClick={() => setIsEditTripOpen(true)}
-                                 className="rounded-xl font-bold text-xs gap-1.5 bg-blue-600 hover:bg-blue-700 text-white shrink-0 cursor-pointer"
-                              >
-                                 <Pencil className="h-3.5 w-3.5" />
-                                 Edit Upcoming Trip
-                              </Button>
-                           )}
                         </CardHeader>
                         <CardContent className="p-6 space-y-6">
                            {/* Original vs Revised Financial Audit Banner */}
