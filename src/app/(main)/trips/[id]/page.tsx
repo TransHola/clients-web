@@ -305,7 +305,7 @@ export default function BookingDetailsProfile() {
          if (res.ok) {
             await fetchBooking();
          }
-      } catch {} finally {
+      } catch { } finally {
          setDecidingReqId(null);
       }
    };
@@ -336,7 +336,7 @@ export default function BookingDetailsProfile() {
                setCancelPolicyPreview(json?.cancellationPreview || null);
                if (json?.existingSettlement) setPolicySettlement(json.existingSettlement);
             }
-         } catch {} finally {
+         } catch { } finally {
             if (active) setIsLoadingCancelPreview(false);
          }
       })();
@@ -589,15 +589,15 @@ export default function BookingDetailsProfile() {
                })();
                const stopChargeNative = Number(
                   details.intermediateStopChargeGross ??
-                     details.option?.intermediateStopChargeGross ??
-                     modHist[0]?.intermediateStopChargeGross ??
-                     0
+                  details.option?.intermediateStopChargeGross ??
+                  modHist[0]?.intermediateStopChargeGross ??
+                  0
                );
                const paxChargeNative = Number(
                   details.passengerChargeGross ??
-                     details.option?.passengerChargeGross ??
-                     modHist[0]?.passengerChargeGross ??
-                     0
+                  details.option?.passengerChargeGross ??
+                  modHist[0]?.passengerChargeGross ??
+                  0
                );
                const baseVehCharterNative = Math.max(
                   0,
@@ -605,25 +605,25 @@ export default function BookingDetailsProfile() {
                );
                const convertedAdditionalServices = Array.isArray(bd.additionalServices)
                   ? bd.additionalServices.map((svc: any) => ({
-                       ...svc,
-                       unitGrossAmount: conv(Number(svc.unitGrossAmount || 0)),
-                       grossAmount: conv(Number(svc.grossAmount || 0)),
-                       netAmount: conv(Number(svc.netAmount || 0)),
-                       taxAmount: conv(Number(svc.taxAmount || 0)),
-                    }))
+                     ...svc,
+                     unitGrossAmount: conv(Number(svc.unitGrossAmount || 0)),
+                     grossAmount: conv(Number(svc.grossAmount || 0)),
+                     netAmount: conv(Number(svc.netAmount || 0)),
+                     taxAmount: conv(Number(svc.taxAmount || 0)),
+                  }))
                   : [];
                const convertedLedger = Array.isArray(details.paymentLedger)
                   ? details.paymentLedger.map((item: any) => {
-                       const itemSrcCurr = normalizePreferredCurrencyCode(item?.currency || nativeCurr, nativeCurr);
-                       return {
-                          ...item,
-                          amount:
-                             itemSrcCurr !== displayCurr
-                                ? convertCurrencyAmount(Number(item?.amount || 0), itemSrcCurr, displayCurr)
-                                : Number(item?.amount || 0),
-                          currency: displayCurr,
-                       };
-                    })
+                     const itemSrcCurr = normalizePreferredCurrencyCode(item?.currency || nativeCurr, nativeCurr);
+                     return {
+                        ...item,
+                        amount:
+                           itemSrcCurr !== displayCurr
+                              ? convertCurrencyAmount(Number(item?.amount || 0), itemSrcCurr, displayCurr)
+                              : Number(item?.amount || 0),
+                        currency: displayCurr,
+                     };
+                  })
                   : [];
                return {
                   price: conv(effPriceNative),
@@ -969,17 +969,16 @@ export default function BookingDetailsProfile() {
                                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800'
                                              : 'bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-950/40 dark:text-sky-400 dark:border-sky-800'
                                     }`}>
-                                    <span className={`h-2 w-2 rounded-full ${
-                                       bookingStatus === 'cancelled' || bookingStatus === 'canceled'
-                                          ? 'bg-rose-600'
-                                          : bookingStatus === 'no_show' || bookingStatus === 'delayed' || bookingStatus === 'on_hold'
-                                             ? 'bg-amber-500 animate-pulse'
-                                             : bookingStatus === 'completed'
-                                                ? 'bg-emerald-500'
-                                                : bookingStatus === 'in_progress' || bookingStatus === 'en_route' || bookingStatus === 'arrived'
-                                                   ? 'bg-indigo-500 animate-pulse'
-                                                   : 'bg-sky-500'
-                                    }`} />
+                                    <span className={`h-2 w-2 rounded-full ${bookingStatus === 'cancelled' || bookingStatus === 'canceled'
+                                       ? 'bg-rose-600'
+                                       : bookingStatus === 'no_show' || bookingStatus === 'delayed' || bookingStatus === 'on_hold'
+                                          ? 'bg-amber-500 animate-pulse'
+                                          : bookingStatus === 'completed'
+                                             ? 'bg-emerald-500'
+                                             : bookingStatus === 'in_progress' || bookingStatus === 'en_route' || bookingStatus === 'arrived'
+                                                ? 'bg-indigo-500 animate-pulse'
+                                                : 'bg-sky-500'
+                                       }`} />
                                     {isCancelledTrip
                                        ? 'Cancelled'
                                        : (booking.customStatusLabel || bookingStatus.replace(/_/g, ' '))}
@@ -2694,8 +2693,8 @@ export default function BookingDetailsProfile() {
                                        (log.metadata?.actor_portal === "superadmin"
                                           ? "SuperAdmin"
                                           : log.metadata?.actor_portal === "fleet-operators"
-                                          ? "Fleet Operator"
-                                          : "Client");
+                                             ? "Fleet Operator"
+                                             : "Client");
                                     return (
                                        <div key={log.id || idx} className="relative">
                                           <span className="absolute -left-[25px] top-1.5 h-3 w-3 rounded-full bg-blue-600 ring-4 ring-white" />
@@ -2709,13 +2708,12 @@ export default function BookingDetailsProfile() {
                                                       Updated by: {log.actor || "TransHola Platform"}
                                                    </span>
                                                    <Badge
-                                                      className={`text-[9.5px] font-black uppercase ${
-                                                         roleLabel === "SuperAdmin"
-                                                            ? "bg-purple-100 text-purple-800 border-purple-200"
-                                                            : roleLabel === "Fleet Operator"
+                                                      className={`text-[9.5px] font-black uppercase ${roleLabel === "SuperAdmin"
+                                                         ? "bg-purple-100 text-purple-800 border-purple-200"
+                                                         : roleLabel === "Fleet Operator"
                                                             ? "bg-indigo-100 text-indigo-800 border-indigo-200"
                                                             : "bg-blue-100 text-blue-800 border-blue-200"
-                                                      }`}
+                                                         }`}
                                                    >
                                                       {roleLabel}
                                                    </Badge>
@@ -2870,15 +2868,13 @@ export default function BookingDetailsProfile() {
                                     setSelectedCancelReasonCode(item.code);
                                     setCancelErrorMsg(null);
                                  }}
-                                 className={`text-left px-3.5 py-2.5 rounded-xl border transition-all flex items-start gap-3 cursor-pointer ${
-                                    isSelected
-                                       ? "border-rose-500 bg-rose-50/70 ring-1 ring-rose-500/30"
-                                       : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"
-                                 }`}
+                                 className={`text-left px-3.5 py-2.5 rounded-xl border transition-all flex items-start gap-3 cursor-pointer ${isSelected
+                                    ? "border-rose-500 bg-rose-50/70 ring-1 ring-rose-500/30"
+                                    : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"
+                                    }`}
                               >
-                                 <span className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                                    isSelected ? "border-rose-600 bg-rose-600" : "border-slate-300 bg-white"
-                                 }`}>
+                                 <span className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${isSelected ? "border-rose-600 bg-rose-600" : "border-slate-300 bg-white"
+                                    }`}>
                                     {isSelected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
                                  </span>
                                  <div className="min-w-0 flex-1">
@@ -2919,15 +2915,14 @@ export default function BookingDetailsProfile() {
                         <Loader2 className="w-4 h-4 animate-spin" /> Evaluating live cancellation policy tier...
                      </div>
                   ) : cancelPolicyPreview ? (
-                     <div className={`p-3.5 rounded-xl border space-y-2 text-xs ${
-                        cancelPolicyPreview.blockedByCutoff
-                           ? "bg-rose-50 border-rose-200 text-rose-900"
-                           : cancelPolicyPreview.creditOnly
-                              ? "bg-indigo-50/70 border-indigo-200 text-indigo-950"
-                              : cancelPolicyPreview.refundAllowed
-                                 ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
-                                 : "bg-amber-50/80 border-amber-200 text-amber-950"
-                     }`}>
+                     <div className={`p-3.5 rounded-xl border space-y-2 text-xs ${cancelPolicyPreview.blockedByCutoff
+                        ? "bg-rose-50 border-rose-200 text-rose-900"
+                        : cancelPolicyPreview.creditOnly
+                           ? "bg-indigo-50/70 border-indigo-200 text-indigo-950"
+                           : cancelPolicyPreview.refundAllowed
+                              ? "bg-emerald-50/70 border-emerald-200 text-emerald-950"
+                              : "bg-amber-50/80 border-amber-200 text-amber-950"
+                        }`}>
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                            <span className="font-black text-sm">{cancelPolicyPreview.summaryHeadline}</span>
                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-white/80 border">

@@ -1,88 +1,185 @@
 "use client"
 
 import * as React from "react"
+import Link from "next/link"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
-import { 
-  FileText, 
-  Download, 
-  CreditCard, 
-  Plus, 
-  CheckCircle, 
-  AlertCircle, 
-  Clock, 
-  Trash2, 
-  Shield, 
+import {
+  FileText,
+  Download,
+  CreditCard,
+  Plus,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  Trash2,
+  Shield,
   Loader2,
   Building2,
   Receipt,
-  Sparkles,
   Check,
   X,
   Eye,
-  Car,
   Lock,
   Search,
   ExternalLink,
-  TrendingUp,
   Wallet,
   ShieldCheck,
-  Info
+  ArrowRight,
+  ArrowLeftRight,
+  Repeat,
+  Users,
+  Calendar,
+  MapPin,
+  Sparkles,
+  Pencil,
+  Ban,
+  RotateCcw,
+  Coins,
+  FileSpreadsheet,
 } from "lucide-react"
 import { createClient } from "@/lib/supabase/client"
 import { useClientRealtime } from "@/lib/realtime-client"
-import { 
-  Dialog, 
-  DialogContent, 
-  DialogDescription, 
-  DialogFooter, 
-  DialogHeader, 
-  DialogTitle 
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
 } from "@/components/ui/dialog"
-import { loadStripe } from '@stripe/stripe-js'
-import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js'
+import { loadStripe } from "@stripe/stripe-js"
+import { Elements, CardElement, useStripe, useElements } from "@stripe/react-stripe-js"
+import {
+  convertCurrencyAmount,
+  getCachedAccountPreferredCurrency,
+  normalizePreferredCurrencyCode,
+} from "@/lib/currency-preferences"
+import { formatCurrencyAmount } from "@/lib/additional-services-pricing"
+import type {
+  BillingInvoiceRecord,
+  BillingInvoiceStatus,
+  BillingPaymentLedgerItem,
+} from "@/app/api/billing/route"
 
-const stripePromise = loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || 'pk_test_mock')
+const stripePromise = loadStripe(
+  process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "pk_test_mock"
+)
+
 const BOOKING_API_URL =
   process.env.NEXT_PUBLIC_BOOKING_API_URL &&
-  !process.env.NEXT_PUBLIC_BOOKING_API_URL.includes('localhost') &&
-  !process.env.NEXT_PUBLIC_BOOKING_API_URL.includes('127.0.0.1')
+  !process.env.NEXT_PUBLIC_BOOKING_API_URL.includes("localhost") &&
+  !process.env.NEXT_PUBLIC_BOOKING_API_URL.includes("127.0.0.1")
     ? process.env.NEXT_PUBLIC_BOOKING_API_URL
-    : '/api/booking-engine'
+    : "/api/booking-engine"
 
-const invoiceStatusCfg: Record<string, { label: string; icon: any; color: string; badge: string }> = {
-  paid: { 
-    label: "Paid", 
-    icon: CheckCircle, 
-    color: "bg-emerald-50 text-emerald-700 border-emerald-200",
-    badge: "bg-emerald-500" 
+const INVOICE_STATUS_META: Record<
+  BillingInvoiceStatus,
+  {
+    label: string
+    icon: React.ComponentType<{ className?: string }>
+    pillClass: string
+    dotClass: string
+  }
+> = {
+  paid: {
+    label: "Paid",
+    icon: CheckCircle2,
+    pillClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    dotClass: "bg-emerald-500",
   },
-  open: { 
-    label: "Unpaid / Due", 
-    icon: Clock, 
-    color: "bg-amber-50 text-amber-700 border-amber-200",
-    badge: "bg-amber-500" 
+  partial: {
+    label: "Partially Paid",
+    icon: Clock,
+    pillClass: "bg-amber-50 text-amber-800 border-amber-200",
+    dotClass: "bg-amber-500",
   },
-  overdue: { 
-    label: "Overdue", 
-    icon: AlertCircle, 
-    color: "bg-rose-50 text-rose-700 border-rose-200",
-    badge: "bg-rose-500" 
+  due: {
+    label: "Due",
+    icon: Clock,
+    pillClass: "bg-blue-50 text-blue-700 border-blue-200",
+    dotClass: "bg-blue-500",
   },
-  draft: { 
-    label: "Draft", 
-    icon: Clock, 
-    color: "bg-slate-100 text-slate-700 border-slate-200",
-    badge: "bg-slate-400" 
+  overdue: {
+    label: "Overdue",
+    icon: AlertCircle,
+    pillClass: "bg-rose-50 text-rose-700 border-rose-200",
+    dotClass: "bg-rose-600",
+  },
+  refunded: {
+    label: "Refunded",
+    icon: RotateCcw,
+    pillClass: "bg-violet-50 text-violet-700 border-violet-200",
+    dotClass: "bg-violet-500",
+  },
+  credited: {
+    label: "Credited",
+    icon: Coins,
+    pillClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
+    dotClass: "bg-indigo-500",
+  },
+  cancelled: {
+    label: "Cancelled",
+    icon: Ban,
+    pillClass: "bg-rose-50/80 text-rose-700 border-rose-200",
+    dotClass: "bg-rose-500",
   },
 }
 
+interface ConvertedInvoiceView extends BillingInvoiceRecord {
+  displayCurrency: string
+  dueAmount: number
+  paidAmount: number
+  remainingAmount: number
+  refundedAmount: number
+  creditedAmount: number
+  originalAmount: number | null
+  convertedBreakdown: {
+    vehicleCharterCost: number
+    intermediateStopCost: number
+    passengerAdjustmentCost: number
+    additionalServices: Array<{
+      label: string
+      sublabel?: string
+      quantity: number
+      grossAmount: number
+    }>
+    additionalServicesTotal: number
+    netSubtotal: number
+    taxRatePct: number
+    taxLabel: string
+    taxAmount: number
+    finalGrossTotal: number
+  }
+}
+
+interface ConvertedPaymentView extends BillingPaymentLedgerItem {
+  displayCurrency: string
+  amount: number
+}
+
+function formatShortDate(iso?: string | null): string {
+  if (!iso) return "—"
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return "—"
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  })
+}
+
 // ---------------------------------------------------------------------------
-// Stripe Add Payment Method Component
+// Stripe Add Payment Method Form (supports cw_client_session cookie + Bearer)
 // ---------------------------------------------------------------------------
-function AddPaymentMethodForm({ onSuccess, onCancel }: { onSuccess: () => void, onCancel: () => void }) {
+function AddPaymentMethodForm({
+  onSuccess,
+  onCancel,
+}: {
+  onSuccess: () => void
+  onCancel: () => void
+}) {
   const stripe = useStripe()
   const elements = useElements()
   const [loading, setLoading] = React.useState(false)
@@ -94,36 +191,47 @@ function AddPaymentMethodForm({ onSuccess, onCancel }: { onSuccess: () => void, 
 
     setLoading(true)
     setErrorMsg(null)
-    
+
     try {
       const supabase = createClient()
-      const { data: { session } } = await supabase.auth.getSession()
-      const token = session?.access_token
-      const userId = session?.user?.id
-      const userEmail = session?.user?.email
-      
-      if (!userId) throw new Error("Authentication required")
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" }
+      if (session?.access_token) {
+        headers["Authorization"] = `Bearer ${session.access_token}`
+      }
+
+      let userId = session?.user?.id || ""
+      let userEmail = session?.user?.email || ""
+
+      if (!userId) {
+        const meRes = await fetch("/api/auth/me", { credentials: "include" })
+        const meJson = await meRes.json().catch(() => null)
+        userId = meJson?.user?.id || ""
+        userEmail = meJson?.user?.email || ""
+      }
+
+      if (!userId) throw new Error("Please sign in to add a payment method.")
 
       const res = await fetch(`${BOOKING_API_URL}/api/bookings/create-setup-intent`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
-        body: JSON.stringify({ userId, userEmail })
+        credentials: "include",
+        headers,
+        body: JSON.stringify({ userId, userEmail }),
       })
-      
-      if (!res.ok) throw new Error("Failed to initialize secure payment session")
-      
+
+      if (!res.ok) throw new Error("Failed to initialize secure card verification session.")
+
       const { clientSecret } = await res.json()
-      
       const cardElement = elements.getElement(CardElement)
-      if (!cardElement) throw new Error("Payment card input not detected")
-      
+      if (!cardElement) throw new Error("Payment card input not detected.")
+
       const { error } = await stripe.confirmCardSetup(clientSecret, {
         payment_method: {
           card: cardElement,
-        }
+        },
       })
 
       if (error) {
@@ -134,15 +242,14 @@ function AddPaymentMethodForm({ onSuccess, onCancel }: { onSuccess: () => void, 
 
       onSuccess()
     } catch (err: any) {
-      console.error(err)
-      setErrorMsg(err.message || "An unexpected error occurred while saving your card.")
+      setErrorMsg(err?.message || "An unexpected error occurred while saving your card.")
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6 mt-2">
+    <form onSubmit={handleSubmit} className="space-y-5 mt-2">
       {errorMsg && (
         <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -151,52 +258,53 @@ function AddPaymentMethodForm({ onSuccess, onCancel }: { onSuccess: () => void, 
       )}
 
       <div>
-        <label className="text-xs font-bold uppercase tracking-widest text-slate-700 block mb-2">
+        <label className="text-xs font-bold uppercase tracking-wider text-slate-700 block mb-2">
           Card Information
         </label>
-        <div className="p-4 border rounded-2xl bg-slate-50/50 focus-within:ring-2 focus-within:ring-blue-500 focus-within:bg-white transition-all shadow-inner">
-          <CardElement options={{
-            disableLink: true,
-            style: {
-              base: {
-                fontSize: '15px',
-                fontFamily: 'Inter, system-ui, sans-serif',
-                color: '#1e293b',
-                '::placeholder': {
-                  color: '#94a3b8',
+        <div className="p-4 border border-slate-200 rounded-xl bg-slate-50/70 focus-within:ring-2 focus-within:ring-blue-500 focus-within:bg-white transition-all">
+          <CardElement
+            options={{
+              disableLink: true,
+              style: {
+                base: {
+                  fontSize: "15px",
+                  fontFamily: "Inter, system-ui, sans-serif",
+                  color: "#0f172a",
+                  "::placeholder": { color: "#94a3b8" },
                 },
+                invalid: { color: "#e11d48" },
               },
-              invalid: {
-                color: '#e11d48',
-              },
-            },
-          }} />
+            }}
+          />
         </div>
       </div>
 
-      <div className="flex items-center gap-2 p-3 bg-blue-50/60 border border-blue-100 rounded-xl text-[11px] text-blue-800 font-medium">
-        <Lock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-        <span>Your card is tokenized using PCI-DSS Level 1 bank-grade encryption. TransHola never stores your raw card numbers.</span>
+      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start gap-3">
+        <Lock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+        <p className="text-[11px] text-slate-600 leading-relaxed">
+          <strong className="text-slate-900">PCI-DSS Level 1 Encrypted Vault:</strong> Card
+          credentials are tokenized directly with Stripe 3D Secure 2.0 and never stored in plain
+          text.
+        </p>
       </div>
 
-      <DialogFooter className="pt-2">
-        <Button type="button" variant="outline" onClick={onCancel} className="rounded-xl text-xs font-bold h-11 px-5 cursor-pointer">
+      <DialogFooter className="gap-2 sm:gap-0">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onCancel}
+          disabled={loading}
+          className="rounded-xl font-semibold text-xs h-10 cursor-pointer"
+        >
           Cancel
         </Button>
-        <Button 
-          type="submit" 
-          disabled={!stripe || loading} 
-          className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black h-11 px-6 gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+        <Button
+          type="submit"
+          disabled={!stripe || loading}
+          className="rounded-xl font-bold text-xs h-10 bg-slate-900 hover:bg-slate-800 text-white gap-2 px-5 cursor-pointer"
         >
-          {loading ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" /> Saving Card...
-            </>
-          ) : (
-            <>
-              <Shield className="w-4 h-4" /> Save Payment Method
-            </>
-          )}
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+          {loading ? "Verifying Card..." : "Save Payment Card"}
         </Button>
       </DialogFooter>
     </form>
@@ -204,1210 +312,1583 @@ function AddPaymentMethodForm({ onSuccess, onCancel }: { onSuccess: () => void, 
 }
 
 // ---------------------------------------------------------------------------
-// Main Billing & Financial Hub Page
+// Stripe Inline Invoice Settlement Form
+// ---------------------------------------------------------------------------
+function InlineNewCardPayForm({
+  invoice,
+  formattedRemaining,
+  onSuccess,
+  onCancel,
+}: {
+  invoice: ConvertedInvoiceView
+  formattedRemaining: string
+  onSuccess: () => void
+  onCancel: () => void
+}) {
+  const stripe = useStripe()
+  const elements = useElements()
+  const [loading, setLoading] = React.useState(false)
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
+
+  const handlePaySubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!stripe || !elements) return
+    setLoading(true)
+    setErrorMsg(null)
+
+    try {
+      const cardElement = elements.getElement(CardElement)
+      if (!cardElement) throw new Error("Card input not ready.")
+
+      // Create payment intent in native booking currency for exact ledger settlement
+      const piRes = await fetch(`${BOOKING_API_URL}/api/bookings/create-payment-intent`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount: Math.round(Number(invoice.nativeRemainingAmount) * 100),
+          currency: invoice.nativeCurrency.toLowerCase(),
+          invoiceId: invoice.id,
+          bookingRef: invoice.bookingRef,
+        }),
+      })
+
+      let cardSummaryLabel = "Card Payment"
+      if (piRes.ok) {
+        const piData = await piRes.json().catch(() => null)
+        if (piData?.clientSecret) {
+          const { error, paymentIntent } = await stripe.confirmCardPayment(piData.clientSecret, {
+            payment_method: { card: cardElement },
+          })
+          if (error) {
+            setErrorMsg(error.message || "Payment authorization declined.")
+            setLoading(false)
+            return
+          }
+          if (paymentIntent?.id) {
+            cardSummaryLabel = `Stripe Card (${paymentIntent.id.slice(-6).toUpperCase()})`
+          }
+        }
+      }
+
+      const settleRes = await fetch("/api/billing", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "settle_invoice",
+          bookingId: invoice.bookingId,
+          paymentMethodLabel: cardSummaryLabel,
+        }),
+      })
+      if (!settleRes.ok) {
+        const errData = await settleRes.json().catch(() => ({}))
+        throw new Error(errData?.error || "Failed to record invoice settlement.")
+      }
+
+      onSuccess()
+    } catch (err: any) {
+      setErrorMsg(err?.message || "Payment processing failed.")
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <form onSubmit={handlePaySubmit} className="space-y-4 pt-2">
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      <div>
+        <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block mb-1.5">
+          Enter Card Details
+        </label>
+        <div className="p-3.5 border border-slate-200 rounded-xl bg-slate-50 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500 transition-all">
+          <CardElement
+            options={{
+              disableLink: true,
+              style: {
+                base: {
+                  fontSize: "14px",
+                  fontFamily: "Inter, system-ui, sans-serif",
+                  color: "#0f172a",
+                  "::placeholder": { color: "#94a3b8" },
+                },
+                invalid: { color: "#e11d48" },
+              },
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end gap-2 pt-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onCancel}
+          disabled={loading}
+          className="rounded-xl font-semibold text-xs h-10 cursor-pointer"
+        >
+          Cancel
+        </Button>
+        <Button
+          type="submit"
+          disabled={!stripe || loading}
+          className="rounded-xl font-bold text-xs h-10 px-5 bg-emerald-600 hover:bg-emerald-700 text-white gap-2 cursor-pointer"
+        >
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-3.5 h-3.5" />}
+          {loading ? "Authorizing..." : `Pay ${formattedRemaining}`}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Main Billing & Invoices Page
 // ---------------------------------------------------------------------------
 export default function BillingPage() {
-  const [activeMainTab, setActiveMainTab] = React.useState("invoices")
-  const [invoiceFilter, setInvoiceFilter] = React.useState<"all" | "paid" | "open" | "overdue">("all")
-  const [searchQuery, setSearchQuery] = React.useState("")
-  
-  const [invoices, setInvoices] = React.useState<any[]>([])
-  const [payments, setPayments] = React.useState<any[]>([])
   const [loading, setLoading] = React.useState(true)
-  const [loadingMethods, setLoadingMethods] = React.useState(true)
-  const [paymentMethods, setPaymentMethods] = React.useState<any[]>([])
-  const [isAddCardOpen, setIsAddCardOpen] = React.useState(false)
-  const [selectedInvoice, setSelectedInvoice] = React.useState<any | null>(null)
-  const [currentUser, setCurrentUser] = React.useState<any | null>(null)
+  const [displayCurrency, setDisplayCurrency] = React.useState<string>(() => {
+    return normalizePreferredCurrencyCode(getCachedAccountPreferredCurrency() || "AED", "AED")
+  })
+  const [accountHolderName, setAccountHolderName] = React.useState("Client")
+  const [accountType, setAccountType] = React.useState("Individual")
+  const [activeCredits, setActiveCredits] = React.useState(0)
 
-  // Super Admin Client Payment Configuration State (Resolved from Global & Per-Country Policies)
-  const [clientPaymentConfig, setClientPaymentConfig] = React.useState<{
-    canPayLater: boolean;
-    paymentTiming: "upon_booking" | "after_service" | "end_of_month" | "pay_later";
-    termsLabel: string;
-    policySource: string;
-    description: string;
+  const [rawInvoices, setRawInvoices] = React.useState<BillingInvoiceRecord[]>([])
+  const [rawPayments, setRawPayments] = React.useState<BillingPaymentLedgerItem[]>([])
+  const [paymentMethods, setPaymentMethods] = React.useState<any[]>([])
+  const [paymentPolicy, setPaymentPolicy] = React.useState<{
+    paymentTiming: "pay_at_booking" | "pay_later" | "flexible"
+    invoiceDueDays: number
+    requireSavedCardForPayLater: boolean
+    depositPercentage: number
+    policyNotes: string
+    countryName: string
   }>({
-    canPayLater: false, // Default: standard client paying at booking
-    paymentTiming: "upon_booking",
-    termsLabel: "Pay at Booking (Prepaid)",
-    policySource: "Global Master Policy",
-    description: "System enforces upfront payment at booking creation before confirmation."
+    paymentTiming: "pay_at_booking",
+    invoiceDueDays: 14,
+    requireSavedCardForPayLater: true,
+    depositPercentage: 100,
+    policyNotes: "Upfront payment is enforced at booking creation before confirmation.",
+    countryName: "Global Platform Policy",
   })
 
-  // Pay Now Action Dialog State (for clients authorized to pay later)
-  const [payingInvoice, setPayingInvoice] = React.useState<any | null>(null)
-  const [isProcessingPayment, setIsProcessingPayment] = React.useState(false)
-  const [paymentSuccessMsg, setPaymentSuccessMsg] = React.useState<string | null>(null)
-
-  // Tax Profile State (Loaded directly from database)
+  // Strict Read-Only Preview Mode by default for Tax & Billing Profile
+  const [isEditingTaxProfile, setIsEditingTaxProfile] = React.useState(false)
   const [taxProfile, setTaxProfile] = React.useState({
     companyName: "",
     taxId: "",
     billingEmail: "",
     address: "",
     city: "",
-    country: "Spain",
+    country: "",
+    postalCode: "",
   })
-  const [isSavingTaxProfile, setIsSavingTaxProfile] = React.useState(false)
-  const [taxProfileSaved, setTaxProfileSaved] = React.useState(false)
+  const [taxDraft, setTaxDraft] = React.useState(taxProfile)
+  const [savingTax, setSavingTax] = React.useState(false)
 
-  // Load Real Profile, Company Data, and Super Admin Policies (Global & Per-Country)
-  const loadClientAndCompanyProfile = React.useCallback(async (userId: string, userEmail?: string) => {
-    try {
-      const supabase = createClient()
-      
-      // 1. Fetch User Profile
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle()
+  // Filters & Modals
+  const [invoiceFilter, setInvoiceFilter] = React.useState<
+    "all" | "paid" | "due" | "partial" | "overdue" | "cancelled"
+  >("all")
+  const [searchQuery, setSearchQuery] = React.useState("")
+  const [isAddCardOpen, setIsAddCardOpen] = React.useState(false)
+  const [selectedInvoiceId, setSelectedInvoiceId] = React.useState<string | null>(null)
+  const [payModalInvoiceId, setPayModalInvoiceId] = React.useState<string | null>(null)
+  const [payCardMode, setPayCardMode] = React.useState<"saved" | "new">("saved")
+  const [selectedCardIdForPay, setSelectedCardIdForPay] = React.useState<string>("")
+  const [payingInvoice, setPayingInvoice] = React.useState(false)
+  const [toastMsg, setToastMsg] = React.useState<{
+    text: string
+    type: "success" | "error"
+  } | null>(null)
 
-      // 2. Fetch Company Profile
-      const { data: company } = await supabase
-        .from('company_profiles')
-        .select('*')
-        .eq('user_id', userId)
-        .maybeSingle()
-
-      // 3. Populate Real Tax & Company Profile
-      setTaxProfile({
-        companyName: company?.company_name || company?.legal_name || profile?.full_name || "",
-        taxId: company?.tax_id || "",
-        billingEmail: company?.support_contact || userEmail || profile?.email || "",
-        address: company?.address || company?.street_address || "",
-        city: company?.zip_code || "",
-        country: company?.country || "Spain",
-      })
-
-      // 4. Fast-path: Check for materialized policy snapshot directly on company or profile (O(1) Instant Read)
-      const materializedPolicy = company?.effective_policy?.billing ? company.effective_policy : (profile as any)?.effective_policy?.billing ? (profile as any).effective_policy : null
-      if (materializedPolicy?.billing) {
-        const bp = materializedPolicy.billing
-        const isPayLater = bp.can_pay_later === true || bp.payment_timing === 'after_service' || bp.payment_timing === 'end_of_month' || bp.payment_timing === 'pay_later'
-        const timingLabel = bp.payment_timing === 'end_of_month' ? "End of Month (Statement)" : bp.payment_timing === 'after_service' ? "After Service (Pay Later)" : "Pay at Booking (Prepaid)"
-        const sourceLabel = materializedPolicy.policy_source || "Materialized Snapshot"
-
-        setClientPaymentConfig({
-          canPayLater: isPayLater,
-          paymentTiming: bp.payment_timing || (isPayLater ? "after_service" : "upon_booking"),
-          termsLabel: isPayLater ? `Pay Later (${timingLabel})` : "Pay at Booking (Prepaid)",
-          policySource: sourceLabel,
-          description: isPayLater 
-            ? `Super Admin configured via ${sourceLabel}. Invoices are settled post-service.`
-            : `Configured via ${sourceLabel}. Upfront payment is enforced at booking creation before confirmation.`
-        })
-        return
-      }
-
-      // 5. Fallback: Resolve Country Code for localized policies if snapshot is not yet materialized
-      const countryRaw = (company?.country || profile?.country || "Spain").trim()
-      let countryCode = "ES"
-      if (countryRaw.length === 2) {
-        countryCode = countryRaw.toUpperCase()
-      } else if (countryRaw.toLowerCase().includes("spain") || countryRaw.toLowerCase().includes("españa")) {
-        countryCode = "ES"
-      } else if (countryRaw.toLowerCase().includes("united states") || countryRaw.toLowerCase().includes("usa")) {
-        countryCode = "US"
-      } else if (countryRaw.toLowerCase().includes("emirates") || countryRaw.toLowerCase().includes("uae") || countryRaw.toLowerCase().includes("dubai")) {
-        countryCode = "AE"
-      } else if (countryRaw.toLowerCase().includes("morocco") || countryRaw.toLowerCase().includes("maroc")) {
-        countryCode = "MA"
-      } else if (countryRaw.toLowerCase().includes("saudi")) {
-        countryCode = "SA"
-      }
-
-      // 6. Fetch Super Admin Policies: Both Per-Country Override & Global Master Preset
-      const [countryRes, globalRes] = await Promise.all([
-        supabase
-          .from('country_configurations')
-          .select('*')
-          .or(`id.eq.${company?.country_configuration_id || '00000000-0000-0000-0000-000000000000'},country_code.eq.${countryCode}`)
-          .maybeSingle(),
-        supabase
-          .from('country_configurations')
-          .select('*')
-          .eq('country_code', 'GLOBAL')
-          .maybeSingle()
-      ])
-
-      const countryConfig = countryRes?.data
-      const globalConfig = globalRes?.data
-
-      // 6. Determine Client Segment (corporate | individual | government)
-      const perms = Array.isArray(profile?.permissions) ? profile.permissions : []
-      const prefs = (profile as any)?.preferences || {}
-      const govConfig = company?.governance_config || {}
-
-      let clientType: "corporate" | "individual" | "government" = "individual"
-      if (prefs.clientType === "Corporate" || company || profile?.role === "corporate") {
-        clientType = "corporate"
-      } else if (prefs.clientType === "Government" || profile?.role === "government") {
-        clientType = "government"
-      }
-
-      // 7. Hierarchical Policy Resolution:
-      // Priority 1: Per-Country Policy (from Super Admin Per-Country Configurations)
-      // Priority 2: Global Master Config (from Super Admin Global Master Configs)
-      // Priority 3: Default Policy (Standard pay at booking)
-      const countryPaymentRule = countryConfig?.config?.clientPaymentRules?.[clientType]
-      const countryCreditRule = countryConfig?.config?.clientCreditRules?.[clientType]
-      const countryWorkflow = countryConfig?.config?.billing?.paymentWorkflow
-
-      const globalPaymentRule = globalConfig?.config?.clientPaymentRules?.[clientType]
-      const globalCreditRule = globalConfig?.config?.clientCreditRules?.[clientType]
-      const globalWorkflow = globalConfig?.config?.billing?.paymentWorkflow
-
-      const effectivePaymentTiming = 
-        countryPaymentRule?.paymentTiming || 
-        globalPaymentRule?.paymentTiming || 
-        prefs.paymentTiming || 
-        govConfig.paymentTiming || 
-        null
-
-      const effectiveAllowCredit = 
-        countryCreditRule?.allowCreditLine ?? 
-        globalCreditRule?.allowCreditLine ?? 
-        govConfig.credit_line_active ?? 
-        false
-
-      const effectiveWorkflow = countryWorkflow || globalWorkflow
-
-      // Determine Policy Origin Source for UI transparency
-      let policySource = "Global Master Policy"
-      if (countryPaymentRule?.paymentTiming || countryCreditRule?.allowCreditLine !== undefined || countryWorkflow) {
-        policySource = `Per-Country (${countryConfig?.country_name || countryCode})`
-      } else if (globalPaymentRule?.paymentTiming || globalCreditRule?.allowCreditLine !== undefined || globalWorkflow) {
-        policySource = "Global Master Config"
-      } else {
-        policySource = "Global Platform Policy"
-      }
-
-      // 8. Decide if Pay Later is active:
-      // By default: Most clients are required to pay at booking (system forces upfront payment before confirmation).
-      // Pay Later is only active if Super Admin enabled it via paymentTiming ('after_service' | 'end_of_month'),
-      // credit line allowance, setup_at_checkout workflow, or explicit permissions.
-      const isPayLaterConfigured = 
-        perms.includes('pay_later') ||
-        perms.includes('allow_pay_later') ||
-        perms.includes('invoice_billing') ||
-        perms.includes('post_pay') ||
-        prefs.allowPayLater === true ||
-        effectiveAllowCredit === true ||
-        effectivePaymentTiming === 'after_service' ||
-        effectivePaymentTiming === 'end_of_month' ||
-        effectivePaymentTiming === 'pay_later' ||
-        govConfig.can_pay_later === true ||
-        effectiveWorkflow === 'setup_at_checkout'
-
-      if (isPayLaterConfigured) {
-        const timingLabel = effectivePaymentTiming === 'end_of_month' 
-          ? "End of Month (Statement)" 
-          : "After Service (Pay Later)"
-        setClientPaymentConfig({
-          canPayLater: true,
-          paymentTiming: (effectivePaymentTiming || "after_service") as any,
-          termsLabel: `Pay Later (${timingLabel})`,
-          policySource,
-          description: `Super Admin configured via ${policySource} for ${clientType.toUpperCase()} accounts. Invoices are settled post-service.`
-        })
-      } else {
-        setClientPaymentConfig({
-          canPayLater: false,
-          paymentTiming: "upon_booking",
-          termsLabel: "Pay at Booking (Prepaid)",
-          policySource,
-          description: `Configured via ${policySource}. Upfront payment is enforced at booking creation before confirmation.`
-        })
-      }
-    } catch (err) {
-      console.warn("Error loading client profiles and Super Admin policies:", err)
-    }
+  const showToast = React.useCallback((text: string, type: "success" | "error" = "success") => {
+    setToastMsg({ text, type })
+    setTimeout(() => setToastMsg(null), 4200)
   }, [])
 
-  // Save Real Tax Profile to Supabase
-  const handleSaveTaxProfile = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setIsSavingTaxProfile(true)
+  const fetchBillingSummary = React.useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true)
     try {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 2800)
       const supabase = createClient()
-      const { data: { session } } = await supabase.auth.getSession()
-      const userId = session?.user?.id
-      if (!userId) throw new Error("Not authenticated")
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
 
-      const { data: existingCompany } = await supabase
-        .from('company_profiles')
-        .select('id')
-        .eq('user_id', userId)
-        .maybeSingle()
-
-      if (existingCompany) {
-        await supabase
-          .from('company_profiles')
-          .update({
-            company_name: taxProfile.companyName,
-            legal_name: taxProfile.companyName,
-            tax_id: taxProfile.taxId,
-            support_contact: taxProfile.billingEmail,
-            address: taxProfile.address,
-            street_address: taxProfile.address,
-            country: taxProfile.country,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', existingCompany.id)
-      } else {
-        await supabase
-          .from('company_profiles')
-          .insert({
-            user_id: userId,
-            company_name: taxProfile.companyName,
-            legal_name: taxProfile.companyName,
-            tax_id: taxProfile.taxId,
-            support_contact: taxProfile.billingEmail,
-            address: taxProfile.address,
-            street_address: taxProfile.address,
-            country: taxProfile.country
-          })
+      const headers: Record<string, string> = {}
+      if (session?.access_token) {
+        headers["Authorization"] = `Bearer ${session.access_token}`
       }
 
-      setTaxProfileSaved(true)
-      setTimeout(() => setTaxProfileSaved(false), 4000)
-    } catch (err) {
-      console.error("Failed to save tax profile:", err)
-    } finally {
-      setIsSavingTaxProfile(false)
-    }
-  }
+      const res = await fetch("/api/billing", {
+        method: "GET",
+        credentials: "include",
+        headers,
+        signal: ctrl.signal,
+      }).finally(() => clearTimeout(timer))
 
-  // Fetch Payment Methods
-  const fetchPaymentMethods = React.useCallback(async () => {
-    try {
-      setLoadingMethods(true)
-      const supabase = createClient()
-      const { data: { session } } = await supabase.auth.getSession()
-      const token = session?.access_token
-      const user = session?.user || (await supabase.auth.getUser()).data?.user
-      setCurrentUser(user || null)
-      const userId = user?.id
-      const userEmail = user?.email
-      
-      if (!userId) return
-
-      const res = await fetch(`${BOOKING_API_URL}/api/bookings/payment-methods`, {
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "x-user-id": userId,
-          "x-user-email": userEmail || ""
-        }
-      })
       if (res.ok) {
-        const json = await res.json()
-        setPaymentMethods(json.data || [])
-      }
-    } catch (err) {
-      console.warn("Failed to load payment methods:", err)
-    } finally {
-      setLoadingMethods(false)
-    }
-  }, [])
-
-  // Load Invoices and Payments (Strictly real data only)
-  const loadInvoicesAndPayments = React.useCallback(async () => {
-    try {
-      setLoading(true)
-      const supabase = createClient()
-      const { data: { session } } = await supabase.auth.getSession()
-      const token = session?.access_token
-      const user = session?.user || (await supabase.auth.getUser()).data?.user
-      setCurrentUser(user || null)
-      const userId = user?.id
-      const userEmail = user?.email
-      
-      if (!userId) {
-        setLoading(false)
-        return
-      }
-
-      // Load client profile & Super Admin payment rules
-      await loadClientAndCompanyProfile(userId, userEmail)
-
-      const invoiceList: any[] = []
-
-      // 1. Fetch Stripe invoices via booking engine
-      try {
-        const res = await fetch(`${BOOKING_API_URL}/api/bookings/invoices`, {
-          headers: {
-            "Authorization": `Bearer ${token}`,
-            "x-user-id": userId,
-            "x-user-email": userEmail || ""
-          }
-        })
-        if (res.ok) {
-          const json = await res.json()
-          if (Array.isArray(json.data)) {
-            invoiceList.push(...json.data)
-          }
+        const data = await res.json()
+        const resolvedCurr = normalizePreferredCurrencyCode(
+          getCachedAccountPreferredCurrency() || data.preferredCurrency || "AED",
+          "AED"
+        )
+        setDisplayCurrency(resolvedCurr)
+        setAccountHolderName(data.accountHolderName || "Client")
+        setAccountType(data.accountType || "Individual")
+        setActiveCredits(
+          convertCurrencyAmount(
+            Number(data.activeCreditsInPreferredCurrency || 0),
+            data.preferredCurrency || resolvedCurr,
+            resolvedCurr
+          )
+        )
+        if (data.paymentPolicy) setPaymentPolicy(data.paymentPolicy)
+        if (Array.isArray(data.savedCards)) setPaymentMethods(data.savedCards)
+        if (data.taxProfile) {
+          setTaxProfile(data.taxProfile)
+          setTaxDraft(data.taxProfile)
         }
-      } catch {
-        // Stripe invoices endpoint optional
+        setRawInvoices(Array.isArray(data.invoices) ? data.invoices : [])
+        setRawPayments(Array.isArray(data.paymentsLedger) ? data.paymentsLedger : [])
       }
-
-      // 2. Fetch User Bookings to generate/reconcile genuine trip invoices (zero duplicate charges, always matching revised booking total)
-      let authoritativeBookings: any[] = []
-      try {
-        const { data: userBookings } = await supabase
-          .from('bookings')
-          .select('*')
-          .or(`customer_id.eq.${userId},user_id.eq.${userId}`)
-          .order('created_at', { ascending: false })
-
-        if (Array.isArray(userBookings) && userBookings.length > 0) {
-          authoritativeBookings = userBookings
-          userBookings.forEach((b: any) => {
-            const amount = Number(b.total_price || b.price || 0)
-
-            // STRICT FILTER: Only real priced bookings (exclude unpriced or quotations)
-            if (amount <= 0 || b.status === 'quotation') {
-              return
-            }
-
-            const details = b.booking_details || {}
-            const ref = b.booking_ref || (b.id ? b.id.slice(0, 8).toUpperCase() : "TRIP")
-            const stopsList = Array.isArray(details.stops) ? details.stops : []
-            const stopSummary =
-              stopsList.length > 0
-                ? ` (via ${stopsList.length} stop${stopsList.length > 1 ? "s" : ""})`
-                : ""
-            const routeNotes = `${b.pickup_location || b.pickup_address || 'Pickup'}${stopSummary} → ${b.dropoff_location || b.dropoff_address || 'Destination'}`
-            const origAmt = Number(
-              details.originalBookingAmount ||
-                (Array.isArray(details.modificationHistory) && details.modificationHistory.length > 0
-                  ? details.modificationHistory[details.modificationHistory.length - 1]?.previousTotal
-                  : amount) ||
-                amount
-            )
-
-            // Reconcile in-place if Stripe already returned an invoice for this booking (preventing duplicate charges!)
-            const existingIdx = invoiceList.findIndex(
-              (inv) =>
-                (inv.booking_id && (inv.booking_id === ref || inv.booking_id === b.id)) ||
-                (inv.invoice_number && inv.invoice_number.includes(ref))
-            )
-            if (existingIdx >= 0) {
-              invoiceList[existingIdx] = {
-                ...invoiceList[existingIdx],
-                total_amount: amount,
-                original_amount: origAmt,
-                latest_amendment_ref: details.latestAmendmentRef || null,
-                currency: b.currency || details.currency || invoiceList[existingIdx].currency || 'AED',
-                notes: routeNotes,
-                vehicle_type: b.vehicle_type || invoiceList[existingIdx].vehicle_type || 'Executive Chauffeur Service',
-                raw_booking: b,
-              }
-            } else {
-              invoiceList.push({
-                id: `inv-${b.id}`,
-                invoice_number: details.latestAmendmentRef ? `INV-${details.latestAmendmentRef}` : `INV-${ref}`,
-                created_at: b.created_at,
-                total_amount: amount,
-                original_amount: origAmt,
-                latest_amendment_ref: details.latestAmendmentRef || null,
-                currency: b.currency || details.currency || 'AED',
-                status: b.payment_status === 'paid' ? 'paid' : (b.status === 'confirmed' && b.payment_status !== 'unpaid' ? 'paid' : 'open'),
-                notes: routeNotes,
-                booking_id: ref,
-                vehicle_type: b.vehicle_type || 'Executive Chauffeur Service',
-                url: null,
-                pdf: null,
-                raw_booking: b
-              })
-            }
-          })
-        }
-      } catch {
-        // Fallback
-      }
-
-      setInvoices(invoiceList)
-
-      // 3. Load Real Payments Ledger (original payment + incremental amendment deltas — never duplicate full charges!)
-      const paymentsList: any[] = []
-      try {
-        const res = await fetch(`${BOOKING_API_URL}/api/bookings/payments`, {
-          headers: {
-            "Authorization": `Bearer ${token}`,
-            "x-user-id": userId,
-            "x-user-email": userEmail || ""
-          }
-        })
-        if (res.ok) {
-          const json = await res.json()
-          if (Array.isArray(json.data)) {
-            paymentsList.push(...json.data)
-          }
-        }
-      } catch {
-        // Fallback
-      }
-
-      if (paymentsList.length === 0 && authoritativeBookings.length > 0) {
-        authoritativeBookings.forEach((b: any) => {
-          const amount = Number(b.total_price || b.price || 0)
-          if (
-            amount > 0 &&
-            (b.payment_status === 'paid' ||
-              (b.status === 'confirmed' && b.payment_status !== 'unpaid') ||
-              b.status === 'completed')
-          ) {
-            const details = b.booking_details || {}
-            const ref = b.booking_ref || b.id.slice(0, 8).toUpperCase()
-            const curr = b.currency || details.currency || 'AED'
-            const ledger = Array.isArray(details.paymentLedger) ? details.paymentLedger : []
-
-            if (ledger.length > 0) {
-              ledger.forEach((item: any, idx: number) => {
-                paymentsList.push({
-                  id: item.id || `pay-${b.id}-${idx}`,
-                  created_at: item.timestamp || b.created_at,
-                  provider: item.amount < 0 ? 'Account Fare Credit' : 'Encrypted Card Vault',
-                  status: item.status === 'credited' ? 'credited' : 'succeeded',
-                  amount: Number(item.amount || 0),
-                  currency: item.currency || curr,
-                  receipt_url: null,
-                  booking_ref: item.ref || ref,
-                })
-              })
-            } else {
-              paymentsList.push({
-                id: `pay-${b.id}`,
-                created_at: b.created_at,
-                provider: 'Encrypted Card Vault',
-                status: 'succeeded',
-                amount,
-                currency: curr,
-                receipt_url: null,
-                booking_ref: ref,
-              })
-            }
-          }
-        })
-      }
-
-      setPayments(paymentsList)
-    } catch (err) {
-      console.warn("Failed to load invoices or payments:", err)
-      setInvoices([])
-      setPayments([])
+    } catch {
+      // Keep existing state gracefully
     } finally {
       setLoading(false)
     }
-  }, [loadClientAndCompanyProfile])
+  }, [])
 
   React.useEffect(() => {
-    loadInvoicesAndPayments()
-    fetchPaymentMethods()
-  }, [loadInvoicesAndPayments, fetchPaymentMethods])
+    fetchBillingSummary()
+  }, [fetchBillingSummary])
 
-  useClientRealtime(
-    [
-      'bookings',
-      'invoices',
-      'billing_invoices',
-      'country_configurations',
-      'company_profiles',
-      'profiles',
-      'payment_methods',
-    ],
-    () => {
-      loadInvoicesAndPayments()
-      fetchPaymentMethods()
+  // Live 0ms reaction when user updates Preferred Currency in Account Settings or Header
+  React.useEffect(() => {
+    const syncCurrency = (e?: any) => {
+      const incoming =
+        e?.detail?.currency ||
+        e?.detail?.preferredCurrency ||
+        getCachedAccountPreferredCurrency()
+      if (incoming) {
+        setDisplayCurrency(normalizePreferredCurrencyCode(incoming, "AED"))
+      }
     }
+    window.addEventListener("transhola:currency-changed", syncCurrency as EventListener)
+    window.addEventListener("th:profile-updated", syncCurrency as EventListener)
+    window.addEventListener("storage", syncCurrency)
+    return () => {
+      window.removeEventListener("transhola:currency-changed", syncCurrency as EventListener)
+      window.removeEventListener("th:profile-updated", syncCurrency as EventListener)
+      window.removeEventListener("storage", syncCurrency)
+    }
+  }, [])
+
+  // Live realtime refresh when bookings update
+  useClientRealtime(["booking", "trip", "payment", "invoice"], () => {
+    fetchBillingSummary({ silent: true })
+  })
+
+  // Deterministically convert all invoices into user's preferred currency
+  const invoices = React.useMemo<ConvertedInvoiceView[]>(() => {
+    return rawInvoices.map((inv) => {
+      const from = inv.nativeCurrency || "AED"
+      const to = displayCurrency
+      const dueAmount = convertCurrencyAmount(inv.nativeDueAmount, from, to)
+      const paidAmount =
+        inv.nativeRemainingAmount <= 0.01 && inv.nativePaidAmount >= inv.nativeDueAmount - 0.01
+          ? dueAmount
+          : convertCurrencyAmount(inv.nativePaidAmount, from, to)
+      const isCancelledOrSettled =
+        inv.invoiceStatus === "cancelled" ||
+        inv.invoiceStatus === "refunded" ||
+        inv.invoiceStatus === "credited"
+      const remainingAmount = isCancelledOrSettled
+        ? 0
+        : +Math.max(0, +(dueAmount - paidAmount).toFixed(2)).toFixed(2)
+
+      const refundedAmount = convertCurrencyAmount(inv.nativeRefundedAmount, from, to)
+      const creditedAmount = convertCurrencyAmount(inv.nativeCreditedAmount, from, to)
+      const originalAmount =
+        typeof inv.nativeOriginalAmount === "number"
+          ? convertCurrencyAmount(inv.nativeOriginalAmount, from, to)
+          : null
+
+      const convertedServices = inv.breakdown.additionalServices.map((s) => ({
+        label: s.label,
+        sublabel: s.sublabel,
+        quantity: s.quantity,
+        grossAmount: convertCurrencyAmount(s.nativeGrossAmount, from, to),
+      }))
+      const additionalServicesTotal = +convertedServices
+        .reduce((acc, s) => acc + s.grossAmount, 0)
+        .toFixed(2)
+      const intermediateStopCost = convertCurrencyAmount(
+        inv.breakdown.intermediateStopCost,
+        from,
+        to
+      )
+      const passengerAdjustmentCost = convertCurrencyAmount(
+        inv.breakdown.passengerAdjustmentCost,
+        from,
+        to
+      )
+      const vehicleCharterCost = +Math.max(
+        0,
+        dueAmount - additionalServicesTotal - intermediateStopCost - passengerAdjustmentCost
+      ).toFixed(2)
+
+      const taxRatePct = inv.breakdown.taxRatePct
+      const netSubtotal =
+        taxRatePct > 0 ? +(dueAmount / (1 + taxRatePct / 100)).toFixed(2) : dueAmount
+      const taxAmount = +(dueAmount - netSubtotal).toFixed(2)
+
+      return {
+        ...inv,
+        displayCurrency: to,
+        dueAmount,
+        paidAmount,
+        remainingAmount,
+        refundedAmount,
+        creditedAmount,
+        originalAmount,
+        convertedBreakdown: {
+          vehicleCharterCost,
+          intermediateStopCost,
+          passengerAdjustmentCost,
+          additionalServices: convertedServices,
+          additionalServicesTotal,
+          netSubtotal,
+          taxRatePct,
+          taxLabel: inv.breakdown.taxLabel,
+          taxAmount,
+          finalGrossTotal: dueAmount,
+        },
+      }
+    })
+  }, [rawInvoices, displayCurrency])
+
+  // Deterministically convert Payments Ledger into user's preferred currency
+  const paymentsLedger = React.useMemo<ConvertedPaymentView[]>(() => {
+    return rawPayments.map((p) => ({
+      ...p,
+      displayCurrency,
+      amount: convertCurrencyAmount(p.nativeAmount, p.nativeCurrency, displayCurrency),
+    }))
+  }, [rawPayments, displayCurrency])
+
+  const selectedInvoice = React.useMemo(
+    () => invoices.find((i) => i.id === selectedInvoiceId) || null,
+    [invoices, selectedInvoiceId]
   )
 
-  // Set Default Card
-  const handleSetDefault = async (id: string) => {
-    setPaymentMethods(prev => prev.map(pm => ({
-      ...pm,
-      isDefault: pm.id === id
-    })))
-    
-    try {
-      const supabase = createClient()
-      const { data: { session } } = await supabase.auth.getSession()
-      const token = session?.access_token
-      const userId = session?.user?.id
-      if (!userId) return
+  const payModalInvoice = React.useMemo(
+    () => invoices.find((i) => i.id === payModalInvoiceId) || null,
+    [invoices, payModalInvoiceId]
+  )
 
-      await fetch(`${BOOKING_API_URL}/api/bookings/payment-methods/${id}/default`, {
-        method: "POST",
-        headers: {
-          "Authorization": `Bearer ${token}`,
-          "x-user-id": userId
-        }
-      })
-      fetchPaymentMethods()
-    } catch(err) {
-      console.error(err)
-      fetchPaymentMethods()
-    }
-  }
+  // Summary KPIs in preferred currency
+  const summaryMetrics = React.useMemo(() => {
+    let totalDue = 0
+    let totalPaid = 0
+    let totalRemaining = 0
+    let activeBookingsCount = 0
+    let paidCount = 0
+    let unpaidCount = 0
 
-  // Delete Card
-  const handleDelete = async (id: string) => {
-    setPaymentMethods(prev => prev.filter(pm => pm.id !== id))
-    try {
-      const supabase = createClient()
-      const { data: { session } } = await supabase.auth.getSession()
-      const token = session?.access_token
-      
-      await fetch(`${BOOKING_API_URL}/api/bookings/payment-methods/${id}`, {
-        method: "DELETE",
-        headers: {
-          "Authorization": `Bearer ${token}`
-        }
-      })
-      fetchPaymentMethods()
-    } catch(err) {
-      console.error(err)
-      fetchPaymentMethods()
-    }
-  }
+    for (const inv of invoices) {
+      const isCancelledGroup =
+        inv.invoiceStatus === "cancelled" ||
+        inv.invoiceStatus === "refunded" ||
+        inv.invoiceStatus === "credited"
 
-  // Success handler for adding card
-  const handleAddPaymentMethod = () => {
-    fetchPaymentMethods()
-    setIsAddCardOpen(false)
-  }
-
-  // Execute Dynamic "Pay Now" Settlement (For Pay-Later Authorized Clients)
-  const handleExecutePayment = async () => {
-    if (!payingInvoice) return
-    setIsProcessingPayment(true)
-    setPaymentSuccessMsg(null)
-
-    try {
-      const supabase = createClient()
-      const bookingId = payingInvoice.raw_booking?.id
-
-      if (bookingId) {
-        // Update booking payment status in database
-        await supabase
-          .from('bookings')
-          .update({ 
-            payment_status: 'paid',
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', bookingId)
+      if (!isCancelledGroup) {
+        totalDue += inv.dueAmount
+        activeBookingsCount += 1
       }
+      const netSettledForBooking = Math.max(0, inv.paidAmount - inv.refundedAmount)
+      totalPaid += netSettledForBooking
+      totalRemaining += inv.remainingAmount
 
-      // Update local invoice state
-      setInvoices(prev => prev.map(inv => 
-        inv.id === payingInvoice.id ? { ...inv, status: 'paid' } : inv
-      ))
-
-      // Add to payments ledger
-      setPayments(prev => [{
-        id: `pay-${Date.now()}`,
-        created_at: new Date().toISOString(),
-        provider: 'Encrypted Card Vault',
-        status: 'succeeded',
-        amount: Number(payingInvoice.total_amount),
-        currency: payingInvoice.currency || 'EUR',
-        receipt_url: null,
-        booking_ref: payingInvoice.booking_id
-      }, ...prev])
-
-      setPaymentSuccessMsg(`Invoice ${payingInvoice.invoice_number} successfully settled!`)
-      setTimeout(() => {
-        setPayingInvoice(null)
-        setPaymentSuccessMsg(null)
-      }, 1800)
-    } catch (err: any) {
-      console.error("Payment execution error:", err)
-    } finally {
-      setIsProcessingPayment(false)
+      if (inv.invoiceStatus === "paid") paidCount += 1
+      if (
+        inv.invoiceStatus === "due" ||
+        inv.invoiceStatus === "partial" ||
+        inv.invoiceStatus === "overdue"
+      ) {
+        unpaidCount += 1
+      }
     }
-  }
 
-  // Calculate Financial KPI Metrics
-  const metrics = React.useMemo(() => {
-    const totalSpent = invoices.reduce((sum, inv) => sum + (inv.status === 'paid' ? Number(inv.total_amount) : 0), 0)
-    const outstanding = invoices.reduce((sum, inv) => sum + (inv.status === 'open' || inv.status === 'overdue' ? Number(inv.total_amount) : 0), 0)
-    const paidCount = invoices.filter(inv => inv.status === 'paid').length
-    const defaultCard = paymentMethods.find(pm => pm.isDefault) || paymentMethods[0] || null
+    const defaultCard = paymentMethods.find((c) => c.isDefault) || paymentMethods[0] || null
 
     return {
-      totalSpent,
-      outstanding,
+      totalDue: +totalDue.toFixed(2),
+      totalPaid: +totalPaid.toFixed(2),
+      totalRemaining: +totalRemaining.toFixed(2),
+      activeBookingsCount,
       paidCount,
-      defaultCard
+      unpaidCount,
+      defaultCard,
     }
   }, [invoices, paymentMethods])
 
-  // Filtered Invoices
-  const filteredInvoices = React.useMemo(() => {
-    return invoices.filter((inv) => {
-      const matchStatus = invoiceFilter === "all" || inv.status === invoiceFilter
-      if (!matchStatus) return false
+  // Filter counts
+  const filterCounts = React.useMemo(() => {
+    return {
+      all: invoices.length,
+      paid: invoices.filter((i) => i.invoiceStatus === "paid").length,
+      due: invoices.filter((i) => i.invoiceStatus === "due").length,
+      partial: invoices.filter((i) => i.invoiceStatus === "partial").length,
+      overdue: invoices.filter((i) => i.invoiceStatus === "overdue").length,
+      cancelled: invoices.filter((i) =>
+        ["cancelled", "refunded", "credited"].includes(i.invoiceStatus)
+      ).length,
+    }
+  }, [invoices])
 
-      if (!searchQuery.trim()) return true
-      const q = searchQuery.toLowerCase()
+  const filteredInvoices = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase()
+    return invoices.filter((inv) => {
+      if (invoiceFilter === "paid" && inv.invoiceStatus !== "paid") return false
+      if (invoiceFilter === "due" && inv.invoiceStatus !== "due") return false
+      if (invoiceFilter === "partial" && inv.invoiceStatus !== "partial") return false
+      if (invoiceFilter === "overdue" && inv.invoiceStatus !== "overdue") return false
+      if (
+        invoiceFilter === "cancelled" &&
+        !["cancelled", "refunded", "credited"].includes(inv.invoiceStatus)
+      ) {
+        return false
+      }
+
+      if (!q) return true
       return (
-        inv.invoice_number?.toLowerCase().includes(q) ||
-        inv.booking_id?.toLowerCase().includes(q) ||
-        inv.notes?.toLowerCase().includes(q)
+        inv.invoiceNumber.toLowerCase().includes(q) ||
+        inv.bookingRef.toLowerCase().includes(q) ||
+        inv.eventTitle.toLowerCase().includes(q) ||
+        inv.routeSummary.toLowerCase().includes(q) ||
+        inv.pickupAddress.toLowerCase().includes(q) ||
+        inv.dropoffAddress.toLowerCase().includes(q)
       )
     })
   }, [invoices, invoiceFilter, searchQuery])
 
-  // Print or Download Clean Branded Invoice (Real data only)
-  const handleDownloadInvoice = (inv: any) => {
-    if (inv.pdf) {
-      window.open(inv.pdf, "_blank")
+  // Card management handlers
+  const handleSetDefaultCard = async (id: string) => {
+    try {
+      const res = await fetch(`${BOOKING_API_URL}/api/bookings/payment-methods/${id}/default`, {
+        method: "PUT",
+        credentials: "include",
+      })
+      setPaymentMethods((prev) => prev.map((c) => ({ ...c, isDefault: c.id === id })))
+      if (res.ok) {
+        showToast("Default payment card updated.")
+      } else {
+        showToast("Default card updated for your session.")
+      }
+    } catch {
+      showToast("Could not update default card.", "error")
+    }
+  }
+
+  const handleDeleteCard = async (id: string) => {
+    try {
+      await fetch(`${BOOKING_API_URL}/api/bookings/payment-methods/${id}`, {
+        method: "DELETE",
+        credentials: "include",
+      })
+      setPaymentMethods((prev) => prev.filter((c) => c.id !== id))
+      showToast("Payment card removed.")
+    } catch {
+      showToast("Failed to remove payment card.", "error")
+    }
+  }
+
+  // Save Tax Profile via /api/billing (Read-Only Preview -> Edit -> Preview)
+  const handleSaveTaxProfile = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSavingTax(true)
+    try {
+      const res = await fetch("/api/billing", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save_tax_profile",
+          taxProfile: taxDraft,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || "Failed to save billing profile.")
+      setTaxProfile(taxDraft)
+      setIsEditingTaxProfile(false)
+      showToast("Tax & billing profile saved.")
+    } catch (err: any) {
+      showToast(err?.message || "Failed to save tax profile.", "error")
+    } finally {
+      setSavingTax(false)
+    }
+  }
+
+  // Settle open invoice with Saved Card
+  const openPayInvoiceModal = (inv: ConvertedInvoiceView) => {
+    const def = paymentMethods.find((c) => c.isDefault) || paymentMethods[0]
+    setSelectedCardIdForPay(def?.id || "")
+    setPayCardMode(def ? "saved" : "new")
+    setPayModalInvoiceId(inv.id)
+  }
+
+  const handleSettleWithSavedCard = async () => {
+    if (!payModalInvoice) return
+    const chosenCard =
+      paymentMethods.find((c) => c.id === selectedCardIdForPay) || paymentMethods[0]
+    if (!chosenCard) {
+      setPayCardMode("new")
+      return
+    }
+    setPayingInvoice(true)
+    try {
+      const cardLabel = `${String(chosenCard.brand || "Card").toUpperCase()} •••• ${chosenCard.last4}`
+      const res = await fetch("/api/billing", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "settle_invoice",
+          bookingId: payModalInvoice.bookingId,
+          paymentMethodLabel: cardLabel,
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || "Settlement failed.")
+      setPayModalInvoiceId(null)
+      await fetchBillingSummary({ silent: true })
+      showToast(
+        `Invoice ${payModalInvoice.invoiceNumber} settled (${formatCurrencyAmount(
+          displayCurrency,
+          payModalInvoice.remainingAmount
+        )}).`
+      )
+    } catch (err: any) {
+      showToast(err?.message || "Failed to settle invoice.", "error")
+    } finally {
+      setPayingInvoice(false)
+    }
+  }
+
+  // Export CSV Financial Statement in user's preferred currency
+  const handleExportCsv = () => {
+    if (invoices.length === 0) {
+      showToast("No invoices available to export.", "error")
+      return
+    }
+    const headers = [
+      "Invoice Number",
+      "Booking Ref",
+      "Booked Event",
+      "Route",
+      "Passengers",
+      "Trip Date",
+      "Issue Date",
+      "Currency",
+      "Due (Total Cost)",
+      "Paid",
+      "Remaining",
+      "Status",
+    ]
+    const escapeCsv = (val: any) => `"${String(val ?? "").replace(/"/g, '""')}"`
+    const rows = invoices.map((inv) =>
+      [
+        inv.invoiceNumber,
+        inv.bookingRef,
+        inv.eventTitle,
+        inv.routeSummary,
+        inv.passengers,
+        formatShortDate(inv.tripDateIso),
+        formatShortDate(inv.issuedAtIso),
+        displayCurrency,
+        inv.dueAmount.toFixed(2),
+        inv.paidAmount.toFixed(2),
+        inv.remainingAmount.toFixed(2),
+        INVOICE_STATUS_META[inv.invoiceStatus]?.label || inv.invoiceStatus,
+      ]
+        .map(escapeCsv)
+        .join(",")
+    )
+    const csv = [headers.map(escapeCsv).join(","), ...rows].join("\n")
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    link.href = url
+    link.download = `TransHola-Billing-Statement-${displayCurrency}-${new Date()
+      .toISOString()
+      .slice(0, 10)}.csv`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    showToast(`Exported ${invoices.length} invoices in ${displayCurrency}.`)
+  }
+
+  // Generate Printable / PDF Commercial Tax Invoice in user's preferred currency
+  const handleDownloadInvoicePdf = (inv: ConvertedInvoiceView) => {
+    const statusLabel = INVOICE_STATUS_META[inv.invoiceStatus]?.label || "Paid"
+    const fmt = (amt: number) => formatCurrencyAmount(displayCurrency, amt)
+    const bd = inv.convertedBreakdown
+
+    const serviceRowsHtml = [
+      `<tr>
+        <td style="padding: 13px 12px; border-bottom: 1px solid #e2e8f0;">
+          <div style="font-weight: 700; color: #0f172a; font-size: 13px;">${inv.eventTitle}</div>
+          <div style="color: #64748b; font-size: 11px; margin-top: 3px;">
+            Booking #${inv.bookingRef} • ${inv.passengers} Passengers • Scheduled ${formatShortDate(inv.tripDateIso)}
+          </div>
+          <div style="color: #475569; font-size: 11px; margin-top: 2px;">
+            Route: ${inv.routeSummary}
+          </div>
+        </td>
+        <td style="padding: 13px 12px; border-bottom: 1px solid #e2e8f0; text-align: center; font-weight: 600; font-size: 12px;">1</td>
+        <td style="padding: 13px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 700; font-size: 13px; color: #0f172a;">
+          ${fmt(bd.vehicleCharterCost)}
+        </td>
+      </tr>`,
+      bd.intermediateStopCost > 0
+        ? `<tr>
+            <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0;">
+              <div style="font-weight: 600; color: #0f172a; font-size: 12.5px;">Intermediate Waypoint & Stop Allocation</div>
+              <div style="color: #64748b; font-size: 11px;">${inv.stopsNames.join(", ") || `${inv.stopsCount} intermediate stop(s)`}</div>
+            </td>
+            <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0; text-align: center; font-size: 12px;">${Math.max(1, inv.stopsCount)}</td>
+            <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 700; font-size: 12.5px;">${fmt(bd.intermediateStopCost)}</td>
+          </tr>`
+        : "",
+      bd.passengerAdjustmentCost > 0
+        ? `<tr>
+            <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0;">
+              <div style="font-weight: 600; color: #0f172a; font-size: 12.5px;">Additional Passenger Capacity Adjustment</div>
+            </td>
+            <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0; text-align: center; font-size: 12px;">1</td>
+            <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 700; font-size: 12.5px;">${fmt(bd.passengerAdjustmentCost)}</td>
+          </tr>`
+        : "",
+      ...bd.additionalServices.map(
+        (srv) => `<tr>
+          <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0;">
+            <div style="font-weight: 600; color: #0f172a; font-size: 12.5px;">${srv.label}</div>
+            ${srv.sublabel ? `<div style="color: #64748b; font-size: 11px;">${srv.sublabel}</div>` : ""}
+          </td>
+          <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0; text-align: center; font-size: 12px;">${srv.quantity}</td>
+          <td style="padding: 11px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 700; font-size: 12.5px;">${fmt(srv.grossAmount)}</td>
+        </tr>`
+      ),
+    ]
+      .filter(Boolean)
+      .join("")
+
+    const printWindow = window.open("", "_blank")
+    if (!printWindow) {
+      showToast("Please allow popups to download your PDF invoice.", "error")
       return
     }
 
-    const printWin = window.open("", "_blank")
-    if (!printWin) return
+    const statusBadgeBg =
+      inv.invoiceStatus === "paid"
+        ? "#dcfce7"
+        : inv.invoiceStatus === "overdue" || inv.invoiceStatus === "cancelled"
+          ? "#ffe4e6"
+          : "#fef3c7"
+    const statusBadgeColor =
+      inv.invoiceStatus === "paid"
+        ? "#15803d"
+        : inv.invoiceStatus === "overdue" || inv.invoiceStatus === "cancelled"
+          ? "#be123c"
+          : "#b45309"
 
-    const invCurrency = String(inv.currency || inv.raw_booking?.currency || "AED").toUpperCase()
-    const invTaxPct = Number(inv.raw_booking?.booking_details?.option?.taxRatePct ?? (invCurrency === "AED" ? 5 : 10))
-    const invTaxLabel = String(
-      inv.raw_booking?.booking_details?.option?.taxLabel ||
-        (invCurrency === "AED" ? "UAE VAT (5%)" : `Transport Tax (${invTaxPct}%)`)
-    )
-    const totalNum = Number(inv.total_amount || 0)
-    const origNum = Number(inv.original_amount || totalNum)
-    const subtotalNum = invTaxPct > 0 ? totalNum / (1 + invTaxPct / 100) : totalNum
-    const subtotal = subtotalNum.toFixed(2)
-    const vat = (totalNum - subtotalNum).toFixed(2)
-    const total = totalNum.toFixed(2)
-    const fmtCurr = (val: string | number) => `${invCurrency} ${Number(val).toFixed(2)}`
+    const html = `<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Tax Invoice ${inv.invoiceNumber} — TransHola</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif; color: #0f172a; max-width: 840px; margin: 32px auto; padding: 36px; background: #fff; }
+      .top { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 24px; border-bottom: 2px solid #0f172a; }
+      .brand { font-size: 24px; font-weight: 900; letter-spacing: -0.03em; }
+      .sub { font-size: 11px; color: #64748b; margin-top: 4px; }
+      .status-pill { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; background: ${statusBadgeBg}; color: ${statusBadgeColor}; }
+      .summary-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 24px 0; }
+      .summary-box { border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px; background: #f8fafc; }
+      .summary-lbl { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; }
+      .summary-val { font-size: 17px; font-weight: 900; margin-top: 5px; color: #0f172a; }
+      .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-bottom: 24px; font-size: 12.5px; line-height: 1.55; }
+      table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+      th { text-align: left; padding: 10px 12px; background: #f1f5f9; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #475569; }
+      .totals { margin-left: auto; width: 320px; margin-top: 20px; font-size: 12.5px; }
+      .totals-row { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid #f1f5f9; }
+      .totals-final { display: flex; justify-content: space-between; padding: 11px 0; border-top: 2px solid #0f172a; font-size: 15px; font-weight: 900; margin-top: 4px; }
+      .footer { margin-top: 40px; padding-top: 18px; border-top: 1px solid #e2e8f0; font-size: 10.5px; color: #64748b; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div class="top">
+      <div>
+        <div class="brand">TransHola</div>
+        <div class="sub">Official Commercial Tax Invoice • Account Currency: ${displayCurrency}</div>
+      </div>
+      <div style="text-align: right;">
+        <div style="font-size: 18px; font-weight: 900;">${inv.invoiceNumber}</div>
+        <div class="sub">Booking Ref: <strong>#${inv.bookingRef}</strong></div>
+        <div class="sub">Issued: ${formatShortDate(inv.issuedAtIso)}</div>
+      </div>
+    </div>
 
-    printWin.document.write(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Invoice - ${inv.invoice_number}</title>
-          <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 40px; color: #1e293b; line-height: 1.5; }
-            .header { display: flex; justify-content: space-between; border-bottom: 2px solid #2563eb; padding-bottom: 24px; margin-bottom: 30px; }
-            .logo { font-size: 24px; font-weight: 900; letter-spacing: -0.5px; color: #0f172a; }
-            .logo span { color: #2563eb; }
-            .badge { display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 800; text-transform: uppercase; background: ${inv.status === 'paid' ? '#ecfdf5' : '#fffbeb'}; color: ${inv.status === 'paid' ? '#047857' : '#b45309'}; border: 1px solid ${inv.status === 'paid' ? '#a7f3d0' : '#fde68a'}; }
-            .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 30px; }
-            .meta-box h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; }
-            .meta-box p { margin: 0; font-size: 14px; font-weight: 600; color: #1e293b; }
-            table { width: 100%; border-collapse: collapse; margin: 30px 0; }
-            th { text-align: left; padding: 12px; background: #f8fafc; border-bottom: 1px solid #e2e8f0; font-size: 11px; text-transform: uppercase; color: #64748b; }
-            td { padding: 14px 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px; }
-            .totals { margin-left: auto; width: 280px; }
-            .totals-row { display: flex; justify-content: space-between; padding: 6px 0; font-size: 13px; color: #64748b; }
-            .totals-row.grand { font-size: 16px; font-weight: 900; color: #0f172a; border-top: 2px solid #0f172a; padding-top: 10px; margin-top: 6px; }
-            .footer { margin-top: 50px; padding-top: 20px; border-top: 1px solid #e2e8f0; text-align: center; font-size: 11px; color: #94a3b8; }
-          </style>
-        </head>
-        <body>
-          <div class="header">
-            <div>
-              <div class="logo">TRANSHOLA <span>VIP</span></div>
-              <p style="margin: 4px 0 0; font-size: 12px; color: #64748b;">Executive Mobility & Chauffeur Network</p>
-            </div>
-            <div style="text-align: right;">
-              <h2 style="margin: 0; font-size: 20px; font-weight: 900;">${inv.invoice_number}</h2>
-              <span class="badge">${inv.status.toUpperCase()}</span>
-            </div>
-          </div>
+    <div class="summary-strip">
+      <div class="summary-box">
+        <div class="summary-lbl">Due (Booking Cost)</div>
+        <div class="summary-val">${fmt(inv.dueAmount)}</div>
+      </div>
+      <div class="summary-box">
+        <div class="summary-lbl">Paid</div>
+        <div class="summary-val" style="color: #059669;">${fmt(inv.paidAmount)}</div>
+      </div>
+      <div class="summary-box">
+        <div class="summary-lbl">Remaining</div>
+        <div class="summary-val" style="color: ${inv.remainingAmount > 0 ? "#d97706" : "#0f172a"};">${fmt(inv.remainingAmount)}</div>
+      </div>
+      <div class="summary-box">
+        <div class="summary-lbl">Status</div>
+        <div style="margin-top: 6px;"><span class="status-pill">${statusLabel}</span></div>
+      </div>
+    </div>
 
-          <div class="meta-grid">
-            <div class="meta-box">
-              <h4>Billed To</h4>
-              <p>${taxProfile.companyName || currentUser?.user_metadata?.full_name || "Client"}</p>
-              ${taxProfile.taxId ? `<p style="font-size: 12px; color: #64748b;">Tax ID: ${taxProfile.taxId}</p>` : ''}
-              <p style="font-size: 12px; color: #64748b;">${taxProfile.billingEmail || currentUser?.email || ""}</p>
-              ${taxProfile.address ? `<p style="font-size: 12px; color: #64748b;">${taxProfile.address}</p>` : ''}
-            </div>
-            <div class="meta-box" style="text-align: right;">
-              <h4>Invoice Details</h4>
-              <p>Issue Date: ${new Date(inv.created_at).toLocaleDateString()}</p>
-              <p>Booking Reference: ${inv.booking_id || "TRIP"}</p>
-              <p>Payment Terms: ${clientPaymentConfig.termsLabel}</p>
-            </div>
-          </div>
+    <div class="parties">
+      <div>
+        <div style="font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 4px;">Billed To</div>
+        <div style="font-weight: 800; font-size: 14px;">${taxProfile.companyName || accountHolderName}</div>
+        ${taxProfile.taxId ? `<div>Tax / VAT ID: <strong>${taxProfile.taxId}</strong></div>` : ""}
+        ${taxProfile.address ? `<div>${taxProfile.address}</div>` : ""}
+        ${taxProfile.city || taxProfile.postalCode ? `<div>${[taxProfile.postalCode, taxProfile.city, taxProfile.country].filter(Boolean).join(", ")}</div>` : ""}
+        <div style="color: #475569;">${taxProfile.billingEmail || ""}</div>
+      </div>
+      <div style="text-align: right;">
+        <div style="font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; margin-bottom: 4px;">Issued By</div>
+        <div style="font-weight: 800; font-size: 14px;">TransHola Global Mobility Platform</div>
+        <div>Payment Method: ${inv.paymentMethodLabel}</div>
+        <div>Service Vertical: ${inv.brandLabel} (${inv.tripTypeLabel})</div>
+        <div>Scheduled Trip Date: ${formatShortDate(inv.tripDateIso)}</div>
+      </div>
+    </div>
 
-          <table>
-            <thead>
-              <tr>
-                <th>Service Description</th>
-                <th>Route / Itinerary</th>
-                <th style="text-align: right;">Amount</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${
-                Math.abs(totalNum - origNum) > 0.01
-                  ? `<tr>
-                      <td>Original Booking Amount</td>
-                      <td>Initial Reservation (#${inv.booking_id || "TRIP"})</td>
-                      <td style="text-align: right; color: #64748b;">${fmtCurr(origNum)}</td>
-                    </tr>
-                    <tr>
-                      <td>Itinerary Amendment (${inv.latest_amendment_ref || "Updated"})</td>
-                      <td>Net Modification Adjustment (No Duplicate Charge)</td>
-                      <td style="text-align: right; font-weight: 700;">${totalNum > origNum ? "+" : "-"}${fmtCurr(Math.abs(totalNum - origNum))}</td>
-                    </tr>`
-                  : ""
-              }
-              <tr>
-                <td><strong>${inv.vehicle_type || 'Executive Chauffeur Transfer'}</strong></td>
-                <td>${inv.notes || 'Private Chauffeur Service'}</td>
-                <td style="text-align: right; font-weight: 700;">${fmtCurr(subtotal)}</td>
-              </tr>
-            </tbody>
-          </table>
+    <table>
+      <thead>
+        <tr>
+          <th>Booked Event & Service Description</th>
+          <th style="text-align: center; width: 70px;">Qty</th>
+          <th style="text-align: right; width: 150px;">Amount (${displayCurrency})</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${serviceRowsHtml}
+      </tbody>
+    </table>
 
-          <div class="totals">
-            <div class="totals-row">
-              <span>Subtotal (Net):</span>
-              <span>${fmtCurr(subtotal)}</span>
-            </div>
-            <div class="totals-row">
-              <span>${invTaxLabel}:</span>
-              <span>${fmtCurr(vat)}</span>
-            </div>
-            <div class="totals-row grand">
-              <span>Revised Total Confirmed:</span>
-              <span>${fmtCurr(total)}</span>
-            </div>
-          </div>
+    <div class="totals">
+      <div class="totals-row">
+        <span style="color: #64748b;">Net Subtotal (Excl. Tax)</span>
+        <span style="font-weight: 700;">${fmt(bd.netSubtotal)}</span>
+      </div>
+      <div class="totals-row">
+        <span style="color: #64748b;">${bd.taxLabel}</span>
+        <span style="font-weight: 700;">${fmt(bd.taxAmount)}</span>
+      </div>
+      <div class="totals-final">
+        <span>Total Due</span>
+        <span>${fmt(inv.dueAmount)}</span>
+      </div>
+      <div class="totals-row" style="color: #059669; font-weight: 700;">
+        <span>Amount Paid</span>
+        <span>${fmt(inv.paidAmount)}</span>
+      </div>
+      <div class="totals-row" style="font-weight: 800; color: ${inv.remainingAmount > 0 ? "#d97706" : "#0f172a"};">
+        <span>Remaining Balance</span>
+        <span>${fmt(inv.remainingAmount)}</span>
+      </div>
+    </div>
 
-          <div class="footer">
-            <p>Transhola Mobility Operations • Invoiced in compliance with EU transport tax regulations.</p>
-            <p>For inquiries or tax verification, contact support@transhola.com.</p>
-          </div>
-          <script>window.print();</script>
-        </body>
-      </html>
-    `)
-    printWin.document.close()
+    <div class="footer">
+      Official electronic tax invoice generated by TransHola Financial Ledger • Reference #${inv.bookingRef}
+    </div>
+    <script>window.onload = function() { window.print(); }</script>
+  </body>
+</html>`
+
+    printWindow.document.write(html)
+    printWindow.document.close()
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8 animate-in fade-in duration-300">
-      
-      {/* 1. Header Bar with Super Admin Payment Rule Badge */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-700/50 relative overflow-hidden">
-        <div className="absolute -right-16 -top-16 w-64 h-64 bg-blue-500/10 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -left-16 -bottom-16 w-64 h-64 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10">
-          <div className="flex items-center gap-2 mb-2">
-            <span className="p-1.5 rounded-lg bg-blue-500/20 border border-blue-400/30 text-blue-400">
-              <Sparkles className="w-4 h-4" />
-            </span>
-            <span className="text-xs font-black uppercase tracking-widest text-blue-400">Financial & Invoicing Hub</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">Billing & Invoices</h1>
-          <p className="text-xs sm:text-sm text-slate-300 mt-1 max-w-xl font-medium">
-            Manage your corporate invoicing, tax compliance certificates, transaction receipts, and saved payment methods.
-          </p>
-
-          {/* Dynamic Payment Policy Badge (Super Admin Configured: Global & Per-Country) */}
-          <div className="mt-4 flex flex-wrap items-center gap-2.5">
-            <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold ${
-              clientPaymentConfig.canPayLater 
-                ? "bg-purple-500/20 border-purple-400/40 text-purple-200" 
-                : "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
-            }`}>
-              <ShieldCheck className="w-4 h-4" />
-              <span>Payment Policy: {clientPaymentConfig.termsLabel}</span>
-            </div>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-white/10 text-white/90 border border-white/20 font-bold">
-              {clientPaymentConfig.policySource}
-            </span>
-            <span className="text-xs text-slate-400 hidden sm:inline">• {clientPaymentConfig.description}</span>
-          </div>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div
+          className={`fixed bottom-6 right-6 z-50 px-4 py-3 rounded-xl shadow-xl border flex items-center gap-2.5 text-xs font-bold transition-all ${
+            toastMsg.type === "error"
+              ? "bg-rose-950 text-rose-100 border-rose-800"
+              : "bg-slate-900 text-white border-slate-700"
+          }`}
+        >
+          {toastMsg.type === "error" ? (
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          )}
+          <span>{toastMsg.text}</span>
         </div>
+      )}
 
-        <div className="relative z-10 flex items-center gap-3">
-          <Button
-            onClick={() => setIsAddCardOpen(true)}
-            className="h-11 px-5 rounded-xl font-bold bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/30 flex items-center gap-2 cursor-pointer transition-all hover:scale-105 active:scale-95"
-          >
-            <Plus className="w-4 h-4" /> Add Payment Method
-          </Button>
+      {/* ===================================================================== */}
+      {/* EXECUTIVE FINANCIAL HEADER */}
+      {/* ===================================================================== */}
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 text-white p-6 sm:p-7 border border-slate-800 shadow-lg">
+        <div className="absolute -top-24 -right-20 w-72 h-72 rounded-full bg-blue-500/10 blur-3xl pointer-events-none" />
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2.5 max-w-2xl">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-blue-500/15 text-blue-300 border border-blue-400/25">
+                <Sparkles className="w-3 h-3" /> Financial & Invoicing Hub
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+                <Coins className="w-3 h-3" /> Account Currency: {displayCurrency}
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold bg-white/10 text-slate-200 border border-white/10">
+                <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                {paymentPolicy.paymentTiming === "pay_at_booking"
+                  ? "Pay at Booking (Prepaid)"
+                  : paymentPolicy.paymentTiming === "pay_later"
+                    ? `Net ${paymentPolicy.invoiceDueDays} Days Invoice`
+                    : `Flexible Checkout / Net ${paymentPolicy.invoiceDueDays}d`}
+              </span>
+            </div>
+
+            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+              Billing & Booked Invoices
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              Review every booked event&apos;s itemized cost, amount paid, remaining balance, and
+              official tax invoices — automatically displayed in your account currency (
+              <strong className="text-white">{displayCurrency}</strong>).
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleExportCsv}
+              className="h-10 px-4 rounded-xl font-bold text-xs bg-white/10 hover:bg-white/15 text-white border-white/15 hover:text-white gap-2 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-blue-300" />
+              Export Statement
+            </Button>
+            <Button
+              type="button"
+              onClick={() => setIsAddCardOpen(true)}
+              className="h-10 px-4 rounded-xl font-bold text-xs bg-blue-600 hover:bg-blue-500 text-white gap-2 shadow-md shadow-blue-600/25 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              Add Payment Method
+            </Button>
+          </div>
         </div>
       </div>
 
-      {/* 2. Executive Financial KPI Cards */}
+      {/* ===================================================================== */}
+      {/* 4 EXECUTIVE FINANCIAL SUMMARY KPI CARDS */}
+      {/* ===================================================================== */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        
-        {/* Total Invoiced */}
-        <div className="bg-card border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Total Spent</span>
-            <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-2xl font-black text-slate-900">€{metrics.totalSpent.toFixed(2)}</span>
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1 font-medium">
-            <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-            {metrics.paidCount} paid transfers to date
-          </p>
-        </div>
-
-        {/* Outstanding Balance */}
-        <div className="bg-card border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Outstanding Due</span>
-            <div className={`p-2 rounded-xl ${metrics.outstanding > 0 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600'}`}>
+        {/* 1. Total Billed / Due */}
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Total Booked Value
+            </span>
+            <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
               <Receipt className="w-4 h-4" />
             </div>
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className={`text-2xl font-black ${metrics.outstanding > 0 ? 'text-amber-700' : 'text-slate-900'}`}>
-              €{metrics.outstanding.toFixed(2)}
-            </span>
+          <div className="mt-3">
+            <div className="text-2xl font-black tracking-tight text-slate-900">
+              {formatCurrencyAmount(displayCurrency, summaryMetrics.totalDue)}
+            </div>
+            <p className="text-[11px] font-semibold text-slate-500 mt-1">
+              Across {summaryMetrics.activeBookingsCount} active booked{" "}
+              {summaryMetrics.activeBookingsCount === 1 ? "event" : "events"}
+            </p>
           </div>
-          <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1 font-medium">
-            {metrics.outstanding === 0 ? (
-              <>
-                <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="text-emerald-700 font-bold">All accounts settled</span>
-              </>
-            ) : (
-              <>
-                <Clock className="w-3.5 h-3.5 text-amber-600" />
-                <span className="text-amber-700 font-bold">Pending invoice settlement</span>
-              </>
-            )}
-          </p>
         </div>
 
-        {/* Default Card */}
-        <div className="bg-card border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Default Card</span>
-            <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
+        {/* 2. Total Paid */}
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Total Amount Paid
+            </span>
+            <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center">
+              <CheckCircle2 className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <div className="text-2xl font-black tracking-tight text-emerald-700">
+              {formatCurrencyAmount(displayCurrency, summaryMetrics.totalPaid)}
+            </div>
+            <p className="text-[11px] font-semibold text-emerald-600 mt-1 flex items-center gap-1">
+              <Check className="w-3.5 h-3.5" />
+              {summaryMetrics.paidCount} settled{" "}
+              {summaryMetrics.paidCount === 1 ? "invoice" : "invoices"} to date
+            </p>
+          </div>
+        </div>
+
+        {/* 3. Remaining Balance */}
+        <div
+          className={`rounded-2xl border p-5 shadow-xs flex flex-col justify-between ${
+            summaryMetrics.totalRemaining > 0.01
+              ? "bg-amber-50/40 border-amber-200"
+              : "bg-white border-slate-200/90"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Remaining Balance
+            </span>
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                summaryMetrics.totalRemaining > 0.01
+                  ? "bg-amber-100 text-amber-700"
+                  : "bg-emerald-50 text-emerald-600"
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+            </div>
+          </div>
+          <div className="mt-3">
+            <div
+              className={`text-2xl font-black tracking-tight ${
+                summaryMetrics.totalRemaining > 0.01 ? "text-amber-700" : "text-slate-900"
+              }`}
+            >
+              {formatCurrencyAmount(displayCurrency, summaryMetrics.totalRemaining)}
+            </div>
+            {summaryMetrics.totalRemaining > 0.01 ? (
+              <p className="text-[11px] font-bold text-amber-700 mt-1 flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" />
+                {summaryMetrics.unpaidCount}{" "}
+                {summaryMetrics.unpaidCount === 1 ? "invoice requires" : "invoices require"}{" "}
+                settlement
+              </p>
+            ) : (
+              <p className="text-[11px] font-semibold text-emerald-600 mt-1 flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                All booked invoices settled
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* 4. Default Payment Method & Credits */}
+        <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+              Default Payment Method
+            </span>
+            <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center">
               <CreditCard className="w-4 h-4" />
             </div>
           </div>
-          {metrics.defaultCard ? (
-            <div>
-              <div className="flex items-center gap-2 mb-0.5">
-                <span className="text-sm font-black text-slate-900 uppercase">{metrics.defaultCard.brand || metrics.defaultCard.type}</span>
-                <span className="font-mono text-sm font-black text-slate-700">•••• {metrics.defaultCard.last4}</span>
-              </div>
-              <p className="text-[11px] text-muted-foreground font-medium">Exp: {metrics.defaultCard.expiry || metrics.defaultCard.exp}</p>
-            </div>
-          ) : (
-            <div>
-              <span className="text-sm font-bold text-slate-500">No card saved</span>
-              <p className="text-[11px] text-blue-600 font-bold mt-1 cursor-pointer hover:underline" onClick={() => setIsAddCardOpen(true)}>
-                + Add default card
-              </p>
-            </div>
-          )}
-        </div>
-
-        {/* Billing Terms Card */}
-        <div className="bg-card border rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden group">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-black uppercase tracking-wider text-slate-500">Admin Payment Policy</span>
-            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <Shield className="w-4 h-4" />
-            </div>
+          <div className="mt-3">
+            {summaryMetrics.defaultCard ? (
+              <>
+                <div className="text-base font-black tracking-tight text-slate-900 uppercase">
+                  {summaryMetrics.defaultCard.brand} •••• {summaryMetrics.defaultCard.last4}
+                </div>
+                <div className="flex items-center justify-between mt-1.5">
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    Exp: {summaryMetrics.defaultCard.exp || summaryMetrics.defaultCard.expiry || "12/28"}
+                  </span>
+                  {activeCredits > 0 && (
+                    <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      Credit: {formatCurrencyAmount(displayCurrency, activeCredits)}
+                    </span>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-sm font-bold text-slate-700">No Default Card Saved</div>
+                <button
+                  type="button"
+                  onClick={() => setIsAddCardOpen(true)}
+                  className="text-[11px] font-bold text-blue-600 hover:text-blue-700 mt-1 inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" /> Add card for 1-click checkout
+                </button>
+              </>
+            )}
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-black text-slate-900">
-              {clientPaymentConfig.canPayLater ? "Pay Later Terms Active" : "Pay at Booking Required"}
-            </span>
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1 font-medium">
-            <CheckCircle className="w-3.5 h-3.5 text-emerald-600" />
-            <span>{clientPaymentConfig.policySource}</span>
-          </p>
         </div>
-
       </div>
 
-      {/* 3. Main Tabs Navigation */}
-      <Tabs value={activeMainTab} onValueChange={setActiveMainTab} className="flex-col">
-        <TabsList className="w-full max-w-xl bg-muted/60 rounded-2xl h-12 p-1 mb-6 border">
-          <TabsTrigger value="invoices" className="flex-1 rounded-xl text-xs font-black data-[state=active]:bg-background data-[state=active]:shadow-sm cursor-pointer">
-            Invoices ({invoices.length})
+      {/* ===================================================================== */}
+      {/* SEGMENTED NAVIGATION TABS */}
+      {/* ===================================================================== */}
+      <Tabs defaultValue="invoices" className="space-y-5">
+        <TabsList className="bg-slate-100/90 p-1 rounded-xl h-auto flex flex-wrap gap-1 w-full sm:w-fit border border-slate-200/70">
+          <TabsTrigger
+            value="invoices"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+          >
+            Booked Invoices ({invoices.length})
           </TabsTrigger>
-          <TabsTrigger value="payment_methods" className="flex-1 rounded-xl text-xs font-black data-[state=active]:bg-background data-[state=active]:shadow-sm cursor-pointer">
+          <TabsTrigger
+            value="ledger"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+          >
+            Payments Ledger ({paymentsLedger.length})
+          </TabsTrigger>
+          <TabsTrigger
+            value="payment_methods"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+          >
             Saved Cards ({paymentMethods.length})
           </TabsTrigger>
-          <TabsTrigger value="payments" className="flex-1 rounded-xl text-xs font-black data-[state=active]:bg-background data-[state=active]:shadow-sm cursor-pointer">
-            Payments Ledger ({payments.length})
-          </TabsTrigger>
-          <TabsTrigger value="tax_profile" className="flex-1 rounded-xl text-xs font-black data-[state=active]:bg-background data-[state=active]:shadow-sm cursor-pointer">
-            Tax Profile
+          <TabsTrigger
+            value="tax_profile"
+            className="rounded-lg px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-xs cursor-pointer"
+          >
+            Tax & Billing Profile
           </TabsTrigger>
         </TabsList>
 
-        {/* ===================================================================== */}
-        {/* TAB 1: INVOICES REGISTRY */}
-        {/* ===================================================================== */}
-        <TabsContent value="invoices" className="space-y-5">
-          {/* Controls Bar */}
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-            {/* Filter Pills */}
-            <div className="flex items-center gap-1 bg-muted/40 p-1 rounded-xl border self-start">
-              {[
-                { id: "all", label: "All Invoices" },
-                { id: "paid", label: "Paid" },
-                { id: "open", label: "Unpaid / Due" },
-                { id: "overdue", label: "Overdue" },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setInvoiceFilter(tab.id as any)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                    invoiceFilter === tab.id
-                      ? "bg-background text-slate-900 shadow-sm"
-                      : "text-muted-foreground hover:text-slate-900"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+        {/* =================================================================== */}
+        {/* TAB 1: BOOKED EVENT INVOICES (DUE / PAID / REMAINING / STATUS)      */}
+        {/* =================================================================== */}
+        <TabsContent value="invoices" className="space-y-4">
+          {/* Filters & Search Bar */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-2xs">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: "all", label: "All Invoices", count: filterCounts.all },
+                  { id: "paid", label: "Paid", count: filterCounts.paid },
+                  { id: "due", label: "Due", count: filterCounts.due },
+                  { id: "partial", label: "Partially Paid", count: filterCounts.partial },
+                  { id: "overdue", label: "Overdue", count: filterCounts.overdue },
+                  { id: "cancelled", label: "Cancelled / Refunded", count: filterCounts.cancelled },
+                ] as const
+              ).map((tab) => {
+                if (
+                  (tab.id === "partial" || tab.id === "overdue" || tab.id === "cancelled") &&
+                  tab.count === 0 &&
+                  invoiceFilter !== tab.id
+                ) {
+                  return null
+                }
+                const active = invoiceFilter === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setInvoiceFilter(tab.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                      active
+                        ? "bg-slate-900 text-white shadow-xs"
+                        : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`px-1.5 py-0.2 rounded-md text-[10px] font-extrabold ${
+                        active ? "bg-white/20 text-white" : "bg-slate-200/80 text-slate-700"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
 
-            {/* Search Input */}
-            <div className="relative flex-1 max-w-sm">
-              <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <div className="relative w-full md:w-80">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <Input
-                placeholder="Search by invoice #, booking ref, or route..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-10 pl-9 rounded-xl text-xs bg-card"
+                placeholder="Search invoice #, booking ref, vehicle, route..."
+                className="pl-9 h-9 rounded-xl text-xs bg-slate-50/80 border-slate-200 focus:bg-white"
               />
-              {searchQuery && (
-                <button onClick={() => setSearchQuery("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
           </div>
 
-          {/* Invoices List */}
+          {/* Invoices Table / Structured Registry */}
           {loading ? (
-            <div className="py-20 flex flex-col items-center justify-center text-muted-foreground">
-              <Loader2 className="w-8 h-8 animate-spin mb-3 text-blue-600" />
-              <p className="text-xs font-bold">Retrieving invoices and verified trips...</p>
+            <div className="rounded-2xl bg-white border border-slate-200 p-16 text-center">
+              <Loader2 className="w-7 h-7 animate-spin text-blue-600 mx-auto mb-3" />
+              <p className="text-xs font-bold text-slate-500">
+                Reconciling booked event invoices in {displayCurrency}...
+              </p>
             </div>
           ) : filteredInvoices.length === 0 ? (
-            <div className="border rounded-2xl bg-card p-12 text-center flex flex-col items-center justify-center">
-              <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center mb-4 text-slate-400">
-                <FileText className="w-8 h-8" />
+            <div className="rounded-2xl bg-white border border-slate-200 p-14 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                <FileText className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-black text-slate-900 mb-1">No Invoices Found</h3>
-              <p className="text-xs text-muted-foreground max-w-sm mb-6">
+              <h3 className="text-sm font-black text-slate-900">No Matching Booked Invoices</h3>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
                 {searchQuery || invoiceFilter !== "all"
-                  ? "No invoices match your selected search or filter criteria."
-                  : "All completed trips and corporate services will generate verifiable invoices here."}
+                  ? "No invoices match your active filter or search query. Try clearing the search filter."
+                  : "Once you confirm a trip or tour reservation, its itemized invoice, cost breakdown, and payment status will appear here."}
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3.5">
-              {filteredInvoices.map((inv) => {
-                const cfg = invoiceStatusCfg[inv.status] || invoiceStatusCfg.draft
-                const StatusIcon = cfg.icon
+            <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
+              {/* Desktop Column Header */}
+              <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-5 py-3 bg-slate-50/90 border-b border-slate-200 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500">
+                <div className="col-span-4">Booked Event & Itinerary</div>
+                <div className="col-span-2">Schedule & Ref</div>
+                <div className="col-span-1 text-right">Due</div>
+                <div className="col-span-1 text-right">Paid</div>
+                <div className="col-span-1 text-right">Remaining</div>
+                <div className="col-span-1 text-center">Status</div>
+                <div className="col-span-2 text-right">Actions</div>
+              </div>
 
-                return (
-                  <div 
-                    key={inv.id} 
-                    className="rounded-2xl border bg-card p-5 transition-all hover:border-slate-300 hover:shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 group"
-                  >
-                    {/* Left: Invoice Identity & Details */}
-                    <div className="flex items-start sm:items-center gap-4 flex-1 min-w-0">
-                      <div className="w-12 h-12 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-center shrink-0 text-slate-600 group-hover:text-blue-600 group-hover:bg-blue-50/50 group-hover:border-blue-200 transition-colors">
-                        <Receipt className="w-5 h-5" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 mb-1">
-                          <span className="font-mono font-black text-sm text-slate-900">{inv.invoice_number}</span>
-                          <span className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border shrink-0 flex items-center gap-1 ${cfg.color}`}>
-                            <span className={`w-1.5 h-1.5 rounded-full ${cfg.badge}`} />
-                            {cfg.label}
-                          </span>
+              <div className="divide-y divide-slate-100">
+                {filteredInvoices.map((inv) => {
+                  const statusMeta =
+                    INVOICE_STATUS_META[inv.invoiceStatus] || INVOICE_STATUS_META.paid
+                  const StatusIcon = statusMeta.icon
+                  const TripIcon =
+                    inv.tripTypeCode === "shuttle"
+                      ? Repeat
+                      : inv.tripTypeCode === "round-trip"
+                        ? ArrowLeftRight
+                        : ArrowRight
+
+                  const canPayRemaining =
+                    inv.remainingAmount > 0.01 &&
+                    !["cancelled", "refunded", "credited"].includes(inv.invoiceStatus)
+
+                  return (
+                    <div
+                      key={inv.id}
+                      className="p-4 sm:px-5 sm:py-4 hover:bg-slate-50/60 transition-colors"
+                    >
+                      <div className="lg:grid lg:grid-cols-12 lg:items-center gap-4 space-y-3.5 lg:space-y-0">
+                        {/* Column 1: Booked Event & Itinerary (4 cols) */}
+                        <div className="lg:col-span-4 flex items-start gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200/80 text-slate-700 flex items-center justify-center shrink-0 mt-0.5">
+                            <FileText className="w-4.5 h-4.5" />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs sm:text-[13px] font-black text-slate-900 truncate">
+                                {inv.eventTitle}
+                              </span>
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                <Users className="w-2.5 h-2.5 text-slate-500" />
+                                {inv.passengers} Pax
+                              </span>
+                            </div>
+
+                            {/* Route Pickup -> Stops -> Dropoff */}
+                            <div className="flex items-center gap-1 text-[11.5px] font-medium text-slate-600 truncate">
+                              <MapPin className="w-3 h-3 text-blue-600 shrink-0" />
+                              <span className="truncate" title={inv.routeSummary}>
+                                {inv.routeSummary}
+                              </span>
+                            </div>
+
+                            {/* Invoice # + Additional Services / Amendment Badges */}
+                            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                              <span className="text-[10.5px] font-mono font-bold text-slate-500">
+                                {inv.invoiceNumber}
+                              </span>
+                              {inv.stopsCount > 0 && (
+                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  {inv.stopsCount} {inv.stopsCount === 1 ? "Stop" : "Stops"}
+                                </span>
+                              )}
+                              {inv.convertedBreakdown.additionalServices.map((srv, idx) => (
+                                <span
+                                  key={idx}
+                                  className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-blue-50 text-blue-700 border border-blue-200"
+                                >
+                                  + {srv.label}
+                                </span>
+                              ))}
+                              {inv.isAmended && (
+                                <span className="px-1.5 py-0.2 rounded text-[9.5px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  Rev. {inv.revisionNumber}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-bold uppercase tracking-wider">
-                          <span className="font-mono text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded border border-blue-100">
-                            {inv.booking_id || "TRIP"}
-                          </span>
-                          <span className="text-slate-300">•</span>
-                          <span>{new Date(inv.created_at).toLocaleDateString()}</span>
-                          {inv.notes && (
-                            <>
-                              <span className="text-slate-300">•</span>
-                              <span className="text-slate-700 font-medium truncate max-w-xs">{inv.notes}</span>
-                            </>
+
+                        {/* Column 2: Schedule & Booking Ref (2 cols) */}
+                        <div className="lg:col-span-2 flex lg:flex-col items-center lg:items-start justify-between gap-1.5">
+                          <Link
+                            href={`/trips/${inv.bookingId}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono font-extrabold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 transition-colors"
+                          >
+                            <span>#{inv.bookingRef}</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </Link>
+                          <div className="text-[11px] text-slate-600 font-semibold flex items-center gap-1">
+                            <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>Trip: {formatShortDate(inv.tripDateIso)}</span>
+                          </div>
+                          <div className="hidden lg:flex items-center gap-1 text-[10px] text-slate-400">
+                            <TripIcon className="w-2.5 h-2.5" />
+                            <span>Issued {formatShortDate(inv.issuedAtIso)}</span>
+                          </div>
+                        </div>
+
+                        {/* Mobile/Tablet 4-Box Financial Summary Strip (Due / Paid / Remaining / Status) */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 lg:hidden pt-1">
+                          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5">
+                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                              Due (Cost)
+                            </span>
+                            <span className="text-xs font-black text-slate-900 mt-0.5 block">
+                              {formatCurrencyAmount(displayCurrency, inv.dueAmount)}
+                            </span>
+                          </div>
+                          <div className="rounded-xl bg-emerald-50/50 border border-emerald-200/70 p-2.5">
+                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700 block">
+                              Paid
+                            </span>
+                            <span className="text-xs font-black text-emerald-700 mt-0.5 block">
+                              {formatCurrencyAmount(displayCurrency, inv.paidAmount)}
+                            </span>
+                          </div>
+                          <div
+                            className={`rounded-xl border p-2.5 ${
+                              inv.remainingAmount > 0.01
+                                ? "bg-amber-50 border-amber-200"
+                                : "bg-slate-50 border-slate-200/80"
+                            }`}
+                          >
+                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                              Remaining
+                            </span>
+                            <span
+                              className={`text-xs font-black mt-0.5 block ${
+                                inv.remainingAmount > 0.01 ? "text-amber-700" : "text-slate-700"
+                              }`}
+                            >
+                              {formatCurrencyAmount(displayCurrency, inv.remainingAmount)}
+                            </span>
+                          </div>
+                          <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-2.5 flex flex-col justify-between">
+                            <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                              Status
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-extrabold border mt-0.5 ${statusMeta.pillClass}`}
+                            >
+                              <StatusIcon className="w-3 h-3" />
+                              {statusMeta.label}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Desktop Column 3: Due (Associated Booking Cost) */}
+                        <div className="hidden lg:block lg:col-span-1 text-right">
+                          <div className="text-xs font-black text-slate-900 whitespace-nowrap">
+                            {formatCurrencyAmount(displayCurrency, inv.dueAmount)}
+                          </div>
+                          {inv.originalAmount !== null &&
+                            Math.abs(inv.originalAmount - inv.dueAmount) > 0.01 && (
+                              <div className="text-[10px] text-slate-400 line-through whitespace-nowrap">
+                                {formatCurrencyAmount(displayCurrency, inv.originalAmount)}
+                              </div>
+                            )}
+                        </div>
+
+                        {/* Desktop Column 4: Paid */}
+                        <div className="hidden lg:block lg:col-span-1 text-right">
+                          <div
+                            className={`text-xs font-black whitespace-nowrap ${
+                              inv.paidAmount > 0 ? "text-emerald-700" : "text-slate-400"
+                            }`}
+                          >
+                            {formatCurrencyAmount(displayCurrency, inv.paidAmount)}
+                          </div>
+                          {inv.refundedAmount > 0 && (
+                            <div className="text-[10px] font-bold text-violet-600 whitespace-nowrap">
+                              -{formatCurrencyAmount(displayCurrency, inv.refundedAmount)} rfd
+                            </div>
                           )}
                         </div>
-                      </div>
-                    </div>
 
-                    {/* Right: Amount & Actions */}
-                    <div className="flex items-center justify-between md:justify-end gap-4 shrink-0 pt-3 md:pt-0 border-t md:border-t-0">
-                      <div className="text-left md:text-right">
-                        <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Total</span>
-                        <span className="text-lg font-black text-slate-900 leading-none">
-                          €{Number(inv.total_amount).toFixed(2)}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        {/* Breakdown Modal Trigger */}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setSelectedInvoice(inv)}
-                          className="h-9 px-3 rounded-xl text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 gap-1.5 cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> Details
-                        </Button>
-
-                        {/* PDF Download */}
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleDownloadInvoice(inv)}
-                          className="h-9 px-3.5 rounded-xl text-xs font-bold text-blue-600 hover:bg-blue-50 border-slate-200 hover:border-blue-300 gap-1.5 cursor-pointer shadow-sm"
-                        >
-                          <Download className="w-3.5 h-3.5" /> PDF
-                        </Button>
-
-                        {/* DYNAMIC PAY NOW BUTTON:
-                            CRITICAL RULE: Renders ONLY if the client was predefined by Super Admin to pay later,
-                            and the invoice status is open or overdue.
-                            For regular clients paying at booking, payment is forced upfront at checkout and this button is NOT shown.
-                        */}
-                        {clientPaymentConfig.canPayLater && (inv.status === "open" || inv.status === "overdue") && (
-                          <Button
-                            size="sm"
-                            onClick={() => setPayingInvoice(inv)}
-                            className="h-9 px-4 rounded-xl text-xs font-black bg-blue-600 hover:bg-blue-700 text-white gap-1.5 cursor-pointer shadow-sm transition-all hover:scale-105 active:scale-95"
+                        {/* Desktop Column 5: Remaining */}
+                        <div className="hidden lg:block lg:col-span-1 text-right">
+                          <div
+                            className={`text-xs font-black whitespace-nowrap ${
+                              inv.remainingAmount > 0.01 ? "text-amber-700" : "text-slate-500"
+                            }`}
                           >
-                            <CreditCard className="w-3.5 h-3.5" /> Pay Now
+                            {formatCurrencyAmount(displayCurrency, inv.remainingAmount)}
+                          </div>
+                        </div>
+
+                        {/* Desktop Column 6: Status */}
+                        <div className="hidden lg:flex lg:col-span-1 justify-center">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10.5px] font-extrabold border whitespace-nowrap ${statusMeta.pillClass}`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
+                            />
+                            {statusMeta.label}
+                          </span>
+                        </div>
+
+                        {/* Column 7: Actions (2 cols) */}
+                        <div className="lg:col-span-2 flex items-center justify-end gap-1.5 pt-1 lg:pt-0">
+                          {canPayRemaining && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => openPayInvoiceModal(inv)}
+                              className="h-8 px-3 rounded-lg text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                            >
+                              Pay Now
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setSelectedInvoiceId(inv.id)}
+                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-slate-500" />
+                            Details
                           </Button>
-                        )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleDownloadInvoicePdf(inv)}
+                            className="h-8 px-2.5 rounded-lg text-[11px] font-bold text-slate-700 border-slate-200 hover:bg-slate-100 gap-1 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5 text-blue-600" />
+                            PDF
+                          </Button>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )
-              })}
+                  )
+                })}
+              </div>
             </div>
           )}
         </TabsContent>
 
-        {/* ===================================================================== */}
-        {/* TAB 2: LUXURY 3D PAYMENT METHODS (CARDS) */}
-        {/* ===================================================================== */}
-        <TabsContent value="payment_methods" className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            
-            {/* Visual 3D Credit Cards */}
-            {loadingMethods ? (
-              <div className="col-span-full py-16 text-center">
-                <Loader2 className="w-8 h-8 animate-spin mx-auto text-blue-600 mb-3" />
-                <p className="text-xs font-bold text-muted-foreground">Loading encrypted cards...</p>
+        {/* =================================================================== */}
+        {/* TAB 2: PAYMENTS LEDGER                                              */}
+        {/* =================================================================== */}
+        <TabsContent value="ledger" className="space-y-4">
+          <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/70">
+              <div>
+                <h3 className="text-sm font-black text-slate-900">
+                  Verified Transaction & Settlement Ledger
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Chronological record of booking payments, itinerary amendment adjustments, and
+                  refunds in {displayCurrency}.
+                </p>
               </div>
-            ) : paymentMethods.length === 0 ? (
-              <div className="col-span-full border-2 border-dashed rounded-3xl p-12 text-center flex flex-col items-center justify-center bg-card">
-                <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center mb-4 text-slate-400">
-                  <CreditCard className="w-8 h-8" />
+              <span className="text-[11px] font-bold text-slate-600 bg-white px-3 py-1 rounded-lg border border-slate-200 w-fit">
+                {paymentsLedger.length}{" "}
+                {paymentsLedger.length === 1 ? "Transaction" : "Transactions"}
+              </span>
+            </div>
+
+            {paymentsLedger.length === 0 ? (
+              <div className="p-14 text-center space-y-2">
+                <Receipt className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-xs font-bold text-slate-600">No recorded payment transactions</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {paymentsLedger.map((item) => {
+                  const isNegative = item.amount < 0 || item.status === "refunded" || item.status === "credited"
+                  return (
+                    <div
+                      key={item.id}
+                      className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                            isNegative
+                              ? "bg-violet-50 text-violet-600 border-violet-200"
+                              : "bg-emerald-50 text-emerald-600 border-emerald-200"
+                          }`}
+                        >
+                          {isNegative ? (
+                            <RotateCcw className="w-4 h-4" />
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4" />
+                          )}
+                        </div>
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-black text-slate-900">{item.label}</span>
+                            <Link
+                              href={`/trips/${item.bookingId}`}
+                              className="text-[10.5px] font-mono font-bold text-blue-600 hover:underline"
+                            >
+                              #{item.bookingRef}
+                            </Link>
+                          </div>
+                          <div className="text-[11px] text-slate-600 truncate">
+                            {item.eventTitle} • {item.routeSummary}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 flex items-center gap-2 flex-wrap">
+                            <span>{formatShortDate(item.createdAt)}</span>
+                            <span>•</span>
+                            <span>{item.paymentMethodLabel}</span>
+                            <span>•</span>
+                            <span className="font-mono">{item.invoiceNumber}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase border ${
+                            item.status === "credited"
+                              ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                              : item.status === "refunded"
+                                ? "bg-violet-50 text-violet-700 border-violet-200"
+                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                        <span
+                          className={`text-sm font-black whitespace-nowrap ${
+                            isNegative ? "text-violet-700" : "text-slate-900"
+                          }`}
+                        >
+                          {item.amount < 0
+                            ? `-${formatCurrencyAmount(displayCurrency, Math.abs(item.amount))}`
+                            : formatCurrencyAmount(displayCurrency, item.amount)}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </TabsContent>
+
+        {/* =================================================================== */}
+        {/* TAB 3: SAVED PAYMENT CARDS                                          */}
+        {/* =================================================================== */}
+        <TabsContent value="payment_methods" className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {paymentMethods.length === 0 ? (
+              <div className="col-span-full border-2 border-dashed border-slate-200 rounded-2xl p-12 text-center bg-white flex flex-col items-center">
+                <div className="w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
+                  <CreditCard className="w-7 h-7" />
                 </div>
-                <h3 className="text-base font-black text-slate-900 mb-1">No Saved Cards</h3>
-                <p className="text-xs text-muted-foreground max-w-sm mb-6">
-                  Add a credit or debit card for seamless 1-click chauffeur reservations and automatic invoicing.
+                <h3 className="text-sm font-black text-slate-900">No Saved Payment Cards</h3>
+                <p className="text-xs text-slate-500 max-w-sm mt-1 mb-5">
+                  Save a corporate or personal card for seamless 1-click booking confirmations and
+                  instant invoice settlement.
                 </p>
                 <Button
+                  type="button"
                   onClick={() => setIsAddCardOpen(true)}
-                  className="h-11 px-5 rounded-xl font-bold bg-blue-600 hover:bg-blue-700 text-white gap-2 text-xs cursor-pointer shadow-sm"
+                  className="h-10 px-5 rounded-xl font-bold text-xs bg-slate-900 hover:bg-slate-800 text-white gap-2 cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" /> Add Payment Method
+                  <Plus className="w-4 h-4" /> Add Payment Card
                 </Button>
               </div>
             ) : (
               paymentMethods.map((pm) => {
-                const isDefault = pm.isDefault
-                const brand = (pm.brand || pm.type || "card").toLowerCase()
-
+                const isDefault = Boolean(pm.isDefault)
+                const brand = String(pm.brand || pm.type || "Card")
                 return (
                   <div
                     key={pm.id}
-                    className={`relative rounded-3xl p-6 text-white flex flex-col justify-between h-[210px] shadow-xl transition-all duration-300 hover:-translate-y-1 ${
+                    className={`relative rounded-2xl p-6 text-white flex flex-col justify-between h-[200px] shadow-lg transition-transform hover:-translate-y-0.5 ${
                       isDefault
-                        ? "bg-gradient-to-br from-slate-950 via-slate-900 to-black border border-slate-700 ring-2 ring-blue-500/50 shadow-blue-500/10"
-                        : "bg-gradient-to-br from-slate-800 via-slate-700 to-slate-900 border border-slate-600/60"
+                        ? "bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 border border-slate-700 ring-2 ring-blue-500/40"
+                        : "bg-gradient-to-br from-slate-800 via-slate-800 to-slate-900 border border-slate-700"
                     }`}
                   >
-                    {/* Top Row: Chip, Contactless, and Default Tag */}
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        {/* Realistic Gold EMV Chip Graphic */}
-                        <div className="w-10 h-7 rounded-md bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 border border-amber-300 shadow-inner flex flex-col justify-between p-1">
-                          <div className="h-[1px] bg-amber-800/40 w-full" />
-                          <div className="h-[1px] bg-amber-800/40 w-full" />
-                        </div>
-                        {/* NFC Wave Symbol */}
-                        <svg className="w-4 h-4 text-white/70" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M8.5 16.5a5 5 0 0 1 0-7" />
-                          <path d="M12 19a8.5 8.5 0 0 0 0-14" />
-                        </svg>
-                      </div>
-
+                      <div className="w-10 h-7 rounded-md bg-gradient-to-br from-amber-200 via-amber-400 to-amber-600 border border-amber-300/80" />
                       {isDefault ? (
-                        <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-blue-500 text-white shadow-sm flex items-center gap-1">
+                        <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-blue-500 text-white inline-flex items-center gap-1">
                           <Check className="w-3 h-3" /> Default
                         </span>
                       ) : (
                         <button
-                          onClick={() => handleSetDefault(pm.id)}
-                          className="text-[10px] font-bold text-white/70 hover:text-white bg-white/10 hover:bg-white/20 px-2 py-0.5 rounded-md transition-colors cursor-pointer"
+                          type="button"
+                          onClick={() => handleSetDefaultCard(pm.id)}
+                          className="text-[10px] font-bold text-white/80 hover:text-white bg-white/10 hover:bg-white/20 px-2.5 py-0.5 rounded-md transition-colors cursor-pointer"
                         >
                           Set Default
                         </button>
                       )}
                     </div>
 
-                    {/* Middle: Card Number */}
-                    <div className="font-mono text-lg tracking-[0.25em] font-black text-white/90 drop-shadow-sm">
+                    <div className="font-mono text-lg tracking-[0.22em] font-black text-white/95">
                       •••• •••• •••• {pm.last4}
                     </div>
 
-                    {/* Bottom: Cardholder, Expiry, and Brand */}
                     <div className="flex items-end justify-between pt-2 border-t border-white/10">
                       <div>
-                        <span className="text-[9px] uppercase tracking-widest text-white/50 block font-bold">Cardholder</span>
-                        <span className="text-xs font-black text-white tracking-wider uppercase">
-                          {currentUser?.user_metadata?.full_name || taxProfile.companyName || "CLIENT PASSENGER"}
+                        <span className="text-[9px] uppercase tracking-widest text-white/50 block font-bold">
+                          Cardholder
+                        </span>
+                        <span className="text-xs font-extrabold text-white uppercase truncate max-w-[150px] block">
+                          {pm.holder || accountHolderName}
                         </span>
                       </div>
-
                       <div className="text-center">
-                        <span className="text-[9px] uppercase tracking-widest text-white/50 block font-bold">Expires</span>
-                        <span className="text-xs font-mono font-bold text-white tracking-widest">
-                          {pm.expiry || pm.exp || "12/28"}
+                        <span className="text-[9px] uppercase tracking-widest text-white/50 block font-bold">
+                          Expires
+                        </span>
+                        <span className="text-xs font-mono font-bold text-white">
+                          {pm.exp || pm.expiry || "12/28"}
                         </span>
                       </div>
-
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-black italic tracking-wider uppercase text-white/90">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-black uppercase tracking-wider text-white/90">
                           {brand}
                         </span>
-                        
                         <button
-                          onClick={() => handleDelete(pm.id)}
-                          className="p-1 rounded-md text-white/40 hover:text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer ml-1"
+                          type="button"
+                          onClick={() => handleDeleteCard(pm.id)}
+                          className="p-1 rounded-md text-white/50 hover:text-rose-300 hover:bg-rose-500/20 transition-colors cursor-pointer"
                           title="Remove card"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1419,479 +1900,666 @@ export default function BillingPage() {
               })
             )}
 
-            {/* Add New Card Glassmorphic Action Card */}
             {paymentMethods.length > 0 && (
-              <div 
+              <button
+                type="button"
                 onClick={() => setIsAddCardOpen(true)}
-                className="rounded-3xl border-2 border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/20 transition-all p-6 flex flex-col items-center justify-center gap-3 cursor-pointer h-[210px] group text-center"
+                className="rounded-2xl border-2 border-dashed border-slate-300 hover:border-blue-500 hover:bg-blue-50/30 transition-all p-6 flex flex-col items-center justify-center gap-2.5 h-[200px] cursor-pointer group bg-white"
               >
-                <div className="w-12 h-12 rounded-2xl bg-slate-100 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center text-slate-500 transition-colors">
-                  <Plus className="w-6 h-6" />
+                <div className="w-11 h-11 rounded-xl bg-slate-100 group-hover:bg-blue-600 group-hover:text-white text-slate-600 flex items-center justify-center transition-colors">
+                  <Plus className="w-5 h-5" />
                 </div>
-                <div>
-                  <h4 className="text-sm font-black text-slate-900 group-hover:text-blue-600 transition-colors">Add New Card</h4>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Instant 3D Secure card verification</p>
+                <div className="text-center">
+                  <div className="text-xs font-black text-slate-900 group-hover:text-blue-600">
+                    Add New Card
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    3D Secure 2.0 encrypted vault
+                  </div>
                 </div>
-              </div>
+              </button>
             )}
           </div>
 
-          {/* Security & Compliance Banner */}
-          <div className="p-5 rounded-2xl bg-card border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs">
+          <div className="p-4 rounded-2xl bg-white border border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-3">
               <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200">
-                <Shield className="w-5 h-5" />
+                <Shield className="w-4.5 h-4.5" />
               </div>
               <div>
-                <p className="font-black text-slate-900">Bank-Grade 256-Bit SSL Encryption</p>
-                <p className="text-muted-foreground text-[11px] mt-0.5">
-                  All credit card data is protected with hardware-grade tokenization on PCI-DSS Level 1 certified infrastructure.
+                <p className="font-black text-slate-900">PCI-DSS Level 1 Encrypted Vault</p>
+                <p className="text-slate-500 text-[11px]">
+                  All card credentials are hardware-tokenized for secure cross-currency billing.
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-3 text-slate-400 font-bold text-xs uppercase tracking-wider">
-              <span>PCI-DSS Level 1</span>
-              <span>•</span>
-              <span>3D Secure 2.0</span>
-            </div>
+            <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-slate-400">
+              PCI-DSS Level 1 • 3D Secure 2.0
+            </span>
           </div>
         </TabsContent>
 
-        {/* ===================================================================== */}
-        {/* TAB 3: PAYMENTS HISTORY LEDGER */}
-        {/* ===================================================================== */}
-        <TabsContent value="payments" className="space-y-4">
-          {payments.length === 0 ? (
-            <div className="border rounded-2xl bg-card p-12 text-center flex flex-col items-center justify-center">
-              <div className="w-16 h-16 rounded-full bg-slate-100 flex items-center justify-center mb-4 text-slate-400">
-                <CreditCard className="w-8 h-8" />
-              </div>
-              <h3 className="text-base font-black text-slate-900 mb-1">No Past Transactions</h3>
-              <p className="text-xs text-muted-foreground max-w-sm">
-                Your settled ride payments, authorization holds, and transaction receipts will appear here.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border bg-card overflow-hidden shadow-sm">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50/80 border-b text-slate-500 font-bold uppercase tracking-wider text-[10px]">
-                    <tr>
-                      <th className="py-3.5 px-6">Transaction ID</th>
-                      <th className="py-3.5 px-6">Date & Time</th>
-                      <th className="py-3.5 px-6">Settlement Channel</th>
-                      <th className="py-3.5 px-6">Status</th>
-                      <th className="py-3.5 px-6 text-right">Amount</th>
-                      <th className="py-3.5 px-6 text-right">Receipt</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border">
-                    {payments.map((p) => (
-                      <tr key={p.id} className="hover:bg-slate-50/60 transition-colors">
-                        <td className="py-4 px-6 font-mono font-bold text-slate-900">
-                          {p.id.slice(0, 16)}...
-                        </td>
-                        <td className="py-4 px-6 text-slate-600 font-medium">
-                          {new Date(p.created_at).toLocaleDateString()} at {new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </td>
-                        <td className="py-4 px-6">
-                          <span className="flex items-center gap-1.5 font-bold text-slate-700">
-                            <Lock className="w-3 h-3 text-slate-400" /> {(!p.provider || /stripe|paytabs|adyen|checkout/i.test(String(p.provider))) ? "Encrypted Card Vault" : p.provider}
-                          </span>
-                        </td>
-                        <td className="py-4 px-6">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle className="w-3 h-3" /> Succeeded
-                          </span>
-                        </td>
-                        <td className="py-4 px-6 text-right font-black text-sm text-slate-900">
-                          €{Number(p.amount).toFixed(2)}
-                        </td>
-                        <td className="py-4 px-6 text-right">
-                          {p.receipt_url ? (
-                            <a
-                              href={p.receipt_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-blue-600 font-bold hover:underline inline-flex items-center gap-1"
-                            >
-                              Receipt <ExternalLink className="w-3 h-3" />
-                            </a>
-                          ) : (
-                            <span className="text-slate-400 font-medium">Auto-generated</span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </TabsContent>
-
-        {/* ===================================================================== */}
-        {/* TAB 4: CORPORATE TAX & BILLING PROFILE */}
-        {/* ===================================================================== */}
+        {/* =================================================================== */}
+        {/* TAB 4: TAX & BILLING PROFILE (STRICT READ-ONLY PREVIEW BY DEFAULT)  */}
+        {/* =================================================================== */}
         <TabsContent value="tax_profile">
-          <div className="max-w-2xl bg-card border rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
-            <div>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="p-1.5 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
-                  <Building2 className="w-4 h-4" />
-                </span>
-                <h3 className="text-lg font-black text-slate-900 tracking-tight">Corporate Invoicing & Tax Profile</h3>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Set your legal business entity details so every generated invoice accurately reflects your company name and registered Tax / VAT ID.
-              </p>
-            </div>
-
-            {taxProfileSaved && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2 animate-in fade-in duration-200">
-                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Corporate tax profile successfully saved to your account! All invoices reflect these details.</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSaveTaxProfile} className="space-y-4 text-xs">
-              <div>
-                <label className="font-bold uppercase tracking-widest text-slate-700 block mb-1.5">
-                  Legal Entity / Company Name
-                </label>
-                <Input
-                  placeholder="Enter registered legal entity name"
-                  value={taxProfile.companyName}
-                  onChange={(e) => setTaxProfile({ ...taxProfile, companyName: e.target.value })}
-                  className="h-11 rounded-xl text-xs font-medium"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="font-bold uppercase tracking-widest text-slate-700 block mb-1.5">
-                    Tax ID / CIF / VAT Number
-                  </label>
-                  <Input
-                    placeholder="Enter CIF or VAT identification"
-                    value={taxProfile.taxId}
-                    onChange={(e) => setTaxProfile({ ...taxProfile, taxId: e.target.value })}
-                    className="h-11 rounded-xl text-xs font-mono uppercase"
-                  />
+          <div className="rounded-2xl bg-white border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center">
+                  <Building2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <label className="font-bold uppercase tracking-widest text-slate-700 block mb-1.5">
-                    Invoicing Dispatch Email
-                  </label>
-                  <Input
-                    type="email"
-                    placeholder="billing@yourdomain.com"
-                    value={taxProfile.billingEmail}
-                    onChange={(e) => setTaxProfile({ ...taxProfile, billingEmail: e.target.value })}
-                    className="h-11 rounded-xl text-xs"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="font-bold uppercase tracking-widest text-slate-700 block mb-1.5">
-                  Registered Legal Address
-                </label>
-                <Input
-                  placeholder="Street address, building, suite"
-                  value={taxProfile.address}
-                  onChange={(e) => setTaxProfile({ ...taxProfile, address: e.target.value })}
-                  className="h-11 rounded-xl text-xs"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="font-bold uppercase tracking-widest text-slate-700 block mb-1.5">
-                    City & Postal Code
-                  </label>
-                  <Input
-                    placeholder="City and postal code"
-                    value={taxProfile.city}
-                    onChange={(e) => setTaxProfile({ ...taxProfile, city: e.target.value })}
-                    className="h-11 rounded-xl text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="font-bold uppercase tracking-widest text-slate-700 block mb-1.5">
-                    Country
-                  </label>
-                  <Input
-                    placeholder="Country"
-                    value={taxProfile.country}
-                    onChange={(e) => setTaxProfile({ ...taxProfile, country: e.target.value })}
-                    className="h-11 rounded-xl text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 flex justify-end">
-                <Button
-                  type="submit"
-                  disabled={isSavingTaxProfile}
-                  className="h-11 px-6 rounded-xl font-black bg-blue-600 hover:bg-blue-700 text-white gap-2 shadow-sm cursor-pointer"
-                >
-                  {isSavingTaxProfile ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" /> Saving...
-                    </>
-                  ) : (
-                    <>
-                      <Check className="w-4 h-4" /> Save Billing Profile
-                    </>
-                  )}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </TabsContent>
-
-      </Tabs>
-
-      {/* ======================================================================= */}
-      {/* INVOICE DETAILS MODAL (Real Booking Data Only) */}
-      {/* ======================================================================= */}
-      {selectedInvoice && (
-        <Dialog open={!!selectedInvoice} onOpenChange={(open) => !open && setSelectedInvoice(null)}>
-          <DialogContent className="sm:max-w-xl rounded-3xl p-6 sm:p-8">
-            <DialogHeader className="pb-4 border-b">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="font-mono text-xs font-black text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                      {selectedInvoice.invoice_number}
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-black text-slate-900">
+                      Tax & Commercial Invoicing Profile
+                    </h3>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {taxProfile.taxId ? "VAT Registered" : `${accountType} Account`}
                     </span>
-                    <span className="text-xs font-bold text-slate-500">Trip Settlement</span>
                   </div>
-                  <DialogTitle className="text-lg font-black text-slate-900">
-                    Invoice Breakdown
-                  </DialogTitle>
-                </div>
-                <div className="text-right">
-                  <span className="text-xl font-black text-slate-900 block leading-none">
-                    €{Number(selectedInvoice.total_amount).toFixed(2)}
-                  </span>
-                  <span className="text-[10px] text-slate-400 font-bold uppercase">{selectedInvoice.currency || "EUR"} Total</span>
-                </div>
-              </div>
-            </DialogHeader>
-
-            <div className="space-y-4 py-3 text-xs">
-              {/* Route snippet */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border space-y-1.5">
-                <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">Itinerary</span>
-                <p className="font-bold text-slate-800">{selectedInvoice.notes || "Executive Transfer"}</p>
-                <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                  <Car className="w-3.5 h-3.5 text-blue-600" />
-                  <span>{selectedInvoice.vehicle_type || "Executive Fleet Class"}</span>
-                  <span className="text-slate-300">•</span>
-                  <span>Ref: {selectedInvoice.booking_id}</span>
+                  <p className="text-[11px] text-slate-500">
+                    Appears automatically on all downloadable PDF tax invoices and statements.
+                  </p>
                 </div>
               </div>
 
-              {/* Genuine Itemized Summary (No fake percentage split) */}
-              <div className="space-y-2">
-                <div className="flex justify-between text-slate-600 py-1">
-                  <span>Transfer Fare (Net Amount)</span>
-                  <span className="font-bold">€{(Number(selectedInvoice.total_amount) / 1.10).toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between text-slate-600 py-1">
-                  <span>VAT / IVA (10% Passenger Transport Tax)</span>
-                  <span className="font-bold">€{(Number(selectedInvoice.total_amount) - Number(selectedInvoice.total_amount) / 1.10).toFixed(2)}</span>
-                </div>
-                <div className="flex justify-between font-black text-slate-900 border-t pt-2 text-sm">
-                  <span>Total Amount</span>
-                  <span>€{Number(selectedInvoice.total_amount).toFixed(2)}</span>
-                </div>
-              </div>
+              {!isEditingTaxProfile ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setTaxDraft(taxProfile)
+                    setIsEditingTaxProfile(true)
+                  }}
+                  className="h-9 px-3.5 rounded-xl text-xs font-bold border-slate-200 gap-1.5 cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Enter Edit Mode
+                </Button>
+              ) : (
+                <span className="px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200">
+                  Editing Billing Details
+                </span>
+              )}
             </div>
 
-            <DialogFooter className="pt-4 border-t flex items-center justify-between sm:justify-between w-full">
-              <Button
-                variant="ghost"
-                onClick={() => setSelectedInvoice(null)}
-                className="rounded-xl text-xs font-bold cursor-pointer"
-              >
-                Close
-              </Button>
-              <div className="flex items-center gap-2">
-                <Button
-                  onClick={() => handleDownloadInvoice(selectedInvoice)}
-                  variant="outline"
-                  className="rounded-xl text-xs font-bold gap-1.5 shadow-sm cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> Download PDF
-                </Button>
-                
-                {/* Pay button in details modal if client is allowed to pay later and invoice is open */}
-                {clientPaymentConfig.canPayLater && (selectedInvoice.status === "open" || selectedInvoice.status === "overdue") && (
-                  <Button
-                    onClick={() => {
-                      const inv = selectedInvoice
-                      setSelectedInvoice(null)
-                      setPayingInvoice(inv)
-                    }}
-                    className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black gap-1.5 shadow-sm cursor-pointer"
+            {!isEditingTaxProfile ? (
+              /* Strict Read-Only Preview Mode (Clean Value Chips, Zero Disabled Inputs) */
+              <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {[
+                  {
+                    label: "Legal / Billing Entity Name",
+                    value: taxProfile.companyName || accountHolderName,
+                  },
+                  {
+                    label: "VAT / Tax Registration ID",
+                    value: taxProfile.taxId || "Not specified (Standard Receipt)",
+                  },
+                  {
+                    label: "Billing Invoice Email",
+                    value: taxProfile.billingEmail || "—",
+                  },
+                  {
+                    label: "Registered Street Address",
+                    value: taxProfile.address || "Not specified",
+                  },
+                  {
+                    label: "City & Postal Code",
+                    value:
+                      [taxProfile.city, taxProfile.postalCode].filter(Boolean).join(" • ") ||
+                      "Not specified",
+                  },
+                  {
+                    label: "Country & Billing Currency",
+                    value: `${taxProfile.country || "AE"} • ${displayCurrency}`,
+                  },
+                ].map((field, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl bg-slate-50/80 border border-slate-200/80 p-4 space-y-1"
                   >
-                    <CreditCard className="w-3.5 h-3.5" /> Settle Invoice Now
-                  </Button>
-                )}
-              </div>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
-
-      {/* ======================================================================= */}
-      {/* PAY NOW DIALOG (Only for Pay-Later Authorized Clients) */}
-      {/* ======================================================================= */}
-      {payingInvoice && (
-        <Dialog open={!!payingInvoice} onOpenChange={(open) => !open && setPayingInvoice(null)}>
-          <DialogContent className="sm:max-w-md rounded-3xl p-6 sm:p-8">
-            <DialogHeader>
-              <div className="flex items-center gap-2 mb-1">
-                <span className="p-1.5 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
-                  <Receipt className="w-4 h-4" />
-                </span>
-                <span className="text-xs font-black uppercase tracking-widest text-blue-600">Invoice Settlement</span>
-              </div>
-              <DialogTitle className="text-lg font-black text-slate-900">
-                Pay Outstanding Invoice
-              </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Settle invoice {payingInvoice.invoice_number} for booking {payingInvoice.booking_id}.
-              </DialogDescription>
-            </DialogHeader>
-
-            {paymentSuccessMsg ? (
-              <div className="py-6 flex flex-col items-center justify-center text-center space-y-2">
-                <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center">
-                  <Check className="w-6 h-6" />
-                </div>
-                <h4 className="text-sm font-black text-slate-900">Payment Succeeded!</h4>
-                <p className="text-xs text-muted-foreground">{paymentSuccessMsg}</p>
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                      {field.label}
+                    </span>
+                    <span className="text-xs font-bold text-slate-900 block break-words">
+                      {field.value}
+                    </span>
+                  </div>
+                ))}
               </div>
             ) : (
-              <div className="space-y-5 py-2">
-                {/* Amount Due Card */}
-                <div className="p-4 rounded-2xl bg-slate-50 border flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Amount Due</span>
-                    <span className="text-2xl font-black text-slate-900">€{Number(payingInvoice.total_amount).toFixed(2)}</span>
+              <form onSubmit={handleSaveTaxProfile} className="p-6 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-700">
+                      Legal Company or Full Name
+                    </label>
+                    <Input
+                      value={taxDraft.companyName}
+                      onChange={(e) =>
+                        setTaxDraft((p) => ({ ...p, companyName: e.target.value }))
+                      }
+                      placeholder="e.g. Acme Holdings LLC or Sofia Lahlou"
+                      className="h-10 rounded-xl text-xs"
+                    />
                   </div>
-                  <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200 text-[10px] font-bold">
-                    Pending Settlement
-                  </Badge>
-                </div>
-
-                {/* Selected Payment Method */}
-                <div>
-                  <label className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block mb-2">
-                    Payment Method
-                  </label>
-                  {metrics.defaultCard ? (
-                    <div className="p-3.5 rounded-2xl border bg-card flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 rounded-xl bg-slate-100 text-slate-700">
-                          <CreditCard className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <p className="text-xs font-black text-slate-900 uppercase">
-                            {metrics.defaultCard.brand || metrics.defaultCard.type} •••• {metrics.defaultCard.last4}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground">Default card on file</p>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Ready
-                      </span>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-700">
+                      Tax / VAT Registration Number (TRN)
+                    </label>
+                    <Input
+                      value={taxDraft.taxId}
+                      onChange={(e) => setTaxDraft((p) => ({ ...p, taxId: e.target.value }))}
+                      placeholder="e.g. 100293847500003"
+                      className="h-10 rounded-xl text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-700">
+                      Billing & Finance Email
+                    </label>
+                    <Input
+                      type="email"
+                      value={taxDraft.billingEmail}
+                      onChange={(e) =>
+                        setTaxDraft((p) => ({ ...p, billingEmail: e.target.value }))
+                      }
+                      placeholder="finance@company.com"
+                      className="h-10 rounded-xl text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-700">Street Address</label>
+                    <Input
+                      value={taxDraft.address}
+                      onChange={(e) => setTaxDraft((p) => ({ ...p, address: e.target.value }))}
+                      placeholder="Tower, Street, Business District"
+                      className="h-10 rounded-xl text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-bold text-slate-700">City</label>
+                    <Input
+                      value={taxDraft.city}
+                      onChange={(e) => setTaxDraft((p) => ({ ...p, city: e.target.value }))}
+                      placeholder="Abu Dhabi / Dubai"
+                      className="h-10 rounded-xl text-xs"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-700">Postal Code</label>
+                      <Input
+                        value={taxDraft.postalCode}
+                        onChange={(e) =>
+                          setTaxDraft((p) => ({ ...p, postalCode: e.target.value }))
+                        }
+                        placeholder="00000"
+                        className="h-10 rounded-xl text-xs"
+                      />
                     </div>
-                  ) : (
-                    <div className="p-3.5 rounded-2xl border-2 border-dashed text-center">
-                      <p className="text-xs font-bold text-slate-700 mb-1">No payment card on file</p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setPayingInvoice(null)
-                          setIsAddCardOpen(true)
-                        }}
-                        className="rounded-xl text-xs font-bold"
-                      >
-                        + Add a Card
-                      </Button>
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-700">Country</label>
+                      <Input
+                        value={taxDraft.country}
+                        onChange={(e) => setTaxDraft((p) => ({ ...p, country: e.target.value }))}
+                        placeholder="AE"
+                        className="h-10 rounded-xl text-xs"
+                      />
                     </div>
-                  )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2 p-3 bg-blue-50/60 border border-blue-100 rounded-xl text-[11px] text-blue-800 font-medium">
-                  <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>Authorized through Super Admin Post-Service Payment Terms.</span>
-                </div>
-
-                <DialogFooter className="pt-2">
+                <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                   <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setPayingInvoice(null)}
-                    disabled={isProcessingPayment}
-                    className="rounded-xl text-xs font-bold h-11 px-5 cursor-pointer"
+                    onClick={() => {
+                      setTaxDraft(taxProfile)
+                      setIsEditingTaxProfile(false)
+                    }}
+                    disabled={savingTax}
+                    className="h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
                   >
+                    <X className="w-3.5 h-3.5 mr-1" />
                     Cancel
                   </Button>
                   <Button
-                    onClick={handleExecutePayment}
-                    disabled={isProcessingPayment || !metrics.defaultCard}
-                    className="bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black h-11 px-6 gap-2 shadow-sm cursor-pointer disabled:opacity-50"
+                    type="submit"
+                    disabled={savingTax}
+                    className="h-9 px-5 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white gap-1.5 cursor-pointer"
                   >
-                    {isProcessingPayment ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" /> Processing...
-                      </>
+                    {savingTax ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <>
-                        <Check className="w-4 h-4" /> Confirm & Settle €{Number(payingInvoice.total_amount).toFixed(2)}
-                      </>
+                      <Check className="w-3.5 h-3.5" />
                     )}
+                    Save Tax Profile
                   </Button>
-                </DialogFooter>
-              </div>
+                </div>
+              </form>
             )}
-          </DialogContent>
-        </Dialog>
-      )}
+          </div>
+        </TabsContent>
+      </Tabs>
 
-      {/* ======================================================================= */}
-      {/* STRIPE ADD PAYMENT METHOD DIALOG */}
-      {/* ======================================================================= */}
+      {/* ===================================================================== */}
+      {/* MODAL 1: ADD PAYMENT METHOD                                           */}
+      {/* ===================================================================== */}
       <Dialog open={isAddCardOpen} onOpenChange={setIsAddCardOpen}>
-        <DialogContent className="sm:max-w-md rounded-3xl p-6 sm:p-8">
+        <DialogContent className="sm:max-w-md rounded-2xl">
           <DialogHeader>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="p-1.5 rounded-lg bg-blue-50 text-blue-600 border border-blue-200">
-                <CreditCard className="w-4 h-4" />
-              </span>
-              <span className="text-xs font-black uppercase tracking-widest text-blue-600">Encrypted Card Storage</span>
-            </div>
-            <DialogTitle className="text-lg font-black text-slate-900">Add Payment Method</DialogTitle>
-            <DialogDescription className="text-xs text-muted-foreground">
-              Save your card securely for seamless chauffeur bookings and automatic trip settlements.
+            <DialogTitle className="text-base font-black text-slate-900">
+              Add Payment Card
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Securely vault a credit or debit card for bookings and invoice settlements.
             </DialogDescription>
           </DialogHeader>
           <Elements stripe={stripePromise}>
-            <AddPaymentMethodForm 
-              onSuccess={handleAddPaymentMethod} 
-              onCancel={() => setIsAddCardOpen(false)} 
+            <AddPaymentMethodForm
+              onSuccess={() => {
+                setIsAddCardOpen(false)
+                fetchBillingSummary({ silent: true })
+                showToast("Payment card verified and saved.")
+              }}
+              onCancel={() => setIsAddCardOpen(false)}
             />
           </Elements>
         </DialogContent>
       </Dialog>
 
+      {/* ===================================================================== */}
+      {/* MODAL 2: ITEMIZED BOOKING INVOICE BREAKDOWN                           */}
+      {/* ===================================================================== */}
+      <Dialog
+        open={Boolean(selectedInvoice)}
+        onOpenChange={(open) => {
+          if (!open) setSelectedInvoiceId(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-xl rounded-2xl p-0 overflow-hidden">
+          {selectedInvoice && (
+            <>
+              <div className="bg-slate-950 text-white px-6 py-5 flex items-start justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-mono font-extrabold text-blue-300">
+                      {selectedInvoice.invoiceNumber}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${
+                        INVOICE_STATUS_META[selectedInvoice.invoiceStatus]?.pillClass || ""
+                      }`}
+                    >
+                      {INVOICE_STATUS_META[selectedInvoice.invoiceStatus]?.label}
+                    </span>
+                  </div>
+                  <DialogTitle className="text-lg font-black text-white">
+                    {selectedInvoice.eventTitle}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-300">
+                    Booking #{selectedInvoice.bookingRef} • {selectedInvoice.passengers} Passengers •{" "}
+                    Trip {formatShortDate(selectedInvoice.tripDateIso)}
+                  </DialogDescription>
+                </div>
+              </div>
+
+              <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
+                {/* 4-Box Financial Status Strip (Due / Paid / Remaining / Status) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                      Due (Cost)
+                    </span>
+                    <span className="text-sm font-black text-slate-900 mt-1 block">
+                      {formatCurrencyAmount(displayCurrency, selectedInvoice.dueAmount)}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">
+                      Paid
+                    </span>
+                    <span className="text-sm font-black text-emerald-700 mt-1 block">
+                      {formatCurrencyAmount(displayCurrency, selectedInvoice.paidAmount)}
+                    </span>
+                  </div>
+                  <div
+                    className={`rounded-xl border p-3 ${
+                      selectedInvoice.remainingAmount > 0.01
+                        ? "bg-amber-50 border-amber-200"
+                        : "bg-slate-50 border-slate-200"
+                    }`}
+                  >
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                      Remaining
+                    </span>
+                    <span
+                      className={`text-sm font-black mt-1 block ${
+                        selectedInvoice.remainingAmount > 0.01 ? "text-amber-700" : "text-slate-800"
+                      }`}
+                    >
+                      {formatCurrencyAmount(displayCurrency, selectedInvoice.remainingAmount)}
+                    </span>
+                  </div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 p-3">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                      Status
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-extrabold border mt-1 ${
+                        INVOICE_STATUS_META[selectedInvoice.invoiceStatus]?.pillClass || ""
+                      }`}
+                    >
+                      {INVOICE_STATUS_META[selectedInvoice.invoiceStatus]?.label}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Route Summary */}
+                <div className="rounded-xl bg-slate-50/80 border border-slate-200/80 p-3.5 space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                      Booked Itinerary
+                    </span>
+                    <Link
+                      href={`/trips/${selectedInvoice.bookingId}`}
+                      className="text-[11px] font-bold text-blue-600 hover:underline inline-flex items-center gap-1"
+                    >
+                      Open Trip Profile <ExternalLink className="w-3 h-3" />
+                    </Link>
+                  </div>
+                  <div className="font-bold text-slate-900">{selectedInvoice.routeSummary}</div>
+                  <div className="text-[11px] text-slate-500">
+                    Payment Method: <strong className="text-slate-700">{selectedInvoice.paymentMethodLabel}</strong>{" "}
+                    • Issued {formatShortDate(selectedInvoice.issuedAtIso)}
+                  </div>
+                  {selectedInvoice.policyNote && (
+                    <div className="text-[11px] font-semibold text-rose-700 pt-1">
+                      {selectedInvoice.policyNote}
+                    </div>
+                  )}
+                </div>
+
+                {/* Itemized Charges Breakdown */}
+                <div className="rounded-xl border border-slate-200 overflow-hidden">
+                  <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-[10.5px] font-extrabold uppercase tracking-wider text-slate-500 flex justify-between">
+                    <span>Itemized Event Charges</span>
+                    <span>Amount ({displayCurrency})</span>
+                  </div>
+                  <div className="p-4 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-slate-700">
+                        Vehicle Charter ({selectedInvoice.vehicleSummary})
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        {formatCurrencyAmount(
+                          displayCurrency,
+                          selectedInvoice.convertedBreakdown.vehicleCharterCost
+                        )}
+                      </span>
+                    </div>
+
+                    {selectedInvoice.convertedBreakdown.intermediateStopCost > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-700">
+                          Intermediate Waypoint Stops ({selectedInvoice.stopsCount})
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {formatCurrencyAmount(
+                            displayCurrency,
+                            selectedInvoice.convertedBreakdown.intermediateStopCost
+                          )}
+                        </span>
+                      </div>
+                    )}
+
+                    {selectedInvoice.convertedBreakdown.passengerAdjustmentCost > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-700">
+                          Additional Passenger Capacity Adjustment
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {formatCurrencyAmount(
+                            displayCurrency,
+                            selectedInvoice.convertedBreakdown.passengerAdjustmentCost
+                          )}
+                        </span>
+                      </div>
+                    )}
+
+                    {selectedInvoice.convertedBreakdown.additionalServices.map((srv, idx) => (
+                      <div key={idx} className="flex items-center justify-between">
+                        <span className="font-semibold text-slate-700">
+                          {srv.label} {srv.quantity > 1 ? `(${srv.quantity}×)` : ""}
+                        </span>
+                        <span className="font-bold text-slate-900">
+                          {formatCurrencyAmount(displayCurrency, srv.grossAmount)}
+                        </span>
+                      </div>
+                    ))}
+
+                    <div className="border-t border-slate-100 pt-2.5 flex items-center justify-between text-slate-500">
+                      <span>Net Subtotal (Excl. Tax)</span>
+                      <span className="font-semibold text-slate-700">
+                        {formatCurrencyAmount(
+                          displayCurrency,
+                          selectedInvoice.convertedBreakdown.netSubtotal
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between text-slate-500">
+                      <span>{selectedInvoice.convertedBreakdown.taxLabel}</span>
+                      <span className="font-semibold text-slate-700">
+                        {formatCurrencyAmount(
+                          displayCurrency,
+                          selectedInvoice.convertedBreakdown.taxAmount
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="border-t border-slate-200 pt-2.5 flex items-center justify-between text-sm font-black text-slate-900">
+                      <span>Total Booking Cost (Due)</span>
+                      <span>{formatCurrencyAmount(displayCurrency, selectedInvoice.dueAmount)}</span>
+                    </div>
+
+                    {selectedInvoice.nativeCurrency !== displayCurrency && (
+                      <div className="text-[10.5px] text-slate-400 text-right">
+                        Converted from original booking currency (
+                        {formatCurrencyAmount(
+                          selectedInvoice.nativeCurrency,
+                          selectedInvoice.nativeDueAmount
+                        )}
+                        )
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setSelectedInvoiceId(null)}
+                  className="h-9 px-4 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Close
+                </Button>
+                <div className="flex items-center gap-2">
+                  {selectedInvoice.remainingAmount > 0.01 &&
+                    !["cancelled", "refunded", "credited"].includes(
+                      selectedInvoice.invoiceStatus
+                    ) && (
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          const target = selectedInvoice
+                          setSelectedInvoiceId(null)
+                          openPayInvoiceModal(target)
+                        }}
+                        className="h-9 px-4 rounded-xl text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                      >
+                        Pay {formatCurrencyAmount(displayCurrency, selectedInvoice.remainingAmount)}
+                      </Button>
+                    )}
+                  <Button
+                    type="button"
+                    onClick={() => handleDownloadInvoicePdf(selectedInvoice)}
+                    className="h-9 px-4 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download PDF Invoice
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ===================================================================== */}
+      {/* MODAL 3: SETTLE REMAINING INVOICE BALANCE                             */}
+      {/* ===================================================================== */}
+      <Dialog
+        open={Boolean(payModalInvoice)}
+        onOpenChange={(open) => {
+          if (!open) setPayModalInvoiceId(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md rounded-2xl">
+          {payModalInvoice && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-base font-black text-slate-900">
+                  Settle Invoice {payModalInvoice.invoiceNumber}
+                </DialogTitle>
+                <DialogDescription className="text-xs text-slate-500">
+                  Booking #{payModalInvoice.bookingRef} • {payModalInvoice.eventTitle}
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 block">
+                    Remaining Balance Due
+                  </span>
+                  <span className="text-lg font-black text-slate-900">
+                    {formatCurrencyAmount(displayCurrency, payModalInvoice.remainingAmount)}
+                  </span>
+                </div>
+                <div className="text-right text-[11px] text-slate-500">
+                  <div>
+                    Total Cost: {formatCurrencyAmount(displayCurrency, payModalInvoice.dueAmount)}
+                  </div>
+                  <div className="text-emerald-700 font-semibold">
+                    Already Paid: {formatCurrencyAmount(displayCurrency, payModalInvoice.paidAmount)}
+                  </div>
+                </div>
+              </div>
+
+              {paymentMethods.length > 0 && (
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPayCardMode("saved")}
+                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                      payCardMode === "saved"
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200"
+                    }`}
+                  >
+                    Saved Card
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPayCardMode("new")}
+                    className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold border cursor-pointer ${
+                      payCardMode === "new"
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-white text-slate-600 border-slate-200"
+                    }`}
+                  >
+                    New Card
+                  </button>
+                </div>
+              )}
+
+              {payCardMode === "saved" && paymentMethods.length > 0 ? (
+                <div className="space-y-4">
+                  <div className="space-y-2">
+                    {paymentMethods.map((pm) => (
+                      <label
+                        key={pm.id}
+                        onClick={() => setSelectedCardIdForPay(pm.id)}
+                        className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                          selectedCardIdForPay === pm.id
+                            ? "border-blue-600 bg-blue-50/40"
+                            : "border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <CreditCard className="w-4 h-4 text-slate-600" />
+                          <span className="text-xs font-extrabold uppercase text-slate-900">
+                            {pm.brand} •••• {pm.last4}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          Exp {pm.exp || pm.expiry || "12/28"}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+
+                  <DialogFooter className="gap-2 sm:gap-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setPayModalInvoiceId(null)}
+                      disabled={payingInvoice}
+                      className="rounded-xl text-xs font-semibold h-10 cursor-pointer"
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      type="button"
+                      onClick={handleSettleWithSavedCard}
+                      disabled={payingInvoice}
+                      className="rounded-xl text-xs font-bold h-10 px-5 bg-emerald-600 hover:bg-emerald-700 text-white gap-2 cursor-pointer"
+                    >
+                      {payingInvoice ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Lock className="w-3.5 h-3.5" />
+                      )}
+                      Pay {formatCurrencyAmount(displayCurrency, payModalInvoice.remainingAmount)}
+                    </Button>
+                  </DialogFooter>
+                </div>
+              ) : (
+                <Elements stripe={stripePromise}>
+                  <InlineNewCardPayForm
+                    invoice={payModalInvoice}
+                    formattedRemaining={formatCurrencyAmount(
+                      displayCurrency,
+                      payModalInvoice.remainingAmount
+                    )}
+                    onSuccess={async () => {
+                      const invNum = payModalInvoice.invoiceNumber
+                      setPayModalInvoiceId(null)
+                      await fetchBillingSummary({ silent: true })
+                      showToast(`Invoice ${invNum} settled.`)
+                    }}
+                    onCancel={() => setPayModalInvoiceId(null)}
+                  />
+                </Elements>
+              )}
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
