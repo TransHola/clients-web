@@ -339,7 +339,7 @@ export function ClientHeader() {
                 </span>
               </div>
               <span className="text-[8px] font-bold text-muted-foreground leading-tight uppercase tracking-[0.14em] mt-1 -ml-2">
-                ONE CLICK TO YOUR ACTIVITY
+                ONE CLICK TO YOUR JOURNEY
               </span>
             </div>
           </Link>
