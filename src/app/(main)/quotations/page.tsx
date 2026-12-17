@@ -31,6 +31,7 @@ export default function QuotationsPage() {
   const [showEditWarning, setShowEditWarning] = React.useState(false)
   const [isCheckingOut, setIsCheckingOut] = React.useState(false)
   const [previewDayIdx, setPreviewDayIdx] = React.useState(0)
+  const autoOpenedDeepLinkRef = React.useRef<string | null>(null)
 
   // Reset day index when reviewing a brand new quotation draft
   React.useEffect(() => {
@@ -39,8 +40,17 @@ export default function QuotationsPage() {
 
   const loadQuotes = React.useCallback(async () => {
       try {
+        const urlParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+        const deepQuoteRef = (urlParams?.get('quote_ref') || urlParams?.get('quoteRef') || '').trim().toUpperCase()
+        const deepQuoteId = (urlParams?.get('quote_id') || urlParams?.get('quote') || '').trim()
         const savedRefsStr = typeof window !== 'undefined' ? localStorage.getItem('transhola_recent_quote_refs') : null
         const savedRefs: string[] = savedRefsStr ? JSON.parse(savedRefsStr) : []
+        if (deepQuoteRef && !savedRefs.includes(deepQuoteRef)) {
+          savedRefs.unshift(deepQuoteRef)
+          try {
+            localStorage.setItem('transhola_recent_quote_refs', JSON.stringify(savedRefs.slice(0, 30)))
+          } catch {}
+        }
         const refsQuery = savedRefs.length > 0 ? `&refs=${encodeURIComponent(savedRefs.join(','))}` : ''
 
         const supabase = createClient()
@@ -74,7 +84,42 @@ export default function QuotationsPage() {
           cache: 'no-store',
         })
         const json = await res.json().catch(() => ({ records: [] }))
-        const data: any[] = Array.isArray(json.records) ? json.records : []
+        const data: any[] = Array.isArray(json.records) ? [...json.records] : []
+
+        // If deep-linked from a Quotation Email (?quote_id=... or ?quote_ref=...) and not yet in the list, fetch it directly!
+        const targetLookup = deepQuoteId || deepQuoteRef
+        if (
+          targetLookup &&
+          !data.some(
+            (r) =>
+              String(r?.id || '') === deepQuoteId ||
+              String(r?.booking_ref || r?.booking_details?.ref || '').toUpperCase() === deepQuoteRef
+          )
+        ) {
+          try {
+            const singleRes = await fetch(
+              `/api/client-records?id=${encodeURIComponent(targetLookup)}${refsQuery}`,
+              { credentials: 'include', headers, cache: 'no-store' }
+            )
+            if (singleRes.ok) {
+              const singleJson = await singleRes.json().catch(() => null)
+              if (singleJson?.found && singleJson?.record) {
+                const st = String(singleJson.record.status || '').toLowerCase()
+                const rRef = String(singleJson.record.booking_ref || '').toUpperCase()
+                const isAlreadyConfirmedBooking =
+                  st !== 'quotation' &&
+                  !rRef.startsWith('QTE-') &&
+                  !rRef.startsWith('TH-Q-') &&
+                  !rRef.startsWith('Q-')
+                if (isAlreadyConfirmedBooking && singleJson.record.id) {
+                  router.replace(`/trips/${encodeURIComponent(singleJson.record.id)}`)
+                  return
+                }
+                data.unshift(singleJson.record)
+              }
+            }
+          } catch {}
+        }
 
         const mapped = data.map((row) => {
           const details = row.booking_details || row.quotation_details || {}
@@ -147,6 +192,36 @@ export default function QuotationsPage() {
         })
         
         setQuotes(mapped)
+
+        // Automatically open & trigger checkout when arriving from "Open in Account & Book" email CTA
+        if (typeof window !== 'undefined') {
+          const sp = new URLSearchParams(window.location.search)
+          const qRef = (sp.get('quote_ref') || sp.get('quoteRef') || '').trim().toUpperCase()
+          const qId = (sp.get('quote_id') || sp.get('quote') || '').trim()
+          const wantBook = (sp.get('action') || '').toLowerCase() === 'book'
+          const deepKey = qId || qRef
+          if (deepKey && autoOpenedDeepLinkRef.current !== deepKey && mapped.length > 0) {
+            const matched = mapped.find(
+              (item) =>
+                (qId && String(item.db_id) === qId) ||
+                (qRef && String(item.id || '').toUpperCase() === qRef) ||
+                (qRef &&
+                  qRef.startsWith('TH-Q-') &&
+                  String(item.id || '').toUpperCase().endsWith(qRef.replace(/^TH-Q-/, '')))
+            )
+            if (matched) {
+              autoOpenedDeepLinkRef.current = deepKey
+              setSelectedQuote(null)
+              setViewingTimeline(matched)
+              if (wantBook && matched.status !== 'expired' && matched.rawDetails?.option) {
+                setIsCheckingOut(true)
+              } else if (!matched.rawDetails?.option) {
+                setSelectedQuote(matched)
+                setViewingTimeline(null)
+              }
+            }
+          }
+        }
       } catch (err) {
         console.error("Failed to fetch quotes:", err)
       } finally {

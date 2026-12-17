@@ -415,11 +415,17 @@ export function BookingPanel({
     }
   }, [dropoffPinMoved])
 
-  // Quote Hydration on Mount (via Deep Linking ?quote=<uuid>)
+  // Quote Hydration on Mount (via Deep Linking ?quote=<uuid>, ?quote_id=<uuid>, ?quote_ref=<ref>, or ?quoteRef=<ref>)
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     const urlParams = new URLSearchParams(window.location.search);
-    const quoteId = urlParams.get("quote");
+    const quoteId = (
+      urlParams.get("quote") ||
+      urlParams.get("quote_id") ||
+      urlParams.get("quote_ref") ||
+      urlParams.get("quoteRef") ||
+      ""
+    ).trim();
     if (!quoteId) return;
 
     const to24HourClock = (raw?: string): string => {

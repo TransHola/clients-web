@@ -1756,6 +1756,8 @@ export async function POST(
           clientAction: "booking",
           isAccountLoggedIn: true,
           accountUserId: resolved.user.id,
+          manageBookingUrl: `https://client.transhola.com/reservations/trips/${encodeURIComponent(booking.id)}?ref=${encodeURIComponent(bookingRef)}`,
+          clientPortalUrl: `https://client.transhola.com/reservations/trips/${encodeURIComponent(booking.id)}?ref=${encodeURIComponent(bookingRef)}`,
           countryCode,
           tripType: formatTripTypeLabel(newTripType),
           passengers: newPassengers,
@@ -1790,8 +1792,6 @@ export async function POST(
           customerName: actorName,
           passengerName: actorName,
           passengerEmail: clientEmail,
-          manageBookingUrl: `https://client.transhola.com/trips/${encodeURIComponent(booking.id)}?ref=${encodeURIComponent(bookingRef)}`,
-          clientPortalUrl: `https://client.transhola.com/trips/${encodeURIComponent(booking.id)}?ref=${encodeURIComponent(bookingRef)}`,
         }),
       })
         .catch(() => {})

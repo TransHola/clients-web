@@ -104,6 +104,7 @@ function dispatchAirlineQuotationEmailClient(params: {
   email?: string;
   clientName?: string;
   quoteRef?: string;
+  quoteDbId?: string;
   isAccountLoggedIn?: boolean;
   accountUserId?: string;
   option: any;
@@ -140,6 +141,8 @@ function dispatchAirlineQuotationEmailClient(params: {
       name: params.clientName || targetEmail.split('@')[0],
       customerName: params.clientName || targetEmail.split('@')[0],
       quoteRef: resolvedRef,
+      quoteDbId: params.quoteDbId,
+      sourcePortal: 'clients-web',
       clientAction,
       isAccountLoggedIn: isAuthAccount,
       accountUserId: params.accountUserId,
@@ -264,7 +267,7 @@ function dispatchAirlineBookingEmailClient(params: {
 
   const originBase = typeof window !== 'undefined' ? window.location.origin : 'https://client.transhola.com';
   const directTripTarget = encodeURIComponent(params.bookingId || refClean);
-  const directTripUrl = `${originBase}/trips/${directTripTarget}?ref=${encodeURIComponent(refClean)}`;
+  const directTripUrl = `${originBase}/reservations/trips/${directTripTarget}?ref=${encodeURIComponent(refClean)}`;
 
   fetch(`${SUPERADMIN_EMAIL_BASE_URL}/api/booking-email`, {
     method: 'POST',
@@ -1432,6 +1435,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
 
       const resData = await res.json().catch(() => null);
       const quoteRef = resData?.data?.ref || resData?.data?.booking_ref;
+      const quoteDbId = resData?.data?.id || effectiveBookingDetails?.quotation_db_id;
       if (quoteRef && typeof window !== 'undefined') {
         try {
           const prevStr = localStorage.getItem('transhola_recent_quote_refs');
@@ -1449,6 +1453,7 @@ export function QuotationPanel({ onBack, onSelect, onSelectionChange, onAmenitie
         email: authUser?.email || (isThirdParty ? thirdPartyInfo?.email : undefined),
         clientName: authUser?.user_metadata?.full_name || authUser?.email?.split('@')[0],
         quoteRef,
+        quoteDbId,
         isAccountLoggedIn: Boolean(authUser?.id && (authUser as any)?.provider !== 'quick' && !(authUser as any)?.isGuestQuickEmail),
         accountUserId: authUser?.id,
         option: effectiveSelected,

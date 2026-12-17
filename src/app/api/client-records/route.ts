@@ -74,19 +74,47 @@ export async function GET(request: NextRequest) {
 
   const adminClient = createAdminClient()
 
-  // Single-UUID or Single-PNR booking/quotation hydration (e.g. /booking-success/[id] or ?quote=<uuid>)
+  // Single-UUID or Single-PNR booking/quotation hydration (e.g. /booking-success/[id] or ?quote=<uuid> or ?quote_ref=QTE-...)
   if (singleId) {
     const isUuid = /^[0-9a-f-]{36}$/i.test(singleId)
     const cleanRef = singleId.trim().toUpperCase()
-    let queryBuilder = (adminClient as any)
-      .from('bookings')
-      .select('*, operator:assigned_operator_id(company_name, phone_number)')
+    let data: any = null
+    let error: any = null
 
-    queryBuilder = isUuid
-      ? queryBuilder.eq('id', singleId)
-      : queryBuilder.eq('booking_ref', cleanRef)
+    if (isUuid) {
+      const res = await (adminClient as any)
+        .from('bookings')
+        .select('*, operator:assigned_operator_id(company_name, phone_number)')
+        .eq('id', singleId)
+        .limit(1)
+        .maybeSingle()
+      data = res.data
+      error = res.error
+    } else {
+      const resPrimary = await (adminClient as any)
+        .from('bookings')
+        .select('*, operator:assigned_operator_id(company_name, phone_number)')
+        .ilike('booking_ref', cleanRef)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      data = resPrimary.data
+      error = resPrimary.error
 
-    const { data, error } = await queryBuilder.maybeSingle()
+      if (!data) {
+        const resAlt = await (adminClient as any)
+          .from('bookings')
+          .select('*, operator:assigned_operator_id(company_name, phone_number)')
+          .or(`booking_details->>ref.ilike.${cleanRef},booking_details->>quotation_ref.ilike.${cleanRef}`)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (resAlt.data) {
+          data = resAlt.data
+          error = null
+        }
+      }
+    }
 
     if (error || !data) {
       return NextResponse.json({ found: false, error: error?.message || 'Not found' }, { status: 200 })
@@ -120,7 +148,9 @@ export async function GET(request: NextRequest) {
       } catch {}
     }
 
-    const rowRef = String(data.booking_ref || data.booking_details?.ref || '').toUpperCase()
+    const rowRef = String(
+      data.booking_ref || data.booking_details?.ref || data.booking_details?.quotation_ref || ''
+    ).toUpperCase()
     const isDirectRefLookup = !isUuid && rowRef === cleanRef
     const isGuestRefMatch = rowRef && guestRefs.some((r) => r.toUpperCase() === rowRef)
     const isUnclaimedGuestRecord = !data.customer_id && !data.user_id
@@ -154,11 +184,24 @@ export async function GET(request: NextRequest) {
 
   // Optional single-reference lookup for guest booking search
   if (lookupRef) {
-    const { data, error } = await (adminClient as any)
+    let { data, error } = await (adminClient as any)
       .from('bookings')
       .select('*, operator:assigned_operator_id(company_name, phone_number)')
-      .eq('booking_ref', lookupRef)
+      .ilike('booking_ref', lookupRef)
+      .order('created_at', { ascending: false })
+      .limit(1)
       .maybeSingle()
+
+    if (!data && !error) {
+      const alt = await (adminClient as any)
+        .from('bookings')
+        .select('*, operator:assigned_operator_id(company_name, phone_number)')
+        .or(`booking_details->>ref.ilike.${lookupRef},booking_details->>quotation_ref.ilike.${lookupRef}`)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      data = alt.data
+    }
 
     if (error) {
       return NextResponse.json({ found: false, error: error.message }, { status: 200 })
@@ -221,7 +264,13 @@ export async function GET(request: NextRequest) {
     const filtered = rows.filter((r) => {
       const st = String(r.status || '').toLowerCase()
       const ref = String(r.booking_ref || r.booking_details?.ref || '').toUpperCase()
-      const isQuote = st === 'quotation' || ref.startsWith('QTE-') || ref.startsWith('Q-') || ref.startsWith('TH-Q-')
+      const isQuote =
+        st === 'quotation' ||
+        (st !== 'confirmed' &&
+          st !== 'pending' &&
+          st !== 'in_progress' &&
+          st !== 'completed' &&
+          (ref.startsWith('QTE-') || ref.startsWith('Q-') || ref.startsWith('TH-Q-') || ref.startsWith('TH-P-')))
       return mode === 'quotations' ? isQuote : !isQuote
     })
 

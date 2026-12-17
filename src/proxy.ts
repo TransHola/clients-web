@@ -96,8 +96,13 @@ export async function proxy(request: NextRequest) {
   )
   const user = resolved?.user || null
 
-  // Legacy & direct email confirmation links (/?booking_ref=TRN-XXXXXX) -> redirect straight to /reservations/trips/...
+  // Legacy & direct email confirmation or quotation links (/?booking_ref=TRN-... or /?quote_ref=QTE-...)
   const emailBookingRef = request.nextUrl.searchParams.get('booking_ref')?.trim()
+  const emailQuoteRef = (
+    request.nextUrl.searchParams.get('quote_ref') ||
+    request.nextUrl.searchParams.get('quoteRef')
+  )?.trim()
+
   if (pathname === '/' && emailBookingRef) {
     const publicId = encodeClientResourceId(emailBookingRef)
     const tripPath = `/reservations/trips/${encodeURIComponent(publicId)}?ref=${encodeURIComponent(emailBookingRef)}`
@@ -111,6 +116,27 @@ export async function proxy(request: NextRequest) {
     url.pathname = `/reservations/trips/${encodeURIComponent(publicId)}`
     url.search = ''
     url.searchParams.set('ref', emailBookingRef)
+    return applyClientSecurityHeaders(NextResponse.redirect(url))
+  }
+
+  if (pathname === '/' && emailQuoteRef) {
+    const quoteParams = new URLSearchParams()
+    quoteParams.set('quote_ref', emailQuoteRef)
+    quoteParams.set('action', request.nextUrl.searchParams.get('action') || 'book')
+    const qId = request.nextUrl.searchParams.get('quote_id')
+    const fleet = request.nextUrl.searchParams.get('fleet')
+    if (qId) quoteParams.set('quote_id', qId)
+    if (fleet) quoteParams.set('fleet', fleet)
+    const quotePath = `/reservations/quotations?${quoteParams.toString()}`
+    const url = request.nextUrl.clone()
+    if (!user) {
+      url.pathname = '/login'
+      url.search = ''
+      url.searchParams.set('redirect', quotePath)
+      return applyClientSecurityHeaders(NextResponse.redirect(url))
+    }
+    url.pathname = '/reservations/quotations'
+    url.search = `?${quoteParams.toString()}`
     return applyClientSecurityHeaders(NextResponse.redirect(url))
   }
 
