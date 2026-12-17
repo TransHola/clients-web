@@ -1010,7 +1010,7 @@ export default function BookingDetailsProfile() {
    const requiredAssetsCount = (booking?.vehicles || 1) * 2;
 
    return (
-      <div className="space-y-6 pt-2 pb-8 max-w-[1200px] mx-auto">
+      <div className="space-y-4 pt-3 pb-6 px-3 sm:px-6 lg:px-8 w-full max-w-[1680px] mx-auto">
          {isLoading ? (
             <div className="flex flex-col items-center justify-center py-32 space-y-4">
                <Loader2 className="h-8 w-8 text-primary animate-spin" />
@@ -1024,45 +1024,45 @@ export default function BookingDetailsProfile() {
             </div>
          ) : (
             <>
-               {/* 1. HERO HEADER SECTION */}
-               <div className="bg-card/80 backdrop-blur-xl border border-border/80 rounded-3xl p-6 sm:p-7 shadow-xs relative overflow-hidden space-y-6">
+               {/* 1. COMPACT EXECUTIVE HERO HEADER SECTION */}
+               <div className="bg-card/85 backdrop-blur-xl border border-border/80 rounded-2xl p-4 sm:px-5 sm:py-4 shadow-xs relative overflow-hidden space-y-3">
                   {/* Decorative background gradient */}
-                  <div className="absolute top-0 right-0 -mt-8 -mr-8 w-64 h-64 bg-primary/5 rounded-full blur-3xl pointer-events-none" />
-                  <div className="absolute bottom-0 left-1/3 -mb-8 w-48 h-48 bg-emerald-500/5 rounded-full blur-2xl pointer-events-none" />
+                  <div className="absolute top-0 right-0 -mt-8 -mr-8 w-56 h-56 bg-primary/5 rounded-full blur-3xl pointer-events-none" />
+                  <div className="absolute bottom-0 left-1/3 -mb-8 w-44 h-44 bg-emerald-500/5 rounded-full blur-2xl pointer-events-none" />
 
                   {/* Top Bar: Navigation, Reference, Status & Actions */}
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5 relative z-10">
-                     <div className="flex items-start sm:items-center gap-4">
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 relative z-10">
+                     <div className="flex items-start sm:items-center gap-3">
                         <Button
                            variant="outline"
                            size="icon"
                            onClick={() => router.push("/trips")}
-                           className="h-11 w-11 shrink-0 rounded-2xl border-border/80 bg-background/80 shadow-2xs hover:bg-muted/80 transition-all cursor-pointer"
+                           className="h-9 w-9 shrink-0 rounded-xl border-border/80 bg-background/80 shadow-2xs hover:bg-muted/80 transition-all cursor-pointer"
                         >
-                           <ChevronLeft className="h-5 w-5" />
+                           <ChevronLeft className="h-4 w-4" />
                         </Button>
-                        <div className="space-y-1.5">
-                           <div className="flex flex-wrap items-center gap-2.5">
-                              <span className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Booking</span>
-                              <div className="flex items-center gap-1.5 bg-muted/60 hover:bg-muted px-2.5 py-1 rounded-xl border border-border/70 transition-colors group">
-                                 <span className="font-mono text-sm font-black tracking-tight text-foreground">{booking.ref}</span>
+                        <div className="space-y-1">
+                           <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">Booking</span>
+                              <div className="flex items-center gap-1.5 bg-muted/60 hover:bg-muted px-2 py-0.5 rounded-lg border border-border/70 transition-colors group">
+                                 <span className="font-mono text-xs sm:text-sm font-black tracking-tight text-foreground">{booking.ref}</span>
                                  <button
                                     onClick={handleCopyRef}
                                     title="Copy Reference"
                                     className="text-muted-foreground hover:text-foreground transition-colors"
                                  >
-                                    {copiedRef ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5 opacity-60 group-hover:opacity-100" />}
+                                    {copiedRef ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3 opacity-60 group-hover:opacity-100" />}
                                  </button>
                               </div>
                               {(booking.rawDetails?.latestAmendmentRef || (Array.isArray(modificationHistory) && modificationHistory.length > 0)) && (
-                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-mono font-black">
+                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 text-[10.5px] font-mono font-black">
                                     Updated Ref: {booking.rawDetails?.latestAmendmentRef || `${booking.ref}-R${modificationHistory.length}`}
                                  </span>
                               )}
 
                               {/* Status Pill — Unmistakable Semantic Colors (Cancelled is Always Rose/Red, Never Green) */}
                               <div className="flex items-center gap-2">
-                                 <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border shadow-2xs ${bookingStatus === 'completed'
+                                 <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider border shadow-2xs ${bookingStatus === 'completed'
                                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800'
                                     : bookingStatus === 'cancelled' || bookingStatus === 'canceled'
                                        ? 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/40 dark:text-rose-400 dark:border-rose-800'
@@ -1072,7 +1072,7 @@ export default function BookingDetailsProfile() {
                                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200/80 dark:bg-indigo-950/40 dark:text-indigo-400 dark:border-indigo-800'
                                              : 'bg-sky-50 text-sky-700 border-sky-200/80 dark:bg-sky-950/40 dark:text-sky-400 dark:border-sky-800'
                                     }`}>
-                                    <span className={`h-2 w-2 rounded-full ${bookingStatus === 'cancelled' || bookingStatus === 'canceled'
+                                    <span className={`h-1.5 w-1.5 rounded-full ${bookingStatus === 'cancelled' || bookingStatus === 'canceled'
                                        ? 'bg-rose-600'
                                        : bookingStatus === 'no_show' || bookingStatus === 'delayed' || bookingStatus === 'on_hold'
                                           ? 'bg-amber-500 animate-pulse'
@@ -1087,32 +1087,33 @@ export default function BookingDetailsProfile() {
                                        : (booking.customStatusLabel || bookingStatus.replace(/_/g, ' '))}
                                  </span>
                               </div>
-                           </div>
 
-                           <p className="text-xs text-muted-foreground font-medium flex flex-wrap items-center gap-2">
-                              <span>Reserved by <strong className="text-foreground font-bold">{booking.customerName}</strong></span>
-                              <span>&bull;</span>
-                              <span className="capitalize font-semibold text-foreground/80">{booking.activityType}</span>
-                              {booking.isThirdParty && booking.thirdPartyInfo && (
-                                 <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 bg-amber-100/70 rounded-md border border-amber-200/70">
-                                    Agency: {booking.thirdPartyInfo.company || `${booking.thirdPartyInfo.firstName} ${booking.thirdPartyInfo.lastName}`}
-                                 </span>
-                              )}
-                           </p>
+                              <span className="hidden md:inline text-border">|</span>
+                              <span className="text-xs text-muted-foreground font-medium inline-flex flex-wrap items-center gap-1.5">
+                                 <span>Reserved by <strong className="text-foreground font-bold">{booking.customerName}</strong></span>
+                                 <span>&bull;</span>
+                                 <span className="capitalize font-semibold text-foreground/80">{booking.activityType}</span>
+                                 {booking.isThirdParty && booking.thirdPartyInfo && (
+                                    <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 bg-amber-100/70 rounded-md border border-amber-200/70">
+                                       Agency: {booking.thirdPartyInfo.company || `${booking.thirdPartyInfo.firstName} ${booking.thirdPartyInfo.lastName}`}
+                                    </span>
+                                 )}
+                              </span>
+                           </div>
                         </div>
                      </div>
 
                      {/* Price & Action Buttons */}
-                     <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 border-t lg:border-t-0 pt-4 lg:pt-0 border-border/60">
+                     <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 border-t lg:border-t-0 pt-3 lg:pt-0 border-border/60">
                         <div className="text-left lg:text-right">
-                           <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest block">
-                              {modificationHistory.length > 0 ? "Revised Booking Total" : "Total Amount"}
-                           </span>
                            <div className="flex items-baseline gap-2">
-                              <span className="text-3xl font-black text-foreground tracking-tight">
+                              <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest hidden xl:inline">
+                                 {modificationHistory.length > 0 ? "Revised Total" : "Total"}
+                              </span>
+                              <span className="text-2xl font-black text-foreground tracking-tight leading-none">
                                  {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "EUR" }).format(booking.price)}
                               </span>
-                              <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${isCancelledTrip
+                              <span className={`text-[9.5px] font-black uppercase px-2 py-0.5 rounded-full border ${isCancelledTrip
                                  ? "text-rose-700 bg-rose-50 border-rose-200 dark:text-rose-400 dark:bg-rose-950/40 dark:border-rose-800"
                                  : isMissedOrNoShow
                                     ? "text-amber-700 bg-amber-50 border-amber-200 dark:text-amber-400 dark:bg-amber-950/40 dark:border-amber-800"
@@ -1123,7 +1124,7 @@ export default function BookingDetailsProfile() {
                            </div>
                            {Number(booking.originalBookingAmount || 0) > 0 &&
                               Math.abs(Number(booking.price || 0) - Number(booking.originalBookingAmount || 0)) > 0.01 && (
-                                 <div className="mt-1 text-[11px] font-bold text-muted-foreground flex flex-wrap items-center lg:justify-end gap-1.5">
+                                 <div className="mt-0.5 text-[10.5px] font-bold text-muted-foreground flex flex-wrap items-center lg:justify-end gap-1.5">
                                     <span>
                                        Original:{" "}
                                        <span className="line-through opacity-80">
@@ -1137,7 +1138,7 @@ export default function BookingDetailsProfile() {
                                  </div>
                               )}
                            {Array.isArray(booking.additionalServices) && booking.additionalServices.length > 0 && (
-                              <div className="mt-1 flex flex-wrap items-center lg:justify-end gap-1.5 text-[11px] font-bold text-muted-foreground">
+                              <div className="mt-0.5 flex flex-wrap items-center lg:justify-end gap-1.5 text-[10.5px] font-bold text-muted-foreground">
                                  <span>
                                     Vehicle:{" "}
                                     <strong className="text-foreground">
@@ -1156,14 +1157,14 @@ export default function BookingDetailsProfile() {
                            )}
                         </div>
 
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                            {isEligibleForUpdates && (
                               <>
                                  <Button
                                     variant="outline"
                                     size="sm"
                                     onClick={() => setIsEditTripOpen(true)}
-                                    className="rounded-xl font-black text-xs gap-1.5 h-9 border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-400 hover:bg-blue-600 hover:text-white hover:border-blue-600 cursor-pointer transition-all"
+                                    className="rounded-xl font-black text-xs gap-1.5 h-8 border-blue-500/40 bg-blue-500/10 text-blue-700 dark:text-blue-400 hover:bg-blue-600 hover:text-white hover:border-blue-600 cursor-pointer transition-all"
                                  >
                                     <Pencil className="h-3.5 w-3.5" />
                                     <span>Edit Trip</span>
@@ -1172,7 +1173,7 @@ export default function BookingDetailsProfile() {
                                     variant="outline"
                                     size="sm"
                                     onClick={() => setIsCancelModalOpen(true)}
-                                    className="rounded-xl font-bold text-xs gap-1.5 h-9 border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer transition-all"
+                                    className="rounded-xl font-bold text-xs gap-1.5 h-8 border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer transition-all"
                                  >
                                     <Trash2 className="h-3.5 w-3.5" />
                                     <span>Cancel Trip</span>
@@ -1183,7 +1184,7 @@ export default function BookingDetailsProfile() {
                               variant="outline"
                               size="sm"
                               onClick={handleShareTrip}
-                              className="rounded-xl font-bold text-xs gap-1.5 h-9 border-border/80 hover:bg-muted cursor-pointer"
+                              className="rounded-xl font-bold text-xs gap-1.5 h-8 border-border/80 hover:bg-muted cursor-pointer"
                            >
                               {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Share2 className="h-3.5 w-3.5" />}
                               <span>{copiedLink ? "Link Copied" : "Share"}</span>
@@ -1192,7 +1193,7 @@ export default function BookingDetailsProfile() {
                               variant="outline"
                               size="sm"
                               onClick={() => window.print()}
-                              className="rounded-xl font-bold text-xs gap-1.5 h-9 border-border/80 hover:bg-muted cursor-pointer"
+                              className="rounded-xl font-bold text-xs gap-1.5 h-8 border-border/80 hover:bg-muted cursor-pointer"
                            >
                               <Printer className="h-3.5 w-3.5" />
                               <span>Itinerary</span>
@@ -1204,7 +1205,7 @@ export default function BookingDetailsProfile() {
                                  setActiveTab("client_comm");
                                  setVoipTriggerCount((c) => c + 1);
                               }}
-                              className="rounded-xl font-bold text-xs gap-1.5 h-9 border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 cursor-pointer transition-all"
+                              className="rounded-xl font-bold text-xs gap-1.5 h-8 border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 cursor-pointer transition-all"
                            >
                               <PhoneCall className="h-3.5 w-3.5" />
                               <span>VoIP Call</span>
@@ -1213,7 +1214,7 @@ export default function BookingDetailsProfile() {
                               variant="default"
                               size="sm"
                               onClick={() => setActiveTab("client_comm")}
-                              className="rounded-xl font-bold text-xs gap-1.5 h-9 shadow-xs bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                              className="rounded-xl font-bold text-xs gap-1.5 h-8 shadow-xs bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
                            >
                               <MessageSquare className="h-3.5 w-3.5" />
                               <span>Live Trip Chat</span>
@@ -1222,18 +1223,18 @@ export default function BookingDetailsProfile() {
                      </div>
                   </div>
 
-                  {/* Dynamic Lifecycle Banner (shown strictly when self-service edits are locked / post-trip) */}
+                  {/* Unified Slim Lifecycle & 360° Review Action Strip (Single Compact Bar — Zero Duplicate Banners) */}
                   {(isCancelledTrip || isMissedOrNoShow || isCompletedTrip || isActiveInMotion) && (
-                  <div className={`rounded-2xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isCancelledTrip
+                  <div className={`rounded-xl border px-3.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${isCancelledTrip
                      ? "bg-rose-50/80 border-rose-200 text-rose-900"
                      : isMissedOrNoShow
                         ? "bg-amber-50/90 border-amber-200 text-amber-950"
                         : isCompletedTrip
-                           ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                           ? "bg-emerald-50/75 border-emerald-200 text-emerald-950"
                            : "bg-indigo-50/80 border-indigo-200 text-indigo-950"
                      }`}>
-                     <div className="flex items-start sm:items-center gap-3">
-                        <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 ${isCancelledTrip
+                     <div className="flex items-start sm:items-center gap-2.5">
+                        <div className={`h-7 w-7 rounded-lg flex items-center justify-center shrink-0 ${isCancelledTrip
                            ? "bg-rose-600 text-white"
                            : isMissedOrNoShow
                               ? "bg-amber-500 text-white"
@@ -1242,67 +1243,67 @@ export default function BookingDetailsProfile() {
                                  : "bg-indigo-600 text-white"
                            }`}>
                            {isCancelledTrip || isMissedOrNoShow ? (
-                              <AlertTriangle className="h-4 w-4" />
+                              <AlertTriangle className="h-3.5 w-3.5" />
                            ) : isCompletedTrip ? (
-                              <CheckCircle2 className="h-4 w-4" />
+                              <CheckCircle2 className="h-3.5 w-3.5" />
                            ) : (
-                              <Navigation className="h-4 w-4" />
+                              <Navigation className="h-3.5 w-3.5" />
                            )}
                         </div>
-                        <div className="text-xs leading-relaxed">
+                        <div className="text-xs leading-snug">
                            {isCancelledTrip ? (
                               <>
-                                 <p className="font-black">Reservation Cancelled — Trip Modifications Locked</p>
+                                 <span className="font-black">Reservation Cancelled — Trip Modifications Locked. </span>
                                  {(extractBookingCancellationReason(booking?.rawDetails) || policySettlement?.reason) && (
-                                    <p className="text-[11px] font-bold text-rose-800 mt-0.5">
-                                       Cancellation Reason: &ldquo;{extractBookingCancellationReason(booking?.rawDetails) || policySettlement?.reason}&rdquo;
-                                    </p>
+                                    <span className="text-[11px] font-bold text-rose-800">
+                                       Reason: &ldquo;{extractBookingCancellationReason(booking?.rawDetails) || policySettlement?.reason}&rdquo;.{" "}
+                                    </span>
                                  )}
-                                 <p className="text-[11px] opacity-85 mt-0.5">
+                                 <span className="text-[11px] opacity-85">
                                     {policySettlement?.summaryDetail ||
-                                       "This booking has been cancelled and cannot be edited. You can review the full audit log or book a new trip."}
+                                       "Review the audit log or book a new trip."}
                                     {policySettlement?.creditExpiresAt && (
-                                       <span className="font-bold block mt-0.5">
+                                       <strong className="ml-1">
                                           Credit Voucher {policySettlement.creditVoucherId ? `#${policySettlement.creditVoucherId} • ` : ""}
                                           Valid until {new Date(policySettlement.creditExpiresAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}
-                                       </span>
+                                       </strong>
                                     )}
-                                 </p>
+                                 </span>
                               </>
                            ) : isMissedOrNoShow ? (
                               <>
-                                 <p className="font-black">
+                                 <span className="font-black">
                                     {bookingStatus === "no_show"
-                                       ? `No-Show Policy Applied — ${policySettlement?.summaryHeadline || "Self-Service Edits Locked"}`
-                                       : "Scheduled Pickup Window Elapsed — Self-Service Edits Locked"}
-                                 </p>
-                                 <p className="text-[11px] opacity-85">
+                                       ? `No-Show Policy Applied — ${policySettlement?.summaryHeadline || "Self-Service Edits Locked"}. `
+                                       : "Scheduled Pickup Window Elapsed — Self-Service Edits Locked. "}
+                                 </span>
+                                 <span className="text-[11px] opacity-85">
                                     {policySettlement?.summaryDetail ||
-                                       "Because the scheduled pickup time has passed without trip completion, online itinerary changes are closed. Contact 24/7 Dispatch Support or book a replacement transfer."}
-                                 </p>
+                                       "Contact 24/7 Dispatch Support or book a replacement transfer."}
+                                 </span>
                               </>
                            ) : isCompletedTrip ? (
                               <>
-                                 <p className="font-black">Trip Completed — Post-Trip Actions Available</p>
-                                 <p className="text-[11px] opacity-85">Itinerary edits are closed. You can print your official itinerary receipt, rate your service, or submit a Lost &amp; Found inquiry.</p>
+                                 <span className="font-black">Trip Completed — Share Your 360° Chauffeur &amp; Vehicle Rating. </span>
+                                 <span className="text-[11px] opacity-85">Print your official receipt, rate punctuality &amp; cabin care to unlock chauffeur feedback, or open a Lost &amp; Found inquiry.</span>
                               </>
                            ) : (
                               <>
-                                 <p className="font-black">Live Service Active — Coordinate Directly with Dispatch</p>
-                                 <p className="text-[11px] opacity-85">Your fleet/chauffeur is active for this reservation, so self-service route &amp; fare edits are locked. Use Live Tracking or Live Chat &amp; VoIP for instant assistance.</p>
+                                 <span className="font-black">Live Service Active — Coordinate Directly with Dispatch. </span>
+                                 <span className="text-[11px] opacity-85">Self-service edits are locked while your fleet is active; use Live Tracking or Chat &amp; VoIP.</span>
                               </>
                            )}
                         </div>
                      </div>
 
-                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         {isActiveInMotion && (
                            <Button
                               size="sm"
                               onClick={() => setActiveTab("operations")}
-                              className="h-8 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
+                              className="h-7 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold gap-1.5 cursor-pointer"
                            >
-                              <Activity className="h-3.5 w-3.5" /> Open Live Tracking
+                              <Activity className="h-3 w-3" /> Open Live Tracking
                            </Button>
                         )}
                         {isMissedOrNoShow && (
@@ -1310,15 +1311,15 @@ export default function BookingDetailsProfile() {
                               <Button
                                  size="sm"
                                  onClick={() => setActiveTab("client_comm")}
-                                 className="h-8 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
+                                 className="h-7 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold gap-1.5 cursor-pointer"
                               >
-                                 <MessageSquare className="h-3.5 w-3.5" /> Contact Dispatch
+                                 <MessageSquare className="h-3 w-3" /> Contact Dispatch
                               </Button>
                               <Button
                                  size="sm"
                                  variant="outline"
                                  onClick={() => router.push("/?intent=booking")}
-                                 className="h-8 rounded-xl bg-white text-amber-900 border-amber-300 hover:bg-amber-100 text-xs font-bold cursor-pointer"
+                                 className="h-7 rounded-lg bg-white text-amber-900 border-amber-300 hover:bg-amber-100 text-[11px] font-bold cursor-pointer"
                               >
                                  Rebook Trip
                               </Button>
@@ -1329,15 +1330,15 @@ export default function BookingDetailsProfile() {
                               <Button
                                  size="sm"
                                  onClick={() => setActiveTab("reviews")}
-                                 className="h-8 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold gap-1.5 cursor-pointer"
+                                 className="h-7 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-black gap-1 cursor-pointer"
                               >
-                                 <Star className="h-3.5 w-3.5" /> Rate Service
+                                 <Star className="h-3 w-3 fill-current" /> Rate Trip Experience
                               </Button>
                               <Button
                                  size="sm"
                                  variant="outline"
                                  onClick={() => router.push("/?intent=booking")}
-                                 className="h-8 rounded-xl bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-100 text-xs font-bold cursor-pointer"
+                                 className="h-7 rounded-lg bg-white text-emerald-900 border-emerald-300 hover:bg-emerald-100 text-[11px] font-bold cursor-pointer"
                               >
                                  Book Again
                               </Button>
@@ -1349,14 +1350,14 @@ export default function BookingDetailsProfile() {
                                  size="sm"
                                  variant="outline"
                                  onClick={() => setActiveTab("history")}
-                                 className="h-8 rounded-xl bg-white text-rose-900 border-rose-300 hover:bg-rose-100 text-xs font-bold gap-1.5 cursor-pointer"
+                                 className="h-7 rounded-lg bg-white text-rose-900 border-rose-300 hover:bg-rose-100 text-[11px] font-bold gap-1 cursor-pointer"
                               >
-                                 <History className="h-3.5 w-3.5" /> Audit Log
+                                 <History className="h-3 w-3" /> Audit Log
                               </Button>
                               <Button
                                  size="sm"
                                  onClick={() => router.push("/?intent=booking")}
-                                 className="h-8 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                                 className="h-7 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
                               >
                                  Book New Trip
                               </Button>
@@ -1366,9 +1367,9 @@ export default function BookingDetailsProfile() {
                   </div>
                   )}
 
-                  {/* Dynamic Journey Stepper */}
+                  {/* Slim Horizontal 5-Step Journey Progress Bar */}
                   <div className="pt-2 border-t border-border/60">
-                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 relative">
+                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 relative">
                         {[
                            {
                               step: 1,
@@ -1408,18 +1409,18 @@ export default function BookingDetailsProfile() {
                               current: bookingStatus === 'completed',
                            },
                         ].map((item) => (
-                           <div key={item.step} className="flex items-center gap-3 p-2.5 rounded-2xl bg-muted/30 border border-border/50">
-                              <div className={`h-8 w-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-black transition-all ${item.done
-                                 ? 'bg-emerald-500 text-white shadow-xs shadow-emerald-500/20'
+                           <div key={item.step} className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-muted/30 border border-border/50">
+                              <div className={`h-6 w-6 rounded-lg flex items-center justify-center shrink-0 text-[11px] font-black transition-all ${item.done
+                                 ? 'bg-emerald-500 text-white shadow-2xs shadow-emerald-500/20'
                                  : item.current
                                     ? 'bg-primary text-primary-foreground animate-pulse'
                                     : 'bg-muted text-muted-foreground border border-border/60'
                                  }`}>
-                                 {item.done ? <Check className="h-4 w-4" /> : item.step}
+                                 {item.done ? <Check className="h-3.5 w-3.5" /> : item.step}
                               </div>
                               <div className="min-w-0">
-                                 <p className="text-xs font-bold text-foreground truncate leading-tight">{item.title}</p>
-                                 <p className="text-[10px] text-muted-foreground truncate leading-tight mt-0.5">{item.desc}</p>
+                                 <p className="text-[11.5px] font-bold text-foreground truncate leading-tight">{item.title}</p>
+                                 <p className="text-[9.5px] text-muted-foreground truncate leading-tight">{item.desc}</p>
                               </div>
                            </div>
                         ))}
@@ -1537,26 +1538,26 @@ export default function BookingDetailsProfile() {
                )}
 
                {/* 2. MODERN TABS NAVIGATION */}
-               <Tabs defaultValue="overview" value={activeTab} onValueChange={setActiveTab} className="w-full flex-col space-y-6">
-                  <div className="bg-muted/40 p-1.5 rounded-2xl border border-border/80 flex items-center justify-start gap-1 overflow-x-auto hide-scrollbar">
+               <Tabs defaultValue="overview" value={activeTab} onValueChange={setActiveTab} className="w-full flex-col space-y-3.5">
+                  <div className="bg-muted/40 p-1 rounded-xl border border-border/80 flex items-center justify-start gap-1 overflow-x-auto hide-scrollbar">
                      <TabsList className="bg-transparent h-auto p-0 gap-1">
                         <TabsTrigger
                            value="overview"
-                           className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
+                           className="rounded-lg px-3.5 py-2 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-1.5"
                         >
                            <Sparkles className="h-3.5 w-3.5 text-primary" />
                            <span>Overview</span>
                         </TabsTrigger>
                         <TabsTrigger
                            value="operations"
-                           className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
+                           className="rounded-lg px-3.5 py-2 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-1.5"
                         >
                            <Navigation className="h-3.5 w-3.5 text-blue-500" />
                            <span>Journey</span>
                         </TabsTrigger>
                         <TabsTrigger
                            value="client_comm"
-                           className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2 relative"
+                           className="rounded-lg px-3.5 py-2 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-1.5 relative"
                         >
                            <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
                            <span>Communication</span>
@@ -1566,7 +1567,7 @@ export default function BookingDetailsProfile() {
                         </TabsTrigger>
                         <TabsTrigger
                            value="files"
-                           className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
+                           className="rounded-lg px-3.5 py-2 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-1.5"
                         >
                            <FileText className="h-3.5 w-3.5 text-amber-500" />
                            <span>Agreements</span>
@@ -1574,7 +1575,7 @@ export default function BookingDetailsProfile() {
                         {["en_route", "in_progress", "completed"].includes(bookingStatus) && (
                            <TabsTrigger
                               value="lost_found"
-                              className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
+                              className="rounded-lg px-3.5 py-2 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-1.5"
                            >
                               <Search className="h-3.5 w-3.5 text-rose-500" />
                               <span>Lost & Found</span>
@@ -1583,7 +1584,7 @@ export default function BookingDetailsProfile() {
                         {bookingStatus === "completed" && (
                            <TabsTrigger
                               value="reviews"
-                              className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
+                              className="rounded-lg px-3.5 py-2 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-1.5"
                            >
                               <Star className="h-3.5 w-3.5 text-yellow-500" />
                               <span>Reviews</span>
@@ -1591,7 +1592,7 @@ export default function BookingDetailsProfile() {
                         )}
                         <TabsTrigger
                            value="history"
-                           className="rounded-xl px-4 py-2.5 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-2"
+                           className="rounded-lg px-3.5 py-2 font-bold text-xs data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs transition-all gap-1.5"
                         >
                            <History className="h-3.5 w-3.5 text-slate-500" />
                            <span>Job Audit Log</span>
@@ -1604,49 +1605,22 @@ export default function BookingDetailsProfile() {
                      </TabsList>
                   </div>
 
-                  {/* 3. REVAMPED OVERVIEW TAB */}
-                  <TabsContent value="overview" className="mt-0 space-y-6">
-                     {bookingStatus === "completed" && (
-                        <div className="rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/90 via-orange-50/50 to-background p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
-                           <div className="flex items-center gap-3">
-                              <div className="h-10 w-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-600 shrink-0">
-                                 <Star className="h-5 w-5 fill-amber-400" />
-                              </div>
-                              <div>
-                                 <h4 className="text-sm font-black text-slate-900">
-                                    Trip #{booking.ref} Completed • Share Your 360° Chauffeur &amp; Vehicle Rating
-                                 </h4>
-                                 <p className="text-xs text-slate-600 mt-0.5">
-                                    Rate punctuality, chauffeur professionalism, driving safety, cabin cleanliness &amp; vehicle condition — and unlock your chauffeur&apos;s trip feedback.
-                                 </p>
-                              </div>
-                           </div>
-                           <Button
-                              type="button"
-                              size="sm"
-                              onClick={() => setActiveTab("reviews")}
-                              className="rounded-xl font-black text-xs bg-amber-500 hover:bg-amber-600 text-slate-950 gap-1.5 cursor-pointer"
-                           >
-                              <Star className="h-3.5 w-3.5 fill-current" />
-                              Rate Trip Experience
-                              <ArrowRight className="h-3.5 w-3.5" />
-                           </Button>
-                        </div>
-                     )}
-                     <div className="grid lg:grid-cols-12 gap-6">
-                        {/* LEFT COLUMN: Specs, Status, Assigned Fleet (4 cols) */}
-                        <div className="lg:col-span-4 space-y-6">
-                           {/* Status & Departure Countdown Card */}
-                           <Card className="rounded-3xl border border-border/80 shadow-xs overflow-hidden">
-                              <CardHeader className="pb-3 border-b border-border/60 bg-muted/20">
-                                 <CardTitle className="flex items-center gap-2 font-black text-base">
+                  {/* 3. WIDESCREEN MINIMAL-SCROLL OVERVIEW COMMAND DECK */}
+                  <TabsContent value="overview" className="mt-0 space-y-4">
+                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                        {/* LEFT RAIL (3 cols on xl, 4 cols on lg): Compact Trip Timing, Fare & Assigned Partner */}
+                        <div className="lg:col-span-4 xl:col-span-3 space-y-3.5">
+                           {/* Card 1: Trip Timing & Schedule */}
+                           <Card className="rounded-2xl border border-border/80 shadow-xs overflow-hidden">
+                              <CardHeader className="px-4 py-2.5 border-b border-border/60 bg-muted/20">
+                                 <CardTitle className="flex items-center gap-2 font-black text-sm">
                                     <Clock className="h-4 w-4 text-primary" />
-                                    Trip Timing & Schedule
+                                    Trip Timing &amp; Schedule
                                  </CardTitle>
                               </CardHeader>
-                              <CardContent className="p-5 space-y-4">
+                              <CardContent className="p-3.5 space-y-3">
                                  <div>
-                                    <span className="text-[10px] font-black uppercase text-muted-foreground tracking-widest block mb-1.5">Schedule Adherence</span>
+                                    <span className="text-[9.5px] font-black uppercase text-muted-foreground tracking-widest block mb-1">Schedule Adherence</span>
                                     <div className="flex items-center">
                                        <CountdownTimer
                                           targetDate={booking.schedule.start}
@@ -1657,46 +1631,48 @@ export default function BookingDetailsProfile() {
                                     </div>
                                  </div>
 
-                                 {/* Bento Stats Grid */}
-                                 <div className="grid grid-cols-2 gap-3 pt-2">
-                                    <div className="p-3 rounded-2xl bg-muted/40 border border-border/60 space-y-1">
-                                       <div className="flex items-center gap-1.5 text-muted-foreground">
-                                          <Users className="h-3.5 w-3.5" />
-                                          <span className="text-[10px] font-black uppercase tracking-wider">Passengers</span>
+                                 {/* Compact Bento Stats Grid */}
+                                 <div className="grid grid-cols-2 gap-2">
+                                    <div className="p-2.5 rounded-xl bg-muted/40 border border-border/60 space-y-0.5">
+                                       <div className="flex items-center gap-1 text-muted-foreground">
+                                          <Users className="h-3 w-3" />
+                                          <span className="text-[9.5px] font-black uppercase tracking-wider">Passengers</span>
                                        </div>
-                                       <p className="text-base font-black text-foreground">{booking.totalPax} Pax</p>
+                                       <p className="text-sm font-black text-foreground">{booking.totalPax} Pax</p>
                                     </div>
-                                    <div className="p-3 rounded-2xl bg-muted/40 border border-border/60 space-y-1">
-                                       <div className="flex items-center gap-1.5 text-muted-foreground">
-                                          <CarFront className="h-3.5 w-3.5" />
-                                          <span className="text-[10px] font-black uppercase tracking-wider">Vehicles</span>
+                                    <div className="p-2.5 rounded-xl bg-muted/40 border border-border/60 space-y-0.5">
+                                       <div className="flex items-center gap-1 text-muted-foreground">
+                                          <CarFront className="h-3 w-3" />
+                                          <span className="text-[9.5px] font-black uppercase tracking-wider">Vehicles</span>
                                        </div>
-                                       <p className="text-base font-black text-foreground">{booking.vehicles} × {booking.vehicleType}</p>
+                                       <p className="text-sm font-black text-foreground truncate" title={`${booking.vehicles} × ${booking.vehicleType}`}>
+                                          {booking.vehicles} × {booking.vehicleType}
+                                       </p>
                                     </div>
-                                    <div className="p-3 rounded-2xl bg-muted/40 border border-border/60 space-y-1">
-                                       <div className="flex items-center gap-1.5 text-muted-foreground">
-                                          <MapIcon className="h-3.5 w-3.5" />
-                                          <span className="text-[10px] font-black uppercase tracking-wider">Distance</span>
+                                    <div className="p-2.5 rounded-xl bg-muted/40 border border-border/60 space-y-0.5">
+                                       <div className="flex items-center gap-1 text-muted-foreground">
+                                          <MapIcon className="h-3 w-3" />
+                                          <span className="text-[9.5px] font-black uppercase tracking-wider">Distance</span>
                                        </div>
-                                       <p className="text-base font-black text-foreground">{booking.route.distance}</p>
+                                       <p className="text-sm font-black text-foreground">{booking.route.distance}</p>
                                     </div>
-                                    <div className="p-3 rounded-2xl bg-muted/40 border border-border/60 space-y-1">
-                                       <div className="flex items-center gap-1.5 text-muted-foreground">
-                                          <Timer className="h-3.5 w-3.5" />
-                                          <span className="text-[10px] font-black uppercase tracking-wider">
+                                    <div className="p-2.5 rounded-xl bg-muted/40 border border-border/60 space-y-0.5">
+                                       <div className="flex items-center gap-1 text-muted-foreground">
+                                          <Timer className="h-3 w-3" />
+                                          <span className="text-[9.5px] font-black uppercase tracking-wider">
                                              {itineraryComparison.isCompleted && itineraryComparison.actualDurationMinutes !== null
                                                 ? "Actual Span"
                                                 : "Est. Driving"}
                                           </span>
                                        </div>
-                                       <p className="text-base font-black text-foreground">
+                                       <p className="text-sm font-black text-foreground">
                                           {itineraryComparison.isCompleted && itineraryComparison.actualDurationMinutes !== null
                                              ? formatMinutesHuman(itineraryComparison.actualDurationMinutes)
                                              : booking.route.duration}
                                        </p>
                                        {itineraryComparison.isCompleted && itineraryComparison.bookedDurationMinutes !== null && (
-                                          <p className="text-[10px] font-bold text-muted-foreground">
-                                             Booked window: {formatMinutesHuman(itineraryComparison.bookedDurationMinutes)}
+                                          <p className="text-[9.5px] font-bold text-muted-foreground leading-tight">
+                                             Booked: {formatMinutesHuman(itineraryComparison.bookedDurationMinutes)}
                                           </p>
                                        )}
                                     </div>
@@ -1704,24 +1680,24 @@ export default function BookingDetailsProfile() {
                               </CardContent>
                            </Card>
 
-                           {/* Booking Fare & Payment Settlement Summary Card */}
-                           <Card className="rounded-3xl border border-border/80 shadow-xs overflow-hidden">
-                              <CardHeader className="pb-3 border-b border-border/60 bg-muted/20">
-                                 <div className="flex items-center justify-between">
-                                    <CardTitle className="flex items-center gap-2 font-black text-base">
+                           {/* Card 2: Booking Fare & Payment Settlement Summary */}
+                           <Card className="rounded-2xl border border-border/80 shadow-xs overflow-hidden">
+                              <CardHeader className="px-4 py-2.5 border-b border-border/60 bg-muted/20">
+                                 <div className="flex items-center justify-between gap-2">
+                                    <CardTitle className="flex items-center gap-1.5 font-black text-sm">
                                        <Coins className="h-4 w-4 text-primary" />
                                        Booking Summary &amp; Fare
                                     </CardTitle>
-                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full">
+                                    <span className="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full whitespace-nowrap">
                                        No Duplicate Charge
                                     </span>
                                  </div>
                               </CardHeader>
-                              <CardContent className="p-5 space-y-3 text-xs">
+                              <CardContent className="p-3.5 space-y-2 text-xs">
                                  {Number(booking.originalBookingAmount || 0) > 0 &&
                                     (modificationHistory.length > 0 ||
                                        Math.abs(Number(booking.price || 0) - Number(booking.originalBookingAmount || 0)) > 0.01) && (
-                                       <div className="flex items-center justify-between text-muted-foreground pb-2 border-b border-border/60">
+                                       <div className="flex items-center justify-between text-muted-foreground pb-1.5 border-b border-border/60">
                                           <span className="font-semibold">Original Booking Amount</span>
                                           <span className="font-mono font-bold text-foreground">
                                              {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.originalBookingAmount))}
@@ -1729,11 +1705,11 @@ export default function BookingDetailsProfile() {
                                        </div>
                                     )}
 
-                                 <div className="flex items-center justify-between text-muted-foreground">
-                                    <span className="font-medium">
-                                       Vehicle Charter ({booking.vehicles} &times; {booking.vehicleType} &middot; {booking.totalPax} Pax)
+                                 <div className="flex items-center justify-between gap-2 text-muted-foreground">
+                                    <span className="font-medium truncate">
+                                       Vehicle ({booking.vehicles} &times; {booking.vehicleType} &middot; {booking.totalPax} Pax)
                                     </span>
-                                    <span className="font-mono font-bold text-foreground">
+                                    <span className="font-mono font-bold text-foreground shrink-0">
                                        {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.baseVehicleCharterCost ?? booking.vehicleCost ?? booking.price))}
                                     </span>
                                  </div>
@@ -1741,7 +1717,7 @@ export default function BookingDetailsProfile() {
                                  {Number(booking.intermediateStopCharge || 0) > 0 && (
                                     <div className="flex items-center justify-between text-amber-700 dark:text-amber-400">
                                        <span className="font-semibold">
-                                          Intermediate Stops ({activeStops.length || 1} {activeStops.length === 1 ? "stop" : "stops"})
+                                          Intermediate Stops ({activeStops.length || 1})
                                        </span>
                                        <span className="font-mono font-bold">
                                           +{new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.intermediateStopCharge))}
@@ -1759,23 +1735,23 @@ export default function BookingDetailsProfile() {
                                        </div>
                                     ))}
 
-                                 <div className="pt-2.5 border-t border-border/70 flex items-center justify-between">
-                                    <span className="text-sm font-black text-foreground">
+                                 <div className="pt-2 border-t border-border/70 flex items-center justify-between">
+                                    <span className="text-xs font-black text-foreground">
                                        {modificationHistory.length > 0 ? "Revised Booking Total" : "Confirmed Total"}
                                     </span>
-                                    <span className="font-mono text-base font-black text-emerald-700 dark:text-emerald-400">
+                                    <span className="font-mono text-sm font-black text-emerald-700 dark:text-emerald-400">
                                        {new Intl.NumberFormat("en-US", { style: "currency", currency: booking.currency || "AED" }).format(Number(booking.price || 0))}
                                     </span>
                                  </div>
 
                                  {Array.isArray(booking.paymentLedger) && booking.paymentLedger.length > 1 && (
-                                    <div className="pt-2 border-t border-dashed border-border/60 space-y-1.5">
-                                       <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground block">
-                                          Payment Ledger (Incremental Settlements)
+                                    <div className="pt-1.5 border-t border-dashed border-border/60 space-y-1">
+                                       <span className="text-[9.5px] font-black uppercase tracking-widest text-muted-foreground block">
+                                          Payment Ledger
                                        </span>
                                        {booking.paymentLedger.map((item: any, lIdx: number) => (
                                           <div key={item.id || lIdx} className="flex items-center justify-between text-[11px]">
-                                             <span className="text-muted-foreground truncate max-w-[190px]">
+                                             <span className="text-muted-foreground truncate max-w-[170px]">
                                                 {item.label || item.ref}
                                              </span>
                                              <span className={`font-mono font-bold ${Number(item.amount) < 0 ? "text-emerald-600" : "text-foreground"}`}>
@@ -1789,65 +1765,61 @@ export default function BookingDetailsProfile() {
                               </CardContent>
                            </Card>
 
-                           {/* Partner Operator & Assigned Fleet Showcase */}
-                           <Card className="rounded-3xl border border-border/80 shadow-xs overflow-hidden">
-                              <CardHeader className="pb-3 border-b border-border/60 bg-muted/20">
+                           {/* Card 3: Assigned Partner & Fleet (Compact Stack) */}
+                           <Card className="rounded-2xl border border-border/80 shadow-xs overflow-hidden">
+                              <CardHeader className="px-4 py-2.5 border-b border-border/60 bg-muted/20">
                                  <div className="flex items-center justify-between">
-                                    <CardTitle className="flex items-center gap-2 font-black text-base">
+                                    <CardTitle className="flex items-center gap-1.5 font-black text-sm">
                                        <ShieldCheck className="h-4 w-4 text-emerald-600" />
-                                       Assigned Partner & Fleet
+                                       Assigned Partner &amp; Fleet
                                     </CardTitle>
-                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    <span className="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded-full flex items-center gap-1">
                                        <CheckCircle className="h-3 w-3 text-emerald-600" />
                                        Verified
                                     </span>
                                  </div>
                               </CardHeader>
-                              <CardContent className="p-5 space-y-4">
+                              <CardContent className="p-3.5 space-y-2.5">
                                  {/* Operator Profile */}
-                                 <div className="p-3.5 rounded-2xl bg-muted/30 border border-border/60 flex items-center justify-between gap-3">
-                                    <div>
-                                       <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest mb-0.5">Platform-Mediated Fleet</p>
-                                       <h4 className="text-sm font-black text-foreground">
+                                 <div className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center justify-between gap-2">
+                                    <div className="min-w-0">
+                                       <p className="text-[9.5px] font-black uppercase text-muted-foreground tracking-widest">Platform-Mediated Fleet</p>
+                                       <h4 className="text-xs font-black text-foreground truncate">
                                           TransHola Verified Fleet Partner
                                        </h4>
-                                       <p className="text-xs text-muted-foreground mt-0.5">{booking?.regionName ? `${booking.regionName}, ${booking.countryName}` : (booking?.countryName || 'Regional Dispatch Corridor')}</p>
+                                       <p className="text-[11px] text-muted-foreground truncate">{booking?.regionName ? `${booking.regionName}, ${booking.countryName}` : (booking?.countryName || 'Regional Dispatch Corridor')}</p>
                                     </div>
                                     <Button
                                        variant="ghost"
                                        size="sm"
                                        onClick={() => setActiveTab("client_comm")}
-                                       className="h-8 rounded-xl text-xs font-bold gap-1 text-primary hover:text-primary hover:bg-primary/10 cursor-pointer"
+                                       className="h-7 px-2.5 rounded-lg text-[11px] font-bold gap-1 text-primary hover:text-primary hover:bg-primary/10 cursor-pointer shrink-0"
                                     >
                                        <span>Chat</span>
-                                       <ArrowUpRight className="h-3.5 w-3.5" />
+                                       <ArrowUpRight className="h-3 w-3" />
                                     </Button>
                                  </div>
 
                                  {/* Reserved Fleet Details */}
-                                 <div className="p-3.5 rounded-2xl bg-muted/30 border border-border/60 space-y-2.5">
-                                    <div className="flex items-center justify-between">
-                                       <p className="text-[10px] font-black uppercase text-muted-foreground tracking-widest">Reserved Vehicle Category</p>
-                                       <span className="text-[10px] font-mono font-bold bg-background border px-2 py-0.5 rounded-md">
-                                          {primaryVehicle?.license_plate || `${booking.vehicles} × ${booking.vehicleType}`}
-                                       </span>
-                                    </div>
-                                    <div className="flex items-center gap-3">
-                                       <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                                          <Bus className="h-5 w-5" />
-                                       </div>
-                                       <div>
-                                          <p className="font-bold text-sm text-foreground">
-                                             {primaryVehicle?.name || `${booking.vehicles} × Executive Passenger Van`}
-                                          </p>
-                                          <p className="text-xs text-muted-foreground">
-                                             Capacity: {booking.totalPax} Pax &bull; Executive Travel Standard
-                                          </p>
+                                 <div className="p-2.5 rounded-xl bg-muted/30 border border-border/60 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                       <div className="flex items-center gap-2.5 min-w-0">
+                                          <div className="h-8 w-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                                             <Bus className="h-4 w-4" />
+                                          </div>
+                                          <div className="min-w-0">
+                                             <p className="font-bold text-xs text-foreground truncate">
+                                                {primaryVehicle?.name || `${booking.vehicles} × ${booking.vehicleType}`}
+                                             </p>
+                                             <p className="text-[10.5px] text-muted-foreground truncate">
+                                                {booking.totalPax} Pax &bull; {primaryVehicle?.license_plate || "Executive Standard"}
+                                             </p>
+                                          </div>
                                        </div>
                                     </div>
-                                    <div className="flex flex-wrap gap-1.5 pt-1">
-                                       {["Air Conditioned", "Luggage Storage", "Clean Interior", "Licensed & Insured"].map((amenity) => (
-                                          <span key={amenity} className="text-[10px] font-semibold text-muted-foreground bg-background/80 px-2 py-0.5 rounded-md border border-border/50">
+                                    <div className="flex flex-wrap gap-1">
+                                       {["A/C", "Luggage", "Clean Cabin", "Insured"].map((amenity) => (
+                                          <span key={amenity} className="text-[9.5px] font-semibold text-muted-foreground bg-background/80 px-1.5 py-0.5 rounded border border-border/50">
                                              {amenity}
                                           </span>
                                        ))}
@@ -1855,18 +1827,18 @@ export default function BookingDetailsProfile() {
                                  </div>
 
                                  {/* Chauffeur Assignment Status */}
-                                 <div className="p-3.5 rounded-2xl bg-muted/30 border border-border/60 flex items-center gap-3">
-                                    <div className="h-10 w-10 rounded-xl bg-background border flex items-center justify-center text-muted-foreground shrink-0 overflow-hidden">
+                                 <div className="p-2.5 rounded-xl bg-muted/30 border border-border/60 flex items-center gap-2.5">
+                                    <div className="h-8 w-8 rounded-lg bg-background border flex items-center justify-center text-muted-foreground shrink-0 overflow-hidden">
                                        {primaryDriver ? (
                                           <img src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${primaryDriver.first_name}`} alt="Avatar" className="h-full w-full object-cover" />
                                        ) : (
-                                          <UserCircle2 className="h-6 w-6 text-muted-foreground/60" />
+                                          <UserCircle2 className="h-5 w-5 text-muted-foreground/60" />
                                        )}
                                     </div>
-                                    <div>
-                                       <div className="flex flex-wrap items-center gap-2">
-                                          <p className="font-bold text-sm text-foreground">
-                                             {primaryDriver ? `${primaryDriver.first_name} (Assigned Chauffeur)` : "Professional Chauffeur"}
+                                    <div className="min-w-0 flex-1">
+                                       <div className="flex flex-wrap items-center justify-between gap-1">
+                                          <p className="font-bold text-xs text-foreground truncate">
+                                             {primaryDriver ? `${primaryDriver.first_name}` : "Chauffeur"}
                                           </p>
                                           <span className={`text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded border ${
                                              primaryDriver || bookingStatus === "completed"
@@ -1880,24 +1852,24 @@ export default function BookingDetailsProfile() {
                                              {primaryDriver
                                                 ? (bookingStatus === "completed" ? "Fulfilled" : "Assigned")
                                                 : bookingStatus === "completed"
-                                                   ? "Service Completed"
+                                                   ? "Completed"
                                                    : isCancelledTrip
                                                       ? "Cancelled"
                                                       : itineraryComparison.isStartedOrCompleted
-                                                         ? "On Active Duty"
-                                                         : "Pending Departure"}
+                                                         ? "On Duty"
+                                                         : "Pending"}
                                           </span>
                                        </div>
-                                       <p className="text-xs text-muted-foreground mt-0.5">
+                                       <p className="text-[10.5px] text-muted-foreground truncate mt-0.5">
                                           {primaryDriver
                                              ? `License: ${primaryDriver.license_class || 'CDL'}`
                                              : bookingStatus === "completed"
                                                 ? "Fulfilled by certified partner chauffeur"
                                                 : isCancelledTrip
-                                                   ? "Reservation cancelled prior to chauffeur dispatch"
+                                                   ? "Cancelled prior to dispatch"
                                                    : itineraryComparison.isStartedOrCompleted
-                                                      ? "Certified partner chauffeur executing trip"
-                                                      : "Operator will dispatch certified driver prior to pickup"}
+                                                      ? "Certified chauffeur executing trip"
+                                                      : "Dispatched prior to pickup"}
                                        </p>
                                     </div>
                                  </div>
@@ -1905,31 +1877,31 @@ export default function BookingDetailsProfile() {
                            </Card>
                         </div>
 
-                        {/* RIGHT COLUMN: Interactive Route & Luxury Timeline (8 cols) */}
-                        <div className="lg:col-span-8 space-y-6">
-                           <Card className="rounded-3xl border border-border/80 shadow-xs overflow-hidden">
-                              <CardHeader className="bg-muted/20 border-b border-border/60 pb-3.5">
-                                 <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <div className="flex items-center gap-2.5">
-                                       <div className="h-8 w-8 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-                                          <MapPin className="h-4 w-4" />
+                        {/* RIGHT WORKSPACE (9 cols on xl, 8 cols on lg): Side-by-Side Map & Itinerary Comparison on Widescreen */}
+                        <div className="lg:col-span-8 xl:col-span-9">
+                           <Card className="rounded-2xl border border-border/80 shadow-xs overflow-hidden">
+                              <CardHeader className="bg-muted/20 border-b border-border/60 px-4 py-2.5">
+                                 <div className="flex flex-wrap items-center justify-between gap-2.5">
+                                    <div className="flex items-center gap-2">
+                                       <div className="h-7 w-7 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
+                                          <MapPin className="h-3.5 w-3.5" />
                                        </div>
                                        <div>
-                                          <CardTitle className="font-black text-base">Route & Itinerary Schedule</CardTitle>
-                                          <p className="text-xs text-muted-foreground">Detailed journey waypoints and scheduled times</p>
+                                          <CardTitle className="font-black text-sm">Route &amp; Itinerary Schedule</CardTitle>
+                                          <p className="text-[11px] text-muted-foreground">Interactive route map &amp; waypoint timing schedule</p>
                                        </div>
                                     </div>
 
                                     {/* Multi-Day Segment Switcher */}
                                     {isMultiDay && (
-                                       <div className="flex items-center gap-1.5 bg-background p-1 rounded-xl border border-border/80 shadow-2xs">
+                                       <div className="flex items-center gap-1 bg-background p-0.5 rounded-xl border border-border/80 shadow-2xs">
                                           {booking.multiDayStore.map((day: any, dIdx: number) => (
                                              <Button
                                                 key={dIdx}
                                                 variant={activeDayIdx === dIdx ? "default" : "ghost"}
                                                 size="sm"
                                                 onClick={() => setActiveDayIdx(dIdx)}
-                                                className={`h-7 px-3 text-xs font-bold rounded-lg cursor-pointer transition-all ${activeDayIdx === dIdx
+                                                className={`h-6 px-2.5 text-[11px] font-bold rounded-lg cursor-pointer transition-all ${activeDayIdx === dIdx
                                                    ? 'bg-primary text-primary-foreground shadow-2xs'
                                                    : 'text-muted-foreground hover:text-foreground'
                                                    }`}
@@ -1942,404 +1914,402 @@ export default function BookingDetailsProfile() {
                                  </div>
                               </CardHeader>
                               <CardContent className="p-0">
-                                 {/* Map Container */}
-                                 <div className="h-72 sm:h-80 bg-slate-100 relative overflow-hidden border-b z-10">
-                                    <div className="absolute inset-0 z-10">
-                                       <LiveMapWrapper
-                                          pickup={{ coordinate: { lat: activePickupLoc.lat, lon: activePickupLoc.lng || activePickupLoc.lon }, name: activePickupName }}
-                                          dropoff={{ coordinate: { lat: activeDropoffLoc.lat, lon: activeDropoffLoc.lng || activeDropoffLoc.lon }, name: activeDropoffName }}
-                                          stops={activeStops}
-                                          tripType={booking?.activityType?.toLowerCase() || 'shuttle'}
-                                          pinsLocked={true}
-                                          showRouteCard={false}
-                                          countryCode={booking?.countryCode || 'ES'}
-                                       />
-                                    </div>
-                                    {/* Floating stats badge on map */}
-                                    <div className="absolute bottom-4 left-4 z-20 bg-background/90 backdrop-blur-md px-3.5 py-1.5 rounded-xl border border-border/80 shadow-sm flex items-center gap-3 text-xs font-bold">
-                                       <span className="flex items-center gap-1 text-primary">
-                                          <MapIcon className="h-3.5 w-3.5" />
-                                          {booking.route.distance}
-                                       </span>
-                                       <span className="text-muted-foreground">&bull;</span>
-                                       <span className="flex items-center gap-1 text-foreground">
-                                          <Timer className="h-3.5 w-3.5" />
-                                          {booking.route.duration}
-                                       </span>
-                                       <span className="text-muted-foreground">&bull;</span>
-                                       <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                                          ⚡ Optimal Route
-                                       </span>
-                                    </div>
-                                 </div>
-
-                                 {/* Compact Multi-Stop Itinerary Rail (Estimated for Upcoming | Booked vs. Actual Variance Comparison for Started & Completed) */}
-                                 <div className="p-4 sm:p-5">
-                                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-border/60">
-                                       <div className="flex flex-wrap items-center gap-2">
-                                          <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground/90 flex items-center gap-1.5">
-                                             <Navigation className="h-3.5 w-3.5 text-primary" />
-                                             <span>
-                                                {isMultiDay && activeRouteData?.dateStr
-                                                   ? activeRouteData.dateStr.replace(/^(Day \d+) • \1$/, "$1")
-                                                   : itineraryComparison.isCompleted
-                                                      ? "Booked vs. Actual Itinerary Comparison"
-                                                      : itineraryComparison.isStartedOrCompleted
-                                                         ? "Live Execution vs. Booked Itinerary"
-                                                         : "Estimated / Booked Journey Stops"}
-                                             </span>
-                                          </h4>
-                                          <span className="text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground">
-                                             {activeStops.length + 2} Waypoints{activeStops.length > 0 ? ` (${activeStops.length} ${activeStops.length === 1 ? "Stop" : "Stops"})` : ""}
+                                 {/* Side-by-Side Split on Desktop (xl:grid-cols-12) so Map + Waypoints are Both Visible Above the Fold */}
+                                 <div className="grid grid-cols-1 xl:grid-cols-12">
+                                    {/* Map Pane (Left 5/12 on xl, Top on smaller screens) */}
+                                    <div className="xl:col-span-5 h-60 sm:h-64 xl:h-auto xl:min-h-[430px] bg-slate-100 relative overflow-hidden border-b xl:border-b-0 xl:border-r border-border/70 z-10">
+                                       <div className="absolute inset-0 z-10">
+                                          <LiveMapWrapper
+                                             pickup={{ coordinate: { lat: activePickupLoc.lat, lon: activePickupLoc.lng || activePickupLoc.lon }, name: activePickupName }}
+                                             dropoff={{ coordinate: { lat: activeDropoffLoc.lat, lon: activeDropoffLoc.lng || activeDropoffLoc.lon }, name: activeDropoffName }}
+                                             stops={activeStops}
+                                             tripType={booking?.activityType?.toLowerCase() || 'shuttle'}
+                                             pinsLocked={true}
+                                             showRouteCard={false}
+                                             countryCode={booking?.countryCode || 'ES'}
+                                          />
+                                       </div>
+                                       {/* Floating stats badge on map */}
+                                       <div className="absolute bottom-3 left-3 z-20 bg-background/92 backdrop-blur-md px-3 py-1 rounded-xl border border-border/80 shadow-sm flex items-center gap-2.5 text-[11px] font-bold">
+                                          <span className="flex items-center gap-1 text-primary">
+                                             <MapIcon className="h-3 w-3" />
+                                             {booking.route.distance}
+                                          </span>
+                                          <span className="text-muted-foreground">&bull;</span>
+                                          <span className="flex items-center gap-1 text-foreground">
+                                             <Timer className="h-3 w-3" />
+                                             {booking.route.duration}
+                                          </span>
+                                          <span className="text-muted-foreground">&bull;</span>
+                                          <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                                             ⚡ Optimal
                                           </span>
                                        </div>
-
-                                       <div className="flex flex-wrap items-center gap-2">
-                                          {itineraryComparison.isStartedOrCompleted && (
-                                             <div className="inline-flex items-center p-0.5 rounded-xl border border-border/80 bg-muted/40">
-                                                {(
-                                                   [
-                                                      { key: "compare", label: "Compare Both" },
-                                                      { key: "booked", label: "Booked Itinerary" },
-                                                      { key: "actual", label: "Actual Itinerary" },
-                                                   ] as const
-                                                ).map((opt) => (
-                                                   <button
-                                                      key={opt.key}
-                                                      type="button"
-                                                      onClick={() => setItineraryViewMode(opt.key)}
-                                                      className={`px-2.5 py-1 rounded-lg text-[10.5px] font-extrabold transition-all cursor-pointer ${
-                                                         itineraryViewMode === opt.key
-                                                            ? "bg-background text-foreground shadow-2xs border border-border/60"
-                                                            : "text-muted-foreground hover:text-foreground"
-                                                      }`}
-                                                   >
-                                                      {opt.label}
-                                                   </button>
-                                                ))}
-                                             </div>
-                                          )}
-
-                                          {activeStops.length >= 2 && (
-                                             <button
-                                                type="button"
-                                                onClick={() => setIsItineraryCollapsed((prev) => !prev)}
-                                                className="text-[10.5px] font-bold px-2.5 py-1 rounded-lg border bg-background hover:bg-muted/50 text-foreground transition-colors cursor-pointer"
-                                             >
-                                                {isItineraryCollapsed ? `Show All ${activeStops.length + 2} Stops` : "Compact Endpoints"}
-                                             </button>
-                                          )}
-                                       </div>
                                     </div>
 
-                                    {/* Booked vs. Actual Timing & SLA Variance Summary Strip (Shown on In-Progress & Completed Trips) */}
-                                    {itineraryComparison.isStartedOrCompleted && (
-                                       <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
-                                          {/* 1. Booked Window */}
-                                          <div className="rounded-xl border border-border/70 bg-muted/25 px-3 py-2.5">
-                                             <span className="text-[9.5px] font-black uppercase tracking-wider text-muted-foreground block">
-                                                Booked Schedule
-                                             </span>
-                                             <p className="text-xs font-mono font-extrabold text-foreground mt-0.5">
-                                                {itineraryComparison.bookedStartIso
-                                                   ? new Date(itineraryComparison.bookedStartIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                                                   : "—"}
-                                                {" → "}
-                                                {itineraryComparison.bookedEndIso
-                                                   ? new Date(itineraryComparison.bookedEndIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                                                   : "—"}
-                                             </p>
-                                             <p className="text-[10px] font-semibold text-muted-foreground mt-0.5">
-                                                {itineraryComparison.bookedStartIso
-                                                   ? new Date(itineraryComparison.bookedStartIso).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })
-                                                   : "Scheduled"}
-                                                {itineraryComparison.bookedDurationMinutes !== null
-                                                   ? ` • ${formatMinutesHuman(itineraryComparison.bookedDurationMinutes)}`
-                                                   : ""}
-                                             </p>
-                                          </div>
-
-                                          {/* 2. Actual Window */}
-                                          <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 px-3 py-2.5">
-                                             <span className="text-[9.5px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
-                                                Actual Execution
-                                             </span>
-                                             <p className="text-xs font-mono font-extrabold text-foreground mt-0.5">
-                                                {itineraryComparison.actualStartIso
-                                                   ? new Date(itineraryComparison.actualStartIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                                                   : "Not logged"}
-                                                {" → "}
-                                                {itineraryComparison.actualEndIso
-                                                   ? new Date(itineraryComparison.actualEndIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                                                   : itineraryComparison.isCompleted
-                                                      ? "Not logged"
-                                                      : "In progress"}
-                                             </p>
-                                             <p className="text-[10px] font-semibold text-muted-foreground mt-0.5 truncate">
-                                                {itineraryComparison.actualDurationMinutes !== null
-                                                   ? `Actual span: ${formatMinutesHuman(itineraryComparison.actualDurationMinutes)}`
-                                                   : itineraryComparison.actualStartSource || "Verified trip log"}
-                                             </p>
-                                          </div>
-
-                                          {/* 3. Pickup Start Variance */}
-                                          {(() => {
-                                             const startDelta = formatVarianceDelta(itineraryComparison.startVarianceMinutes, "start");
-                                             return (
-                                                <div className="rounded-xl border border-border/70 bg-background px-3 py-2.5 flex flex-col justify-between">
-                                                   <span className="text-[9.5px] font-black uppercase tracking-wider text-muted-foreground block">
-                                                      Pickup Timing Variance
+                                    {/* Itinerary & Booked vs. Actual Comparison Pane (Right 7/12 on xl) */}
+                                    <div className="xl:col-span-7 p-4 flex flex-col justify-between">
+                                       <div>
+                                          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-border/60">
+                                             <div className="flex flex-wrap items-center gap-2">
+                                                <h4 className="text-xs font-extrabold uppercase tracking-wider text-foreground/90 flex items-center gap-1.5">
+                                                   <Navigation className="h-3.5 w-3.5 text-primary" />
+                                                   <span>
+                                                      {isMultiDay && activeRouteData?.dateStr
+                                                         ? activeRouteData.dateStr.replace(/^(Day \d+) • \1$/, "$1")
+                                                         : itineraryComparison.isCompleted
+                                                            ? "Booked vs. Actual Itinerary"
+                                                            : itineraryComparison.isStartedOrCompleted
+                                                               ? "Live vs. Booked Itinerary"
+                                                               : "Estimated / Booked Stops"}
                                                    </span>
-                                                   <div className="mt-1 flex items-center justify-between gap-1.5">
-                                                      <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold ${getVarianceBadgeClasses(startDelta.tone)}`}>
-                                                         {startDelta.badge}
-                                                      </span>
+                                                </h4>
+                                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-muted/60 border border-border/70 text-muted-foreground">
+                                                   {activeStops.length + 2} Waypoints{activeStops.length > 0 ? ` (${activeStops.length} ${activeStops.length === 1 ? "Stop" : "Stops"})` : ""}
+                                                </span>
+                                             </div>
+
+                                             <div className="flex flex-wrap items-center gap-1.5">
+                                                {itineraryComparison.isStartedOrCompleted && (
+                                                   <div className="inline-flex items-center p-0.5 rounded-xl border border-border/80 bg-muted/40">
+                                                      {(
+                                                         [
+                                                            { key: "compare", label: "Compare Both" },
+                                                            { key: "booked", label: "Booked" },
+                                                            { key: "actual", label: "Actual" },
+                                                         ] as const
+                                                      ).map((opt) => (
+                                                         <button
+                                                            key={opt.key}
+                                                            type="button"
+                                                            onClick={() => setItineraryViewMode(opt.key)}
+                                                            className={`px-2 py-0.5 rounded-lg text-[10px] font-extrabold transition-all cursor-pointer ${
+                                                               itineraryViewMode === opt.key
+                                                                  ? "bg-background text-foreground shadow-2xs border border-border/60"
+                                                                  : "text-muted-foreground hover:text-foreground"
+                                                            }`}
+                                                         >
+                                                            {opt.label}
+                                                         </button>
+                                                      ))}
                                                    </div>
-                                                   <p className="text-[10px] text-muted-foreground mt-0.5">
-                                                      {itineraryComparison.actualStartSource || "Booked vs. actual pickup"}
+                                                )}
+
+                                                {activeStops.length >= 2 && (
+                                                   <button
+                                                      type="button"
+                                                      onClick={() => setIsItineraryCollapsed((prev) => !prev)}
+                                                      className="text-[10px] font-bold px-2 py-0.5 rounded-lg border bg-background hover:bg-muted/50 text-foreground transition-colors cursor-pointer"
+                                                   >
+                                                      {isItineraryCollapsed ? `Show All ${activeStops.length + 2}` : "Compact"}
+                                                   </button>
+                                                )}
+                                             </div>
+                                          </div>
+
+                                          {/* Booked vs. Actual Timing & SLA Variance Summary Strip */}
+                                          {itineraryComparison.isStartedOrCompleted && (
+                                             <div className="mb-3 grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                                <div className="rounded-xl border border-border/70 bg-muted/25 px-2.5 py-2">
+                                                   <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground block">
+                                                      Booked Schedule
+                                                   </span>
+                                                   <p className="text-[11.5px] font-mono font-extrabold text-foreground mt-0.5">
+                                                      {itineraryComparison.bookedStartIso
+                                                         ? new Date(itineraryComparison.bookedStartIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                                                         : "—"}
+                                                      {" → "}
+                                                      {itineraryComparison.bookedEndIso
+                                                         ? new Date(itineraryComparison.bookedEndIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                                                         : "—"}
+                                                   </p>
+                                                   <p className="text-[9.5px] font-semibold text-muted-foreground mt-0.5 truncate">
+                                                      {itineraryComparison.bookedStartIso
+                                                         ? new Date(itineraryComparison.bookedStartIso).toLocaleDateString([], { month: "short", day: "numeric" })
+                                                         : "Scheduled"}
+                                                      {itineraryComparison.bookedDurationMinutes !== null
+                                                         ? ` • ${formatMinutesHuman(itineraryComparison.bookedDurationMinutes)}`
+                                                         : ""}
                                                    </p>
                                                 </div>
-                                             );
-                                          })()}
 
-                                          {/* 4. Completion / Duration Variance */}
-                                          {(() => {
-                                             const endDelta = formatVarianceDelta(
-                                                itineraryComparison.isCompleted
-                                                   ? itineraryComparison.endVarianceMinutes
-                                                   : itineraryComparison.durationVarianceMinutes,
-                                                itineraryComparison.isCompleted ? "end" : "duration"
-                                             );
-                                             const durDelta = formatVarianceDelta(itineraryComparison.durationVarianceMinutes, "duration");
-                                             return (
-                                                <div className="rounded-xl border border-border/70 bg-background px-3 py-2.5 flex flex-col justify-between">
-                                                   <span className="text-[9.5px] font-black uppercase tracking-wider text-muted-foreground block">
-                                                      {itineraryComparison.isCompleted ? "Arrival & Duration Δ" : "Live Schedule Δ"}
+                                                <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 px-2.5 py-2">
+                                                   <span className="text-[9px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
+                                                      Actual Execution
                                                    </span>
-                                                   <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                                                      <span className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-extrabold ${getVarianceBadgeClasses(endDelta.tone)}`}>
-                                                         {itineraryComparison.isCompleted ? endDelta.badge : "Active"}
-                                                      </span>
-                                                   </div>
-                                                   <p className="text-[10px] text-muted-foreground mt-0.5 truncate">
-                                                      {itineraryComparison.durationVarianceMinutes !== null
-                                                         ? `Total span: ${durDelta.badge}`
-                                                         : "For SLA & dispute review"}
+                                                   <p className="text-[11.5px] font-mono font-extrabold text-foreground mt-0.5">
+                                                      {itineraryComparison.actualStartIso
+                                                         ? new Date(itineraryComparison.actualStartIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                                                         : "Not logged"}
+                                                      {" → "}
+                                                      {itineraryComparison.actualEndIso
+                                                         ? new Date(itineraryComparison.actualEndIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                                                         : itineraryComparison.isCompleted
+                                                            ? "Not logged"
+                                                            : "In progress"}
                                                    </p>
+                                                   <p className="text-[9.5px] font-semibold text-muted-foreground mt-0.5 truncate">
+                                                      {itineraryComparison.actualDurationMinutes !== null
+                                                         ? `Span: ${formatMinutesHuman(itineraryComparison.actualDurationMinutes)}`
+                                                         : itineraryComparison.actualStartSource || "Verified log"}
+                                                   </p>
+                                                </div>
+
+                                                {(() => {
+                                                   const startDelta = formatVarianceDelta(itineraryComparison.startVarianceMinutes, "start");
+                                                   return (
+                                                      <div className="rounded-xl border border-border/70 bg-background px-2.5 py-2 flex flex-col justify-between">
+                                                         <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground block">
+                                                            Pickup Variance
+                                                         </span>
+                                                         <div className="mt-0.5">
+                                                            <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-extrabold ${getVarianceBadgeClasses(startDelta.tone)}`}>
+                                                               {startDelta.badge}
+                                                            </span>
+                                                         </div>
+                                                         <p className="text-[9.5px] text-muted-foreground mt-0.5 truncate">
+                                                            {itineraryComparison.actualStartSource || "Pickup Δ"}
+                                                         </p>
+                                                      </div>
+                                                   );
+                                                })()}
+
+                                                {(() => {
+                                                   const endDelta = formatVarianceDelta(
+                                                      itineraryComparison.isCompleted
+                                                         ? itineraryComparison.endVarianceMinutes
+                                                         : itineraryComparison.durationVarianceMinutes,
+                                                      itineraryComparison.isCompleted ? "end" : "duration"
+                                                   );
+                                                   const durDelta = formatVarianceDelta(itineraryComparison.durationVarianceMinutes, "duration");
+                                                   return (
+                                                      <div className="rounded-xl border border-border/70 bg-background px-2.5 py-2 flex flex-col justify-between">
+                                                         <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground block">
+                                                            {itineraryComparison.isCompleted ? "Finish & Span Δ" : "Live Schedule Δ"}
+                                                         </span>
+                                                         <div className="mt-0.5">
+                                                            <span className={`inline-flex items-center px-1.5 py-0.5 rounded border text-[10px] font-extrabold ${getVarianceBadgeClasses(endDelta.tone)}`}>
+                                                               {itineraryComparison.isCompleted ? endDelta.badge : "Active"}
+                                                            </span>
+                                                         </div>
+                                                         <p className="text-[9.5px] text-muted-foreground mt-0.5 truncate">
+                                                            {itineraryComparison.durationVarianceMinutes !== null
+                                                               ? `Span: ${durDelta.badge}`
+                                                               : "SLA review"}
+                                                         </p>
+                                                      </div>
+                                                   );
+                                                })()}
+                                             </div>
+                                          )}
+
+                                          {(() => {
+                                             const effectiveMode = itineraryComparison.isStartedOrCompleted ? itineraryViewMode : "booked";
+                                             const waypoints = itineraryComparison.waypoints;
+
+                                             return (
+                                                <div className="max-h-[340px] overflow-y-auto pr-1 divide-y divide-border/40">
+                                                   {effectiveMode === "compare" && (
+                                                      <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-1.5 pb-1.5 text-[9.5px] font-black uppercase tracking-widest text-muted-foreground">
+                                                         <div className="sm:col-span-6">Waypoint &amp; Location</div>
+                                                         <div className="sm:col-span-2 text-right">Booked</div>
+                                                         <div className="sm:col-span-2 text-right">Actual</div>
+                                                         <div className="sm:col-span-2 text-right">Variance (Δ)</div>
+                                                      </div>
+                                                   )}
+
+                                                   {waypoints.map((wp, wIdx) => {
+                                                      if (isItineraryCollapsed && wp.role === "stop") {
+                                                         if (wp.stopIndex === 0) {
+                                                            return (
+                                                               <div key="collapsed-stops-pill" className="py-2 pl-8">
+                                                                  <button
+                                                                     type="button"
+                                                                     onClick={() => setIsItineraryCollapsed(false)}
+                                                                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100/70 text-[11px] font-bold text-indigo-900 cursor-pointer transition-colors"
+                                                                  >
+                                                                     <span>+ {activeStops.length} intermediate {activeStops.length === 1 ? "stop" : "stops"} hidden</span>
+                                                                     <span className="underline">Expand</span>
+                                                                  </button>
+                                                               </div>
+                                                            );
+                                                         }
+                                                         return null;
+                                                      }
+
+                                                      const circleClass =
+                                                         wp.role === "pickup"
+                                                            ? "bg-emerald-600 text-white ring-4 ring-emerald-500/20"
+                                                            : wp.role === "dropoff"
+                                                               ? "bg-primary text-primary-foreground ring-4 ring-primary/20"
+                                                               : "bg-indigo-600 text-white ring-4 ring-indigo-500/15";
+
+                                                      const rolePillClass =
+                                                         wp.role === "pickup"
+                                                            ? "text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800"
+                                                            : wp.role === "dropoff"
+                                                               ? "text-primary bg-primary/10 border-primary/20"
+                                                               : "text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800";
+
+                                                      const bookedTimeStr = wp.bookedTimeIso
+                                                         ? `${wp.isBookedTimeEstimated ? "~" : ""}${new Date(wp.bookedTimeIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                                                         : "—";
+                                                      const bookedDateStr = wp.bookedTimeIso
+                                                         ? new Date(wp.bookedTimeIso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+                                                         : "";
+
+                                                      const actualTimeStr = wp.primaryActualIso
+                                                         ? new Date(wp.primaryActualIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                                                         : "Not logged";
+                                                      const actualDateStr = wp.primaryActualIso
+                                                         ? new Date(wp.primaryActualIso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
+                                                         : wp.role === "stop"
+                                                            ? "No check-in"
+                                                            : itineraryComparison.isCompleted
+                                                               ? "No telemetry"
+                                                               : "Pending";
+
+                                                      return (
+                                                         <div
+                                                            key={`${wp.role}-${wIdx}`}
+                                                            title={wp.fullAddress}
+                                                            className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center py-2 px-1.5 rounded-xl hover:bg-muted/30 transition-colors"
+                                                         >
+                                                            <div className={`${effectiveMode === "compare" ? "sm:col-span-6" : "sm:col-span-8"} flex items-start gap-2 min-w-0`}>
+                                                               <div className="flex flex-col items-center shrink-0 pt-0.5">
+                                                                  <span className={`h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center ${circleClass}`}>
+                                                                     {wp.stepNumber}
+                                                                  </span>
+                                                               </div>
+                                                               <div className="min-w-0 flex-1">
+                                                                  <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
+                                                                     <span className={`px-1.5 py-0.2 text-[9px] font-extrabold uppercase tracking-wider border rounded ${rolePillClass}`}>
+                                                                        {wp.roleLabel}
+                                                                     </span>
+                                                                     {wp.role === "stop" && wp.bookedWaitMinutes > 0 && (
+                                                                        <span className="text-[9.5px] font-semibold text-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-slate-300 px-1.5 py-0.2 rounded">
+                                                                           ⏱ {formatSmartWaitDuration(wp.bookedWaitMinutes)}
+                                                                           {wp.actualWaitMinutes !== null ? ` • Act: ${formatMinutesHuman(wp.actualWaitMinutes)}` : ""}
+                                                                        </span>
+                                                                     )}
+                                                                     <a
+                                                                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(wp.fullAddress)}`}
+                                                                        target="_blank"
+                                                                        rel="noopener noreferrer"
+                                                                        className="text-[10px] text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-0.5"
+                                                                     >
+                                                                        <span>Map</span>
+                                                                        <ExternalLink className="h-2.5 w-2.5" />
+                                                                     </a>
+                                                                  </div>
+                                                                  <p className="font-bold text-xs text-foreground leading-snug truncate">{wp.headline}</p>
+                                                                  {wp.subline && (
+                                                                     <p className="text-[10.5px] text-muted-foreground leading-tight truncate">{wp.subline}</p>
+                                                                  )}
+                                                               </div>
+                                                            </div>
+
+                                                            {effectiveMode === "compare" ? (
+                                                               <div className="sm:col-span-6 grid grid-cols-3 gap-1.5 items-center pl-7 sm:pl-0">
+                                                                  <div className="sm:text-right px-2 py-1 rounded-lg bg-muted/25 border border-border/50">
+                                                                     <span className="sm:hidden text-[9px] font-extrabold uppercase text-muted-foreground block">Booked</span>
+                                                                     <span className="text-[11px] font-mono font-bold text-foreground tabular-nums block leading-tight">
+                                                                        {bookedTimeStr}
+                                                                     </span>
+                                                                     {bookedDateStr && (
+                                                                        <span className="text-[9px] text-muted-foreground block leading-tight">
+                                                                           {bookedDateStr}
+                                                                        </span>
+                                                                     )}
+                                                                  </div>
+
+                                                                  <div className={`sm:text-right px-2 py-1 rounded-lg border ${
+                                                                     wp.primaryActualIso
+                                                                        ? "bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/50"
+                                                                        : "bg-muted/15 border-dashed border-border/60"
+                                                                  }`}>
+                                                                     <span className="sm:hidden text-[9px] font-extrabold uppercase text-muted-foreground block">Actual</span>
+                                                                     <span className={`text-[11px] font-mono font-extrabold tabular-nums block leading-tight ${
+                                                                        wp.primaryActualIso ? "text-foreground" : "text-muted-foreground"
+                                                                     }`}>
+                                                                        {actualTimeStr}
+                                                                     </span>
+                                                                     <span className="text-[9px] text-muted-foreground block leading-tight truncate">
+                                                                        {wp.actualArrivedIso && wp.actualDepartedIso && wp.role === "stop"
+                                                                           ? `Dep ${new Date(wp.actualDepartedIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                                                                           : actualDateStr}
+                                                                     </span>
+                                                                  </div>
+
+                                                                  <div className="flex sm:justify-end">
+                                                                     <span className={`inline-flex items-center justify-center px-2 py-1 rounded-lg border text-[9.5px] font-extrabold text-center leading-tight ${getVarianceBadgeClasses(wp.varianceTone)}`}>
+                                                                        {wp.varianceBadge}
+                                                                     </span>
+                                                                  </div>
+                                                               </div>
+                                                            ) : effectiveMode === "actual" ? (
+                                                               <div className="sm:col-span-4 flex sm:justify-end pl-7 sm:pl-0">
+                                                                  <div className="inline-flex sm:flex-col sm:items-end items-center gap-2 sm:gap-0 px-2.5 py-1 rounded-lg bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50">
+                                                                     <span className="text-[9px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                                                        {wp.role === "pickup" ? "Actual Start" : wp.role === "dropoff" ? "Actual Finish" : "Actual Stop"}
+                                                                     </span>
+                                                                     <span className="text-xs font-mono font-extrabold text-foreground tabular-nums leading-tight">
+                                                                        {actualTimeStr}
+                                                                     </span>
+                                                                     <span className="text-[9.5px] font-medium text-muted-foreground leading-tight">
+                                                                        {actualDateStr}
+                                                                     </span>
+                                                                  </div>
+                                                               </div>
+                                                            ) : (
+                                                               <div className="sm:col-span-4 flex sm:justify-end pl-7 sm:pl-0">
+                                                                  <div className="inline-flex sm:flex-col sm:items-end items-center gap-2 sm:gap-0 px-2.5 py-1 rounded-lg bg-muted/30 border border-border/60">
+                                                                     <span className="text-[9px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                                                                        {wp.role === "pickup" ? "Booked Departure" : wp.role === "dropoff" ? "Booked Arrival" : "Est. Stop"}
+                                                                     </span>
+                                                                     <span className="text-xs font-mono font-extrabold text-primary tabular-nums leading-tight">
+                                                                        {bookedTimeStr}
+                                                                     </span>
+                                                                     {bookedDateStr && wp.role !== "stop" && (
+                                                                        <span className="text-[9.5px] font-medium text-muted-foreground leading-tight">
+                                                                           {bookedDateStr}
+                                                                        </span>
+                                                                     )}
+                                                                  </div>
+                                                               </div>
+                                                            )}
+                                                         </div>
+                                                      );
+                                                   })}
                                                 </div>
                                              );
                                           })()}
                                        </div>
-                                    )}
 
-                                    {(() => {
-                                       const effectiveMode = itineraryComparison.isStartedOrCompleted ? itineraryViewMode : "booked";
-                                       const waypoints = itineraryComparison.waypoints;
-
-                                       return (
-                                          <div className="max-h-[430px] overflow-y-auto pr-1 divide-y divide-border/40">
-                                             {effectiveMode === "compare" && (
-                                                <div className="hidden sm:grid sm:grid-cols-12 gap-3 px-2 pb-2 text-[9.5px] font-black uppercase tracking-widest text-muted-foreground">
-                                                   <div className="sm:col-span-6">Waypoint &amp; Location</div>
-                                                   <div className="sm:col-span-2 text-right">Booked</div>
-                                                   <div className="sm:col-span-2 text-right">Actual</div>
-                                                   <div className="sm:col-span-2 text-right">Variance (Δ)</div>
+                                       {/* Compact Trip Estimations Footer Strip */}
+                                       <div className="mt-3 pt-2.5 border-t border-border/60">
+                                          <div className="grid grid-cols-3 gap-2">
+                                             <div className="bg-muted/30 border border-border/60 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                                <div>
+                                                   <p className="text-[9px] font-extrabold uppercase text-muted-foreground tracking-wider">Distance</p>
+                                                   <p className="text-xs font-black text-foreground">{booking.route.distance}</p>
                                                 </div>
-                                             )}
-
-                                             {waypoints.map((wp, wIdx) => {
-                                                if (isItineraryCollapsed && wp.role === "stop") {
-                                                   if (wp.stopIndex === 0) {
-                                                      return (
-                                                         <div key="collapsed-stops-pill" className="py-2 pl-8">
-                                                            <button
-                                                               type="button"
-                                                               onClick={() => setIsItineraryCollapsed(false)}
-                                                               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100/70 text-[11px] font-bold text-indigo-900 cursor-pointer transition-colors"
-                                                            >
-                                                               <span>+ {activeStops.length} intermediate {activeStops.length === 1 ? "stop" : "stops"} hidden</span>
-                                                               <span className="underline">Expand</span>
-                                                            </button>
-                                                         </div>
-                                                      );
-                                                   }
-                                                   return null;
-                                                }
-
-                                                const circleClass =
-                                                   wp.role === "pickup"
-                                                      ? "bg-emerald-600 text-white ring-4 ring-emerald-500/20"
-                                                      : wp.role === "dropoff"
-                                                         ? "bg-primary text-primary-foreground ring-4 ring-primary/20"
-                                                         : "bg-indigo-600 text-white ring-4 ring-indigo-500/15";
-
-                                                const rolePillClass =
-                                                   wp.role === "pickup"
-                                                      ? "text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800"
-                                                      : wp.role === "dropoff"
-                                                         ? "text-primary bg-primary/10 border-primary/20"
-                                                         : "text-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800";
-
-                                                const bookedTimeStr = wp.bookedTimeIso
-                                                   ? `${wp.isBookedTimeEstimated ? "~" : ""}${new Date(wp.bookedTimeIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-                                                   : "—";
-                                                const bookedDateStr = wp.bookedTimeIso
-                                                   ? new Date(wp.bookedTimeIso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
-                                                   : "";
-
-                                                const actualTimeStr = wp.primaryActualIso
-                                                   ? new Date(wp.primaryActualIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-                                                   : "Not logged";
-                                                const actualDateStr = wp.primaryActualIso
-                                                   ? new Date(wp.primaryActualIso).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })
-                                                   : wp.role === "stop"
-                                                      ? "No stop check-in"
-                                                      : itineraryComparison.isCompleted
-                                                         ? "No telemetry"
-                                                         : "Pending";
-
-                                                return (
-                                                   <div
-                                                      key={`${wp.role}-${wIdx}`}
-                                                      title={wp.fullAddress}
-                                                      className="grid grid-cols-1 sm:grid-cols-12 gap-2 sm:gap-3 items-center py-2.5 px-2 rounded-xl hover:bg-muted/30 transition-colors"
-                                                   >
-                                                      <div className={`${effectiveMode === "compare" ? "sm:col-span-6" : "sm:col-span-8"} flex items-start gap-2.5 min-w-0`}>
-                                                         <div className="flex flex-col items-center shrink-0 pt-0.5">
-                                                            <span className={`h-5 w-5 rounded-full text-[10px] font-black flex items-center justify-center ${circleClass}`}>
-                                                               {wp.stepNumber}
-                                                            </span>
-                                                         </div>
-                                                         <div className="min-w-0 flex-1">
-                                                            <div className="flex flex-wrap items-center gap-1.5 mb-0.5">
-                                                               <span className={`px-1.5 py-0.2 text-[9.5px] font-extrabold uppercase tracking-wider border rounded ${rolePillClass}`}>
-                                                                  {wp.roleLabel}
-                                                               </span>
-                                                               {wp.role === "stop" && wp.bookedWaitMinutes > 0 && (
-                                                                  <span className="text-[10px] font-semibold text-slate-600 bg-slate-100 dark:bg-slate-800 dark:text-slate-300 px-1.5 py-0.2 rounded">
-                                                                     ⏱ Booked wait: {formatSmartWaitDuration(wp.bookedWaitMinutes)}
-                                                                     {wp.actualWaitMinutes !== null ? ` • Actual: ${formatMinutesHuman(wp.actualWaitMinutes)}` : ""}
-                                                                  </span>
-                                                               )}
-                                                               <a
-                                                                  href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(wp.fullAddress)}`}
-                                                                  target="_blank"
-                                                                  rel="noopener noreferrer"
-                                                                  className="text-[10.5px] text-muted-foreground hover:text-primary transition-colors inline-flex items-center gap-0.5"
-                                                               >
-                                                                  <span>Map</span>
-                                                                  <ExternalLink className="h-2.5 w-2.5" />
-                                                               </a>
-                                                            </div>
-                                                            <p className="font-bold text-[12.5px] text-foreground leading-snug truncate">{wp.headline}</p>
-                                                            {wp.subline && (
-                                                               <p className="text-[11px] text-muted-foreground leading-tight truncate mt-0.5">{wp.subline}</p>
-                                                            )}
-                                                         </div>
-                                                      </div>
-
-                                                      {effectiveMode === "compare" ? (
-                                                         <div className="sm:col-span-6 grid grid-cols-3 gap-2 items-center pl-7 sm:pl-0">
-                                                            {/* Booked Time Column */}
-                                                            <div className="sm:text-right px-2 py-1 rounded-lg bg-muted/25 border border-border/50">
-                                                               <span className="sm:hidden text-[9px] font-extrabold uppercase text-muted-foreground block">Booked</span>
-                                                               <span className="text-[11.5px] font-mono font-bold text-foreground tabular-nums block leading-tight">
-                                                                  {bookedTimeStr}
-                                                               </span>
-                                                               {bookedDateStr && (
-                                                                  <span className="text-[9.5px] text-muted-foreground block leading-tight">
-                                                                     {bookedDateStr}
-                                                                  </span>
-                                                               )}
-                                                            </div>
-
-                                                            {/* Actual Time Column */}
-                                                            <div className={`sm:text-right px-2 py-1 rounded-lg border ${
-                                                               wp.primaryActualIso
-                                                                  ? "bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/50"
-                                                                  : "bg-muted/15 border-dashed border-border/60"
-                                                            }`}>
-                                                               <span className="sm:hidden text-[9px] font-extrabold uppercase text-muted-foreground block">Actual</span>
-                                                               <span className={`text-[11.5px] font-mono font-extrabold tabular-nums block leading-tight ${
-                                                                  wp.primaryActualIso ? "text-foreground" : "text-muted-foreground"
-                                                               }`}>
-                                                                  {actualTimeStr}
-                                                               </span>
-                                                               <span className="text-[9.5px] text-muted-foreground block leading-tight truncate">
-                                                                  {wp.actualArrivedIso && wp.actualDepartedIso && wp.role === "stop"
-                                                                     ? `Dep ${new Date(wp.actualDepartedIso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-                                                                     : actualDateStr}
-                                                               </span>
-                                                            </div>
-
-                                                            {/* Variance Badge Column */}
-                                                            <div className="flex sm:justify-end">
-                                                               <span className={`inline-flex items-center justify-center px-2 py-1 rounded-lg border text-[10px] font-extrabold text-center leading-tight ${getVarianceBadgeClasses(wp.varianceTone)}`}>
-                                                                  {wp.varianceBadge}
-                                                               </span>
-                                                            </div>
-                                                         </div>
-                                                      ) : effectiveMode === "actual" ? (
-                                                         <div className="sm:col-span-4 flex sm:justify-end pl-7 sm:pl-0">
-                                                            <div className="inline-flex sm:flex-col sm:items-end items-center gap-2 sm:gap-0 px-2.5 py-1 rounded-lg bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/50">
-                                                               <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                                                                  {wp.role === "pickup" ? "Actual Start" : wp.role === "dropoff" ? "Actual Finish" : "Actual Stop"}
-                                                               </span>
-                                                               <span className="text-[12.5px] font-mono font-extrabold text-foreground tabular-nums leading-tight">
-                                                                  {actualTimeStr}
-                                                               </span>
-                                                               <span className="text-[10px] font-medium text-muted-foreground leading-tight">
-                                                                  {actualDateStr}
-                                                               </span>
-                                                            </div>
-                                                         </div>
-                                                      ) : (
-                                                         <div className="sm:col-span-4 flex sm:justify-end pl-7 sm:pl-0">
-                                                            <div className="inline-flex sm:flex-col sm:items-end items-center gap-2 sm:gap-0 px-2.5 py-1 rounded-lg bg-muted/30 border border-border/60">
-                                                               <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-muted-foreground">
-                                                                  {wp.role === "pickup" ? "Booked Departure" : wp.role === "dropoff" ? "Booked Arrival" : "Est. Stop"}
-                                                               </span>
-                                                               <span className="text-[12.5px] font-mono font-extrabold text-primary tabular-nums leading-tight">
-                                                                  {bookedTimeStr}
-                                                               </span>
-                                                               {bookedDateStr && wp.role !== "stop" && (
-                                                                  <span className="text-[10px] font-medium text-muted-foreground leading-tight">
-                                                                     {bookedDateStr}
-                                                                  </span>
-                                                               )}
-                                                            </div>
-                                                         </div>
-                                                      )}
-                                                   </div>
-                                                );
-                                             })}
-                                          </div>
-                                       );
-                                    })()}
-
-                                    {/* Compact Trip Estimations Strip */}
-                                    <div className="mt-4 pt-3.5 border-t border-border/60">
-                                       <div className="grid grid-cols-3 gap-2.5">
-                                          <div className="bg-muted/30 border border-border/60 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                                             <div>
-                                                <p className="text-[9.5px] font-extrabold uppercase text-muted-foreground tracking-wider">Distance</p>
-                                                <p className="text-xs font-black text-foreground mt-0.5">{booking.route.distance}</p>
+                                                <MapIcon className="h-3.5 w-3.5 text-primary shrink-0" />
                                              </div>
-                                             <MapIcon className="h-3.5 w-3.5 text-primary shrink-0" />
-                                          </div>
-                                          <div className="bg-muted/30 border border-border/60 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                                             <div>
-                                                <p className="text-[9.5px] font-extrabold uppercase text-muted-foreground tracking-wider">Driving Time</p>
-                                                <p className="text-xs font-black text-foreground mt-0.5">{booking.route.duration}</p>
+                                             <div className="bg-muted/30 border border-border/60 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                                <div>
+                                                   <p className="text-[9px] font-extrabold uppercase text-muted-foreground tracking-wider">Driving Time</p>
+                                                   <p className="text-xs font-black text-foreground">{booking.route.duration}</p>
+                                                </div>
+                                                <Timer className="h-3.5 w-3.5 text-blue-500 shrink-0" />
                                              </div>
-                                             <Timer className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-                                          </div>
-                                          <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/60 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                                             <div>
-                                                <p className="text-[9.5px] font-extrabold uppercase text-emerald-700 dark:text-emerald-400 tracking-wider">Route Health</p>
-                                                <p className="text-xs font-black text-emerald-700 dark:text-emerald-400 mt-0.5">Optimal</p>
+                                             <div className="bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/60 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2">
+                                                <div>
+                                                   <p className="text-[9px] font-extrabold uppercase text-emerald-700 dark:text-emerald-400 tracking-wider">Route Health</p>
+                                                   <p className="text-xs font-black text-emerald-700 dark:text-emerald-400">Optimal</p>
+                                                </div>
+                                                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                                              </div>
-                                             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
                                           </div>
                                        </div>
                                     </div>
