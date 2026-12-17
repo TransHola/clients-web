@@ -5,6 +5,7 @@ import {
   previewBookingPolicyOutcome,
   applyClientCreditAndGovernanceLedger,
 } from "@/lib/client-policy-settlement"
+import { buildBookedItinerarySnapshot } from "@/lib/itinerary-comparison"
 
 export const dynamic = "force-dynamic"
 
@@ -119,6 +120,10 @@ export async function POST(
     const patch = targetReq.proposedPatch || {}
 
     if (decision === "accept") {
+      // Preserve immutable Booked Itinerary baseline before applying operational status/actual updates
+      nextDetails.bookedItinerarySnapshot =
+        prevDetails.bookedItinerarySnapshot || buildBookedItinerarySnapshot(booking, prevDetails)
+
       // Apply approved Operator patch atomically to live booking
       if (patch.status) {
         const nextStatus = String(patch.status).toLowerCase()
@@ -136,9 +141,12 @@ export async function POST(
 
         if (["en_route", "arrived", "in_progress", "active"].includes(nextStatus) && !booking.started_at) {
           dbPatch.started_at = patch.actualStartAt || nowIso
+          nextDetails.actualStartAt = patch.actualStartAt || prevDetails.actualStartAt || nowIso
         }
         if (nextStatus === "completed") {
-          dbPatch.completed_at = patch.actualEndAt || booking.completed_at || nowIso
+          const resolvedEnd = patch.actualEndAt || booking.completed_at || nowIso
+          dbPatch.completed_at = resolvedEnd
+          nextDetails.actualEndAt = patch.actualEndAt || prevDetails.actualEndAt || resolvedEnd
           dbPatch.cancelled_at = null
         } else if (nextStatus === "cancelled" || nextStatus === "no_show") {
           dbPatch.cancelled_at = booking.cancelled_at || nowIso
@@ -204,6 +212,9 @@ export async function POST(
       if (patch.actualEndAt !== undefined) {
         nextDetails.actualEndAt = patch.actualEndAt
         if (patch.actualEndAt) dbPatch.completed_at = patch.actualEndAt
+      }
+      if (Array.isArray(patch.actualStops)) {
+        nextDetails.actualStops = patch.actualStops
       }
       if (patch.vehicleId) {
         dbPatch.vehicle_id = patch.vehicleId
