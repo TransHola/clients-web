@@ -4,6 +4,7 @@ import {
   buildSupabaseUserObject,
   resolveVerifiedUserFromCookiesOrHeader,
 } from '@/lib/auth/clientSession'
+import { verifyRegisteredClientAccount } from '@/lib/security/authGuard'
 
 function withCors(res: NextResponse, origin?: string | null) {
   const allowed =
@@ -36,34 +37,30 @@ export async function GET(request: NextRequest) {
     )
   }
 
-  try {
-    const adminClient = createAdminClient()
-    const profilePromise = (adminClient as any)
-      .from('profiles')
-      .select('*')
-      .eq('id', resolved.user.id)
-      .maybeSingle()
-
-    const timeoutPromise = new Promise<{ data: null }>((resolve) =>
-      setTimeout(() => resolve({ data: null }), 2200)
+  const adminClient = createAdminClient()
+  const regCheck = await verifyRegisteredClientAccount(
+    adminClient,
+    resolved.user.id,
+    resolved.user.email
+  )
+  if (!regCheck.allowed || !regCheck.profile) {
+    return withCors(
+      NextResponse.json(
+        { message: regCheck.error || 'Account not registered on Client Portal.', status: 403 },
+        { status: 403 }
+      ),
+      origin
     )
-
-    const { data: profile } = await Promise.race([profilePromise, timeoutPromise])
-    if (profile) {
-      const enrichedUser = buildSupabaseUserObject({
-        id: resolved.user.id,
-        email: resolved.user.email,
-        user_metadata: resolved.user.user_metadata,
-        app_metadata: resolved.user.app_metadata,
-        profile,
-      })
-      return withCors(NextResponse.json(enrichedUser), origin)
-    }
-  } catch {
-    // Graceful fallback to verified JWT claims
   }
 
-  return withCors(NextResponse.json(resolved.user), origin)
+  const enrichedUser = buildSupabaseUserObject({
+    id: resolved.user.id,
+    email: resolved.user.email,
+    user_metadata: resolved.user.user_metadata,
+    app_metadata: resolved.user.app_metadata,
+    profile: regCheck.profile,
+  })
+  return withCors(NextResponse.json(enrichedUser), origin)
 }
 
 export async function PUT(request: NextRequest) {

@@ -10,6 +10,7 @@ import {
 } from '@/lib/auth/clientSession'
 import { loadCustomerSavedPaymentCards } from '@/app/api/auth/me/route'
 import { normalizePreferredCurrencyCode } from '@/lib/currency-preferences'
+import { verifyRegisteredClientAccount } from '@/lib/security/authGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,14 +44,26 @@ async function handleClaim(request: NextRequest, ticket: string) {
   }
 
   const adminClient = createAdminClient() as any
-  let profile: any = null
-  try {
-    const { data } = await Promise.race([
-      adminClient.from('profiles').select('*').eq('id', String(claims.sub)).maybeSingle(),
-      new Promise<{ data: null }>((r) => setTimeout(() => r({ data: null }), 1800)),
-    ])
-    profile = data || null
-  } catch {}
+  const regCheck = await verifyRegisteredClientAccount(
+    adminClient,
+    String(claims.sub),
+    String(claims.email)
+  )
+  if (!regCheck.allowed || !regCheck.profile) {
+    return withCors(
+      NextResponse.json(
+        {
+          authenticated: false,
+          error:
+            regCheck.error ||
+            'Access Denied: This email is not registered as a Client account.',
+        },
+        { status: regCheck.statusHttp || 403 }
+      ),
+      origin
+    )
+  }
+  const profile = regCheck.profile
 
   const bundle = await createClientSessionBundle({
     id: String(claims.sub),

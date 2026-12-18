@@ -5,6 +5,7 @@ import {
   recordLoginFailure,
   recordLoginSuccess,
   enforceConstantTime,
+  verifyRegisteredClientAccount,
   sanitizeAuthError,
 } from '@/lib/security/authGuard'
 import {
@@ -65,10 +66,25 @@ export async function POST(request: Request) {
 
     const env = check.envelope
     const adminClient = createAdminClient()
-    const [{ data: authUserRes }, { data: profile }] = await Promise.all([
+    const [{ data: authUserRes }, regCheck] = await Promise.all([
       adminClient.auth.admin.getUserById(env.userId),
-      (adminClient as any).from('profiles').select('*').eq('id', env.userId).maybeSingle(),
+      verifyRegisteredClientAccount(adminClient, env.userId, env.email),
     ])
+
+    if (!regCheck.allowed || !regCheck.profile) {
+      recordLoginFailure(clientIp, env.email)
+      await enforceConstantTime(startTime, 250)
+      return NextResponse.json(
+        {
+          error:
+            regCheck.error ||
+            'Access Denied: This email is not registered as a Client account.',
+        },
+        { status: regCheck.statusHttp || 403 }
+      )
+    }
+
+    const profile = regCheck.profile
 
     const bundle = await createClientSessionBundle({
       id: env.userId,

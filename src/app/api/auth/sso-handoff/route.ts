@@ -7,6 +7,7 @@ import {
   isTrustedEcosystemUrl,
   resolveVerifiedUserFromCookiesOrHeader,
 } from '@/lib/auth/clientSession'
+import { verifyRegisteredClientAccount } from '@/lib/security/authGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -47,15 +48,19 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(safeTarget, { status: 302 })
   }
 
-  let profile: any = null
-  try {
-    const adminClient = createAdminClient() as any
-    const { data } = await Promise.race([
-      adminClient.from('profiles').select('*').eq('id', resolved.user.id).maybeSingle(),
-      new Promise<{ data: null }>((r) => setTimeout(() => r({ data: null }), 1500)),
-    ])
-    profile = data || null
-  } catch {}
+  const adminClient = createAdminClient() as any
+  const regCheck = await verifyRegisteredClientAccount(
+    adminClient,
+    resolved.user.id,
+    resolved.user.email
+  )
+  if (!regCheck.allowed || !regCheck.profile) {
+    if (mode === 'json') {
+      return withCors(NextResponse.json({ authenticated: false, ssoTicket: null }, { status: 200 }), origin)
+    }
+    return NextResponse.redirect(safeTarget, { status: 302 })
+  }
+  const profile = regCheck.profile
 
   const enrichedUser = buildSupabaseUserObject({
     id: resolved.user.id,

@@ -9,8 +9,7 @@ import {
   verifySupabaseJwt,
 } from '@/lib/auth/clientSession'
 import {
-  ALLOWED_CLIENT_ROLES,
-  PROHIBITED_OPERATOR_ROLES,
+  verifyRegisteredClientAccount,
 } from '@/lib/security/authGuard'
 
 function withCors(res: NextResponse, origin?: string | null) {
@@ -66,11 +65,25 @@ export async function POST(request: NextRequest) {
     }
 
     const adminClient = createAdminClient()
-    const { data: profile } = await (adminClient as any)
-      .from('profiles')
-      .select('*')
-      .eq('id', fallback.id)
-      .maybeSingle()
+    const regCheck = await verifyRegisteredClientAccount(
+      adminClient,
+      fallback.id,
+      fallback.email
+    )
+    if (!regCheck.allowed || !regCheck.profile) {
+      return withCors(
+        NextResponse.json(
+          {
+            error: 'access_denied',
+            error_description:
+              regCheck.error || 'Account is not registered on the Client Portal.',
+          },
+          { status: 403 }
+        ),
+        origin
+      )
+    }
+    const profile = regCheck.profile
 
     const bundle = await createClientSessionBundle({
       id: fallback.id,
@@ -110,35 +123,25 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const { data: profile } = await (adminClient as any)
-    .from('profiles')
-    .select('*')
-    .eq('id', rpcUser.id)
-    .maybeSingle()
-
-  const role = (profile?.role || rpcUser.user_metadata?.role || 'client').toLowerCase().trim()
-  const status = (profile?.status || '').toLowerCase().trim()
-
-  if (status === 'suspended' || status === 'banned' || status === 'inactive') {
+  const regCheck = await verifyRegisteredClientAccount(
+    adminClient,
+    rpcUser.id,
+    rpcUser.email || email
+  )
+  if (!regCheck.allowed || !regCheck.profile) {
     return withCors(
-      NextResponse.json({ error: 'access_denied', error_description: 'Account suspended or deactivated.' }, { status: 403 }),
+      NextResponse.json(
+        {
+          error: 'access_denied',
+          error_description:
+            regCheck.error || 'Account is not registered on the Client Portal.',
+        },
+        { status: regCheck.statusHttp || 403 }
+      ),
       origin
     )
   }
-
-  if ((PROHIBITED_OPERATOR_ROLES as readonly string[]).includes(role)) {
-    return withCors(
-      NextResponse.json({ error: 'access_denied', error_description: 'Fleet Operators must sign in at operator.transhola.com.' }, { status: 403 }),
-      origin
-    )
-  }
-
-  if (role && !(ALLOWED_CLIENT_ROLES as readonly string[]).includes(role)) {
-    return withCors(
-      NextResponse.json({ error: 'access_denied', error_description: 'Unauthorized role for Client Portal.' }, { status: 403 }),
-      origin
-    )
-  }
+  const profile = regCheck.profile
 
   const bundle = await createClientSessionBundle({
     id: rpcUser.id,

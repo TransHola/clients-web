@@ -187,18 +187,148 @@ export const ALLOWED_CLIENT_ROLES = [
     'customer',
     'corporate',
     'government',
-    'superadmin',
-    'super_admin',
-    'admin',
-    ''
 ] as const;
 
 export const PROHIBITED_OPERATOR_ROLES = [
     'operator',
     'fleet_operator',
+    'fleet_owner',
+    'owner',
+    'transhola_partner',
     'driver',
-    'dispatcher'
+    'dispatcher',
+    'superadmin',
+    'super_admin',
+    'super-admin',
+    'system_owner',
+    'admin',
+    'manager',
 ] as const;
+
+export interface VerifiedClientRegistration {
+    allowed: boolean;
+    statusHttp?: number;
+    outcome?: 'account_suspended' | 'role_denied';
+    error?: string;
+    role?: string;
+    profile?: any;
+}
+
+/**
+ * Zero-Trust Client Portal Registration Guard:
+ * Strictly requires an active `public.profiles` row registered with a Client role
+ * (`client`, `customer`, `corporate`, `government`) and rejects unregistered `auth.users` rows,
+ * Fleet Operators (`company_profiles` / operator `staff_profiles`), and Platform SuperAdmins.
+ */
+export async function verifyRegisteredClientAccount(
+    adminClient: any,
+    userId: string,
+    email: string
+): Promise<VerifiedClientRegistration> {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!userId || !normalizedEmail) {
+        return {
+            allowed: false,
+            statusHttp: 403,
+            outcome: 'role_denied',
+            error: 'Access Denied: This email is not registered as a Client account.',
+        };
+    }
+
+    const [{ data: profileById }, { data: staffRows }, { data: operatorCompany }] = await Promise.all([
+        adminClient.from('profiles').select('*').eq('id', userId).maybeSingle(),
+        adminClient
+            .from('staff_profiles')
+            .select('id, company_id, role, status')
+            .or(`id.eq.${userId},user_id.eq.${userId}`)
+            .limit(1),
+        adminClient
+            .from('company_profiles')
+            .select('id, company_name')
+            .or(`user_id.eq.${userId},support_contact.ilike.${normalizedEmail}`)
+            .limit(1)
+            .maybeSingle(),
+    ]);
+
+    let profile = profileById;
+    if (!profile) {
+        const { data: profileByEmail } = await adminClient
+            .from('profiles')
+            .select('*')
+            .ilike('email', normalizedEmail)
+            .limit(1)
+            .maybeSingle();
+        profile = profileByEmail || null;
+    }
+
+    const staffProfile = Array.isArray(staffRows) && staffRows.length > 0 ? staffRows[0] : null;
+
+    if (operatorCompany?.id || (staffProfile && staffProfile.company_id)) {
+        return {
+            allowed: false,
+            statusHttp: 403,
+            outcome: 'role_denied',
+            error: 'Access Denied: This account is registered as a Fleet Operator. Please sign in at operator.transhola.com.',
+        };
+    }
+
+    if (staffProfile && !staffProfile.company_id) {
+        return {
+            allowed: false,
+            statusHttp: 403,
+            outcome: 'role_denied',
+            error: 'Access Denied: This email is not registered as a Client account.',
+        };
+    }
+
+    // Never synthesize a default 'client' role for orphaned/unregistered auth.users rows!
+    if (!profile?.id) {
+        return {
+            allowed: false,
+            statusHttp: 403,
+            outcome: 'role_denied',
+            error: 'Access Denied: This email is not registered on the Client Portal. Please create a Client account first.',
+        };
+    }
+
+    const status = String(profile.status || '').toLowerCase().trim();
+    if (status === 'suspended' || status === 'banned' || status === 'inactive') {
+        return {
+            allowed: false,
+            statusHttp: 403,
+            outcome: 'account_suspended',
+            error: 'Access denied. Your client account has been suspended or deactivated.',
+        };
+    }
+
+    const role = String(profile.role || '').toLowerCase().trim();
+    if ((PROHIBITED_OPERATOR_ROLES as readonly string[]).includes(role)) {
+        const isOperatorRole = ['operator', 'fleet_operator', 'fleet_owner', 'owner', 'transhola_partner', 'driver', 'dispatcher'].includes(role);
+        return {
+            allowed: false,
+            statusHttp: 403,
+            outcome: 'role_denied',
+            error: isOperatorRole
+                ? 'Access Denied: This account is registered as a Fleet Operator. Please sign in at operator.transhola.com.'
+                : 'Access Denied: This email is not registered as a Client account.',
+        };
+    }
+
+    if (!role || !(ALLOWED_CLIENT_ROLES as readonly string[]).includes(role)) {
+        return {
+            allowed: false,
+            statusHttp: 403,
+            outcome: 'role_denied',
+            error: 'Access Denied: This email is not registered as an authorized Client account.',
+        };
+    }
+
+    return {
+        allowed: true,
+        role,
+        profile,
+    };
+}
 
 export function sanitizeAuthError(error: any): string {
     if (!error) return "Invalid email or password.";

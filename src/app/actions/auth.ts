@@ -12,8 +12,7 @@ import {
   recordLoginFailure,
   recordLoginSuccess,
   enforceConstantTime,
-  ALLOWED_CLIENT_ROLES,
-  PROHIBITED_OPERATOR_ROLES,
+  verifyRegisteredClientAccount,
   sanitizeAuthError,
 } from '@/lib/security/authGuard'
 import {
@@ -113,38 +112,23 @@ export async function login(formData: FormData) {
     return { error: 'Invalid email or password.' }
   }
 
-  // 4. Role & Portal Isolation Guard
-  const { data: profile } = await (adminClient as any)
-    .from('profiles')
-    .select('*')
-    .eq('id', verifiedUser.id)
-    .maybeSingle()
-
-  const role = (profile?.role || verifiedUser.user_metadata?.role || 'client')
-    .toLowerCase()
-    .trim()
-  const status = (profile?.status || '').toLowerCase().trim()
-
-  if (status === 'suspended' || status === 'banned' || status === 'inactive') {
-    recordLoginFailure(clientIp, normalizedEmail)
-    await enforceConstantTime(startTime, 350)
-    return { error: 'Access denied. Your account has been suspended or deactivated.' }
-  }
-
-  if ((PROHIBITED_OPERATOR_ROLES as readonly string[]).includes(role)) {
+  // 4. Zero-Trust Client Portal Registration & Isolation Guard
+  const regCheck = await verifyRegisteredClientAccount(
+    adminClient,
+    verifiedUser.id,
+    normalizedEmail
+  )
+  if (!regCheck.allowed || !regCheck.profile) {
     recordLoginFailure(clientIp, normalizedEmail)
     await enforceConstantTime(startTime, 350)
     return {
       error:
-        'Access Denied: This account is registered as a Fleet Operator. Please log in at the Fleet Operators portal (operator.transhola.com).',
+        regCheck.error ||
+        'Access Denied: This email is not registered as a Client account.',
     }
   }
 
-  if (role && !(ALLOWED_CLIENT_ROLES as readonly string[]).includes(role)) {
-    recordLoginFailure(clientIp, normalizedEmail)
-    await enforceConstantTime(startTime, 350)
-    return { error: 'Access Denied: Unauthorized role for this portal.' }
-  }
+  const profile = regCheck.profile
 
   const userPhone =
     profile?.phone ||
@@ -241,10 +225,22 @@ export async function verifyClientLoginOtp(payload: {
 
   const env = check.envelope
   const adminClient = createAdminClient()
-  const [{ data: authUserRes }, { data: profile }] = await Promise.all([
+  const [{ data: authUserRes }, regCheck] = await Promise.all([
     adminClient.auth.admin.getUserById(env.userId),
-    (adminClient as any).from('profiles').select('*').eq('id', env.userId).maybeSingle(),
+    verifyRegisteredClientAccount(adminClient, env.userId, env.email),
   ])
+
+  if (!regCheck.allowed || !regCheck.profile) {
+    recordLoginFailure(clientIp, env.email)
+    await enforceConstantTime(startTime, 250)
+    return {
+      error:
+        regCheck.error ||
+        'Access Denied: This email is not registered as a Client account.',
+    }
+  }
+
+  const profile = regCheck.profile
 
   const authUser = authUserRes?.user
   const bundle = await createClientSessionBundle({
@@ -469,11 +465,19 @@ export async function updatePassword(formData: FormData) {
     protoHeader = reqHeaders.get('x-forwarded-proto') || 'https'
   } catch {}
 
-  const { data: profile } = await (adminClient as any)
-    .from('profiles')
-    .select('*')
-    .eq('id', updatedUser.id)
-    .maybeSingle()
+  const regCheck = await verifyRegisteredClientAccount(
+    adminClient,
+    updatedUser.id,
+    updatedUser.email || targetEmail
+  )
+  if (!regCheck.allowed || !regCheck.profile) {
+    return {
+      error:
+        regCheck.error ||
+        'Access Denied: This email is not registered as a Client account.',
+    }
+  }
+  const profile = regCheck.profile
 
   const bundle = await createClientSessionBundle({
     id: updatedUser.id,

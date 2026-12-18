@@ -10,6 +10,7 @@ import {
   resolveVerifiedUserFromCookiesOrHeader,
 } from '@/lib/auth/clientSession'
 import { normalizePreferredCurrencyCode } from '@/lib/currency-preferences'
+import { verifyRegisteredClientAccount } from '@/lib/security/authGuard'
 
 export const dynamic = 'force-dynamic'
 
@@ -144,22 +145,22 @@ export async function GET(request: NextRequest) {
     )
   }
 
-  let profile: any = null
   const adminClient = createAdminClient()
-  try {
-    const profilePromise = (adminClient as any)
-      .from('profiles')
-      .select('*')
-      .eq('id', resolved.user.id)
-      .maybeSingle()
-
-    const timeoutPromise = new Promise<{ data: null }>((resolve) =>
-      setTimeout(() => resolve({ data: null }), 2200)
+  const regCheck = await verifyRegisteredClientAccount(
+    adminClient,
+    resolved.user.id,
+    resolved.user.email
+  )
+  if (!regCheck.allowed || !regCheck.profile) {
+    const deniedRes = NextResponse.json(
+      { authenticated: false, user: null, profile: null, savedCards: [] },
+      { status: 200 }
     )
-
-    const { data } = await Promise.race([profilePromise, timeoutPromise])
-    profile = data || null
-  } catch {}
+    deniedRes.cookies.set(CLIENT_SESSION_COOKIE, '', { path: '/', maxAge: 0, expires: new Date(0) })
+    deniedRes.cookies.set(SUPABASE_SSR_COOKIE, '', { path: '/', maxAge: 0, expires: new Date(0) })
+    return withCors(deniedRes, origin)
+  }
+  const profile = regCheck.profile
 
   const enrichedUser = buildSupabaseUserObject({
     id: resolved.user.id,

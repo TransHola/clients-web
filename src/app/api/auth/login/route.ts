@@ -12,8 +12,7 @@ import {
   recordLoginFailure,
   recordLoginSuccess,
   enforceConstantTime,
-  ALLOWED_CLIENT_ROLES,
-  PROHIBITED_OPERATOR_ROLES,
+  verifyRegisteredClientAccount,
   sanitizeAuthError,
 } from '@/lib/security/authGuard'
 import {
@@ -214,19 +213,13 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // 4. Role & Portal Isolation Guard
-    const { data: profile } = await (adminClient as any)
-      .from('profiles')
-      .select('*')
-      .eq('id', verifiedUser.id)
-      .maybeSingle()
-
-    const role = (profile?.role || verifiedUser.user_metadata?.role || 'client')
-      .toLowerCase()
-      .trim()
-    const status = (profile?.status || '').toLowerCase().trim()
-
-    if (status === 'suspended' || status === 'banned' || status === 'inactive') {
+    // 4. Zero-Trust Client Portal Registration & Isolation Guard
+    const regCheck = await verifyRegisteredClientAccount(
+      adminClient,
+      verifiedUser.id,
+      normalizedEmail
+    )
+    if (!regCheck.allowed || !regCheck.profile) {
       recordLoginFailure(clientIp, normalizedEmail)
       await recordPortalAuthAttempt(adminClient, {
         email: normalizedEmail,
@@ -235,33 +228,9 @@ export async function POST(request: NextRequest) {
         ip: clientIp,
         userAgent,
         country,
-        outcome: 'account_suspended',
+        outcome: regCheck.outcome || 'role_denied',
         blockedAutomatically: true,
-        reason: `Blocked sign-in from ${status} client account`,
-        policy: gate.policy,
-      })
-      await enforceConstantTime(startTime, 350)
-      return withCors(
-        NextResponse.json(
-          { error: 'Access denied. Your account has been suspended or deactivated.' },
-          { status: 403 }
-        ),
-        origin
-      )
-    }
-
-    if ((PROHIBITED_OPERATOR_ROLES as readonly string[]).includes(role)) {
-      recordLoginFailure(clientIp, normalizedEmail)
-      await recordPortalAuthAttempt(adminClient, {
-        email: normalizedEmail,
-        userId: verifiedUser.id,
-        portal: 'clients-web',
-        ip: clientIp,
-        userAgent,
-        country,
-        outcome: 'role_denied',
-        blockedAutomatically: true,
-        reason: `Portal isolation blocked operator role '${role}' on Client Portal`,
+        reason: regCheck.error || 'Blocked unregistered or non-client account on Client Portal',
         policy: gate.policy,
       })
       await enforceConstantTime(startTime, 350)
@@ -269,37 +238,17 @@ export async function POST(request: NextRequest) {
         NextResponse.json(
           {
             error:
-              'Access Denied: This account is registered as a Fleet Operator. Please log in at the Fleet Operators portal (operator.transhola.com).',
+              regCheck.error ||
+              'Access Denied: This email is not registered as a Client account.',
           },
-          { status: 403 }
+          { status: regCheck.statusHttp || 403 }
         ),
         origin
       )
     }
 
-    if (role && !(ALLOWED_CLIENT_ROLES as readonly string[]).includes(role)) {
-      recordLoginFailure(clientIp, normalizedEmail)
-      await recordPortalAuthAttempt(adminClient, {
-        email: normalizedEmail,
-        userId: verifiedUser.id,
-        portal: 'clients-web',
-        ip: clientIp,
-        userAgent,
-        country,
-        outcome: 'role_denied',
-        blockedAutomatically: true,
-        reason: `Unauthorized role '${role}' blocked on Client Portal`,
-        policy: gate.policy,
-      })
-      await enforceConstantTime(startTime, 350)
-      return withCors(
-        NextResponse.json(
-          { error: 'Access Denied: Unauthorized role for this portal.' },
-          { status: 403 }
-        ),
-        origin
-      )
-    }
+    const profile = regCheck.profile
+    const role = regCheck.role || 'client'
 
     const userPhone =
       profile?.phone ||

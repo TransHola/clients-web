@@ -154,7 +154,11 @@ export async function proxy(request: NextRequest) {
   }
 
   // If genuinely authenticated with a verified customer session and visiting /login or /register
-  if (user && (pathname === '/login' || pathname === '/register')) {
+  if (
+    user &&
+    !request.nextUrl.searchParams.has('error') &&
+    (pathname === '/login' || pathname === '/register')
+  ) {
     const safeTarget = sanitizeClientRedirect(request.nextUrl.searchParams.get('redirect'), '/')
     return applyClientSecurityHeaders(NextResponse.redirect(new URL(safeTarget, request.url)))
   }

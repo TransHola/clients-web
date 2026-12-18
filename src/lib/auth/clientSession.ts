@@ -82,11 +82,21 @@ export async function verifySupabaseJwt(token: string, secret = DEFAULT_JWT_SECR
     const nowSec = Math.floor(Date.now() / 1000)
     if (typeof payload.exp === 'number' && payload.exp < nowSec) return null
 
-    // Reject legacy static kong token by exp=1983812996 without transhola_client marker
+    // Enforce strict Client Portal claim isolation: reject tokens minted for Operator or SuperAdmin portals
     const providers: string[] = Array.isArray(payload?.app_metadata?.providers)
       ? payload.app_metadata.providers
       : []
-    if (payload.exp === 1983812996 && !providers.includes('transhola_client')) {
+    const isClientToken =
+      providers.includes('transhola_client') || payload.iss === 'transhola-sso'
+    if (!isClientToken) {
+      return null
+    }
+
+    const metaRole = String(payload?.user_metadata?.role || '').toLowerCase().trim()
+    if (
+      metaRole &&
+      !['client', 'customer', 'corporate', 'government'].includes(metaRole)
+    ) {
       return null
     }
 
