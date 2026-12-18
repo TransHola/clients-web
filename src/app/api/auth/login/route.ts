@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   CLIENT_TRUSTED_DEVICE_COOKIE,
   issueClientOtpChallenge,
+  resolveClientAuthOtpPolicy,
   verifyClientTrustedDeviceCookie,
 } from '@/lib/security/loginOtpGuard'
 import {
@@ -266,12 +267,25 @@ export async function POST(request: NextRequest) {
     const isExpressLandingCheckout =
       (Boolean(origin) && isTrustedEcosystemOrigin(origin) && origin !== 'https://client.transhola.com') ||
       (Boolean(effectiveBrandHost) && isTrustedEcosystemHost(effectiveBrandHost) && effectiveBrandHost !== 'client.transhola.com')
+    const clientCountry = (profile as any)?.country || country || 'GLOBAL'
+    const authPolicy = await resolveClientAuthOtpPolicy(adminClient, clientCountry)
+
     const trustedCookie = request.cookies.get(CLIENT_TRUSTED_DEVICE_COOKIE)?.value
-    const isDeviceTrusted = verifyClientTrustedDeviceCookie(
-      trustedCookie,
-      verifiedUser.id,
-      normalizedEmail
-    )
+    const isDeviceTrusted =
+      !authPolicy.webRequiresOtpEveryLogin &&
+      authPolicy.webTrustedDurationSeconds > 0 &&
+      verifyClientTrustedDeviceCookie(
+        trustedCookie,
+        verifiedUser.id,
+        normalizedEmail,
+        {
+          currentUserAgent: userAgent,
+          currentCountry: country || clientCountry,
+          requireSameDevice: authPolicy.webRequireOtpOnNewDevice,
+          requireSameCountry: authPolicy.webRequireOtpOnIpOrCountryChange,
+          maxAllowedWindowSeconds: authPolicy.webTrustedDurationSeconds,
+        }
+      )
 
     if (!isExpressLandingCheckout && !isDeviceTrusted) {
       const challenge = await issueClientOtpChallenge({
@@ -279,8 +293,10 @@ export async function POST(request: NextRequest) {
         email: normalizedEmail,
         rememberMe: rememberMe !== false,
         redirectTo,
+        country: clientCountry,
         clientIp,
         userAgent,
+        otpValidityMinutes: authPolicy.otpCodeExpiryMinutes,
       })
 
       if (!challenge.ok) {

@@ -27,6 +27,7 @@ import {
   CLIENT_TRUSTED_DEVICE_COOKIE,
   issueClientOtpChallenge,
   resendClientOtpCode,
+  resolveClientAuthOtpPolicy,
   signClientTrustedDeviceCookie,
   verifyClientOtpCode,
   verifyClientTrustedDeviceCookie,
@@ -140,14 +141,31 @@ export async function login(formData: FormData) {
       ? `/verify?email=${encodeURIComponent(normalizedEmail)}&phone=${encodeURIComponent(userPhone)}`
       : '/'
 
-  // 5. Enforce 7-digit Email Verification unless device already holds a signed trusted-device cookie
+  // 5. Enforce Dynamic Client Login OTP & Trusted-Device Policy (Per-Country Override -> Global Master Config)
+  const geoCountry =
+    reqHeadersObj?.get('cf-ipcountry') ||
+    reqHeadersObj?.get('x-vercel-ip-country') ||
+    ''
+  const clientCountry = (profile as any)?.country || geoCountry || 'GLOBAL'
+  const authPolicy = await resolveClientAuthOtpPolicy(adminClient, clientCountry)
+
   const cookieStore = await cookies()
   const trustedDeviceVal = cookieStore.get(CLIENT_TRUSTED_DEVICE_COOKIE)?.value
-  const isDeviceTrusted = verifyClientTrustedDeviceCookie(
-    trustedDeviceVal,
-    verifiedUser.id,
-    normalizedEmail
-  )
+  const isDeviceTrusted =
+    !authPolicy.webRequiresOtpEveryLogin &&
+    authPolicy.webTrustedDurationSeconds > 0 &&
+    verifyClientTrustedDeviceCookie(
+      trustedDeviceVal,
+      verifiedUser.id,
+      normalizedEmail,
+      {
+        currentUserAgent: userAgent,
+        currentCountry: geoCountry || clientCountry,
+        requireSameDevice: authPolicy.webRequireOtpOnNewDevice,
+        requireSameCountry: authPolicy.webRequireOtpOnIpOrCountryChange,
+        maxAllowedWindowSeconds: authPolicy.webTrustedDurationSeconds,
+      }
+    )
 
   if (!isDeviceTrusted) {
     const challenge = await issueClientOtpChallenge({
@@ -155,8 +173,10 @@ export async function login(formData: FormData) {
       email: normalizedEmail,
       rememberMe,
       redirectTo: targetRedirect,
+      country: clientCountry,
       clientIp,
       userAgent,
+      otpValidityMinutes: authPolicy.otpCodeExpiryMinutes,
     })
 
     if (!challenge.ok) {
@@ -209,11 +229,18 @@ export async function verifyClientLoginOtp(payload: {
   let hostHeader: string | null = null
   let protoHeader: string | null = 'https'
 
+  let userAgent = 'Unknown Browser'
+  let geoCountry = ''
   try {
     const reqHeaders = await headers()
     clientIp = extractClientIp(reqHeaders)
     hostHeader = reqHeaders.get('x-forwarded-host') || reqHeaders.get('host')
     protoHeader = reqHeaders.get('x-forwarded-proto') || 'https'
+    userAgent = reqHeaders.get('user-agent') || 'Unknown Browser'
+    geoCountry =
+      reqHeaders.get('cf-ipcountry') ||
+      reqHeaders.get('x-vercel-ip-country') ||
+      ''
   } catch {}
 
   const check = verifyClientOtpCode(payload?.challengeToken, payload?.otpCode)
@@ -256,18 +283,32 @@ export async function verifyClientLoginOtp(payload: {
   cookieStore.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
   cookieStore.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
 
-  if (env.rememberMe) {
+  const clientCountry =
+    (profile as any)?.country || env.country || geoCountry || 'GLOBAL'
+  const authPolicy = await resolveClientAuthOtpPolicy(adminClient, clientCountry)
+
+  if (
+    !authPolicy.webRequiresOtpEveryLogin &&
+    authPolicy.webTrustedDurationSeconds > 0 &&
+    env.rememberMe
+  ) {
     cookieStore.set(
       CLIENT_TRUSTED_DEVICE_COOKIE,
-      signClientTrustedDeviceCookie(env.userId, env.email),
+      signClientTrustedDeviceCookie(env.userId, env.email, {
+        ttlSeconds: authPolicy.webTrustedDurationSeconds,
+        userAgent,
+        country: geoCountry || clientCountry,
+      }),
       {
         httpOnly: true,
         secure: protoHeader === 'https',
         sameSite: 'lax',
         path: '/',
-        maxAge: 30 * 24 * 3600,
+        maxAge: authPolicy.webTrustedDurationSeconds,
       }
     )
+  } else if (authPolicy.webRequiresOtpEveryLogin) {
+    cookieStore.delete(CLIENT_TRUSTED_DEVICE_COOKIE)
   }
 
   recordLoginSuccess(clientIp, env.email)

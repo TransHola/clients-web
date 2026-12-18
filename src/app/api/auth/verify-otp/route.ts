@@ -17,6 +17,7 @@ import {
 import {
   CLIENT_TRUSTED_DEVICE_COOKIE,
   resendClientOtpCode,
+  resolveClientAuthOtpPolicy,
   signClientTrustedDeviceCookie,
   verifyClientOtpCode,
 } from '@/lib/security/loginOtpGuard'
@@ -108,18 +109,36 @@ export async function POST(request: Request) {
     res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
     res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
 
-    if (env.rememberMe) {
+    const geoCountry =
+      request.headers.get('cf-ipcountry') ||
+      request.headers.get('x-vercel-ip-country') ||
+      ''
+    const clientCountry =
+      (profile as any)?.country || env.country || geoCountry || 'GLOBAL'
+    const authPolicy = await resolveClientAuthOtpPolicy(adminClient, clientCountry)
+
+    if (
+      !authPolicy.webRequiresOtpEveryLogin &&
+      authPolicy.webTrustedDurationSeconds > 0 &&
+      env.rememberMe
+    ) {
       res.cookies.set(
         CLIENT_TRUSTED_DEVICE_COOKIE,
-        signClientTrustedDeviceCookie(env.userId, env.email),
+        signClientTrustedDeviceCookie(env.userId, env.email, {
+          ttlSeconds: authPolicy.webTrustedDurationSeconds,
+          userAgent,
+          country: geoCountry || clientCountry,
+        }),
         {
           httpOnly: true,
           secure: proto === 'https',
           sameSite: 'lax',
           path: '/',
-          maxAge: 30 * 24 * 3600,
+          maxAge: authPolicy.webTrustedDurationSeconds,
         }
       )
+    } else if (authPolicy.webRequiresOtpEveryLogin) {
+      res.cookies.delete(CLIENT_TRUSTED_DEVICE_COOKIE)
     }
 
     return res

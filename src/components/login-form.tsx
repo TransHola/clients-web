@@ -18,6 +18,7 @@ import {
   EyeOff,
   KeyRound,
   RefreshCw,
+  Fingerprint,
 } from "lucide-react"
 import { useSearchParams } from "next/navigation"
 
@@ -53,6 +54,15 @@ export function LoginForm({
   const [otpCode, setOtpCode] = useState("")
   const [resendCooldown, setResendCooldown] = useState(0)
   const otpInputRef = useRef<HTMLInputElement | null>(null)
+  const [liveAuthPolicy, setLiveAuthPolicy] = useState<{
+    requiresEveryLogin: boolean
+    checkboxLabel: string
+    passkeyEnabled: boolean
+  }>({
+    requiresEveryLogin: false,
+    checkboxLabel: "Trust this device for 30 days before requiring OTP",
+    passkeyEnabled: true,
+  })
 
   const searchParams = useSearchParams()
   const redirectTarget = searchParams.get('redirect')
@@ -85,6 +95,24 @@ export function LoginForm({
           setValue("email", stored)
           setValue("rememberMe", true)
       }
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), 2500)
+      const qs = stored ? `?email=${encodeURIComponent(stored)}` : ""
+      fetch(`/api/auth/policy${qs}`, { signal: ctrl.signal, cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+              if (d?.policy) {
+                  setLiveAuthPolicy({
+                      requiresEveryLogin: Boolean(d.policy.webRequiresOtpEveryLogin),
+                      checkboxLabel:
+                          d.policy.webCheckboxLabel ||
+                          "Trust this device for 30 days before requiring OTP",
+                      passkeyEnabled: Boolean(d.policy.webBiometricPasskeyEnabled),
+                  })
+              }
+          })
+          .catch(() => {})
+          .finally(() => clearTimeout(timer))
   }, [setValue])
 
   // Seamless Cross-Brand SSO Continuity: if user already has an active Client Portal session and arrived with an external brand redirect (e.g. BusHola), hand off immediately without asking to sign in again
@@ -482,20 +510,43 @@ export function LoginForm({
             )}
         </div>
 
-        <div className="flex items-center space-x-2 pt-1 pb-1 ml-1">
-            <input
-                type="checkbox"
-                id="rememberMe"
-                {...register("rememberMe")}
-                className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/50 text-blue-600 focus:ring-blue-500/50"
-            />
-            <label
-                htmlFor="rememberMe"
-                className="text-sm font-medium text-slate-600 dark:text-slate-400 select-none cursor-pointer"
-            >
-                Trust this device for 30 days
-            </label>
-        </div>
+        {liveAuthPolicy.requiresEveryLogin ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200/70 dark:border-blue-800/60 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                <span className="inline-flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                    {liveAuthPolicy.checkboxLabel}
+                </span>
+                {liveAuthPolicy.passkeyEnabled && (
+                    <span className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        <Fingerprint className="w-3.5 h-3.5" />
+                        Passkey
+                    </span>
+                )}
+            </div>
+        ) : (
+            <div className="flex items-center justify-between gap-2 pt-1 pb-1 ml-1">
+                <div className="flex items-center space-x-2">
+                    <input
+                        type="checkbox"
+                        id="rememberMe"
+                        {...register("rememberMe")}
+                        className="w-4 h-4 rounded border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900/50 text-blue-600 focus:ring-blue-500/50"
+                    />
+                    <label
+                        htmlFor="rememberMe"
+                        className="text-sm font-medium text-slate-600 dark:text-slate-400 select-none cursor-pointer"
+                    >
+                        {liveAuthPolicy.checkboxLabel}
+                    </label>
+                </div>
+                {liveAuthPolicy.passkeyEnabled && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        <Fingerprint className="w-3.5 h-3.5" />
+                        Passkey
+                    </span>
+                )}
+            </div>
+        )}
 
         <BotShieldBadge
             action="login"

@@ -16,6 +16,7 @@ export interface ClientOtpEnvelope {
   email: string
   rememberMe: boolean
   redirectTo: string
+  country?: string | null
   clientIp: string
   userAgent: string
   attemptTimeUtc: string
@@ -48,9 +49,230 @@ function computeOtpDigest(challengeId: string, email: string, otpCode: string): 
     .digest('hex')
 }
 
-export function signClientTrustedDeviceCookie(userId: string, email: string): string {
-  const expSec = Math.floor(Date.now() / 1000) + 30 * 24 * 3600
-  const payload = `v1.${userId}.${Buffer.from(email.toLowerCase()).toString('base64url')}.${expSec}`
+function computeClientUaHash(userAgent: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`cw-ua::${String(userAgent || 'unknown').trim().toLowerCase()}`)
+    .digest('hex')
+    .slice(0, 16)
+}
+
+export interface ClientEffectiveAuthPolicy {
+  source: 'global_master' | 'country_override'
+  countryCode: string
+  webOtpRequirementMode: 'every_login' | 'trusted_duration' | 'adaptive_step_up'
+  webRequiresOtpEveryLogin: boolean
+  webTrustedDurationSeconds: number
+  webCheckboxLabel: string
+  webRequireOtpOnNewDevice: boolean
+  webRequireOtpOnIpOrCountryChange: boolean
+  otpCodeExpiryMinutes: number
+  webIdleSessionTimeoutMinutes: number
+  webBiometricPasskeyEnabled: boolean
+  mobileOtpRequirementMode: 'every_login' | 'trusted_duration'
+  mobileTrustedDurationSeconds: number
+  mobileBiometricAuthEnabled: boolean
+  mobileAllowedBiometricModalities: string
+}
+
+const cwPolicyCache = new Map<string, { expiresAt: number; value: ClientEffectiveAuthPolicy }>()
+
+function clientUnitToSeconds(val: number, unit: string): number {
+  const clean = Math.max(0, Number(val) || 0)
+  if (clean === 0) return 0
+  if (unit === 'minutes') return Math.round(clean * 60)
+  if (unit === 'hours') return Math.round(clean * 3600)
+  return Math.round(clean * 86400)
+}
+
+function formatClientDurationText(val: number, unit: string): string {
+  const clean = Math.max(1, Number(val) || 30)
+  const base = unit === 'minutes' ? 'minute' : unit === 'hours' ? 'hour' : 'day'
+  return `${clean} ${clean === 1 ? base : `${base}s`}`
+}
+
+export async function resolveClientAuthOtpPolicy(
+  adminClient: any,
+  rawCountry?: string | null
+): Promise<ClientEffectiveAuthPolicy> {
+  const normCountry = String(rawCountry || 'GLOBAL').trim().toUpperCase() || 'GLOBAL'
+  const now = Date.now()
+  const cached = cwPolicyCache.get(normCountry)
+  if (cached && cached.expiresAt > now) {
+    return cached.value
+  }
+
+  const fallback: ClientEffectiveAuthPolicy = {
+    source: 'global_master',
+    countryCode: 'GLOBAL',
+    webOtpRequirementMode: 'trusted_duration',
+    webRequiresOtpEveryLogin: false,
+    webTrustedDurationSeconds: 30 * 86400,
+    webCheckboxLabel: 'Trust this device for 30 days before requiring OTP',
+    webRequireOtpOnNewDevice: true,
+    webRequireOtpOnIpOrCountryChange: false,
+    otpCodeExpiryMinutes: 10,
+    webIdleSessionTimeoutMinutes: 240,
+    webBiometricPasskeyEnabled: true,
+    mobileOtpRequirementMode: 'trusted_duration',
+    mobileTrustedDurationSeconds: 90 * 86400,
+    mobileBiometricAuthEnabled: true,
+    mobileAllowedBiometricModalities: 'facial_and_fingerprint',
+  }
+
+  try {
+    const codes = normCountry !== 'GLOBAL' ? ['GLOBAL', normCountry] : ['GLOBAL']
+    const { data: rows } = await Promise.race([
+      adminClient
+        .from('country_configurations')
+        .select('country_code, country_name, config')
+        .in('country_code', codes),
+      new Promise<{ data: null }>((r) => setTimeout(() => r({ data: null }), 1800)),
+    ])
+
+    const list = Array.isArray(rows) ? rows : []
+    const globalRow = list.find(
+      (r: any) => String(r.country_code || '').toUpperCase() === 'GLOBAL'
+    )
+    let countryRow =
+      normCountry !== 'GLOBAL'
+        ? list.find((r: any) => String(r.country_code || '').toUpperCase() === normCountry)
+        : null
+
+    if (!countryRow && normCountry !== 'GLOBAL' && normCountry.length >= 2) {
+      if (normCountry === 'UAE') {
+        const { data: ae } = await adminClient
+          .from('country_configurations')
+          .select('country_code, country_name, config')
+          .eq('country_code', 'AE')
+          .maybeSingle()
+        if (ae) countryRow = ae
+      } else {
+        const { data: byName } = await adminClient
+          .from('country_configurations')
+          .select('country_code, country_name, config')
+          .ilike('country_name', `%${normCountry}%`)
+          .limit(1)
+        if (Array.isArray(byName) && byName[0]) countryRow = byName[0]
+      }
+    }
+
+    const globalCfg = (globalRow?.config as Record<string, any>) || {}
+    const rawGlobal =
+      globalCfg.clientSecurityLoginPolicy ?? globalCfg.securityLoginPolicy ?? null
+
+    let activeRaw: any = rawGlobal
+    let source: 'global_master' | 'country_override' = 'global_master'
+    let sourceCountry = 'GLOBAL'
+
+    if (countryRow && String(countryRow.country_code || '').toUpperCase() !== 'GLOBAL') {
+      const cCfg = (countryRow.config as Record<string, any>) || {}
+      const rawCountryObj = cCfg.clientSecurityLoginPolicy
+      if (
+        rawCountryObj &&
+        typeof rawCountryObj === 'object' &&
+        rawCountryObj.inheritGlobalPolicy === false
+      ) {
+        activeRaw = rawCountryObj
+        source = 'country_override'
+        sourceCountry = String(countryRow.country_code).toUpperCase()
+      }
+    }
+
+    if (!activeRaw || typeof activeRaw !== 'object') {
+      cwPolicyCache.set(normCountry, { expiresAt: now + 5000, value: fallback })
+      return fallback
+    }
+
+    const mode: 'every_login' | 'trusted_duration' | 'adaptive_step_up' =
+      activeRaw.webOtpRequirementMode === 'every_login' ||
+      activeRaw.webOtpRequirementMode === 'adaptive_step_up' ||
+      activeRaw.webOtpRequirementMode === 'trusted_duration'
+        ? activeRaw.webOtpRequirementMode
+        : activeRaw.enforce2FA === true
+          ? 'every_login'
+          : 'trusted_duration'
+
+    const durVal = Math.max(1, Number(activeRaw.webOtpDurationValue ?? 30) || 30)
+    const durUnit =
+      activeRaw.webOtpDurationUnit === 'minutes' ||
+      activeRaw.webOtpDurationUnit === 'hours' ||
+      activeRaw.webOtpDurationUnit === 'days'
+        ? activeRaw.webOtpDurationUnit
+        : 'days'
+
+    const requiresEvery = mode === 'every_login'
+    const trustedSec = requiresEvery ? 0 : clientUnitToSeconds(durVal, durUnit)
+    const humanDur = formatClientDurationText(durVal, durUnit)
+
+    const mobMode: 'every_login' | 'trusted_duration' =
+      activeRaw.mobileOtpRequirementMode === 'every_login' ? 'every_login' : 'trusted_duration'
+    const mobVal = Math.max(1, Number(activeRaw.mobileOtpDurationValue ?? 90) || 90)
+    const mobUnit = activeRaw.mobileOtpDurationUnit === 'hours' ? 'hours' : 'days'
+
+    const resolved: ClientEffectiveAuthPolicy = {
+      source,
+      countryCode: sourceCountry,
+      webOtpRequirementMode: mode,
+      webRequiresOtpEveryLogin: requiresEvery,
+      webTrustedDurationSeconds: trustedSec,
+      webCheckboxLabel: requiresEvery
+        ? 'Mandatory 7-digit OTP enforced on every sign-in'
+        : `Trust this device for ${humanDur} before requiring OTP`,
+      webRequireOtpOnNewDevice:
+        activeRaw.webRequireOtpOnNewDevice !== undefined
+          ? Boolean(activeRaw.webRequireOtpOnNewDevice)
+          : true,
+      webRequireOtpOnIpOrCountryChange:
+        activeRaw.webRequireOtpOnIpOrCountryChange !== undefined
+          ? Boolean(activeRaw.webRequireOtpOnIpOrCountryChange)
+          : false,
+      otpCodeExpiryMinutes: Math.min(
+        60,
+        Math.max(2, Number(activeRaw.otpCodeExpiryMinutes ?? 10) || 10)
+      ),
+      webIdleSessionTimeoutMinutes: Math.max(
+        5,
+        Number(
+          activeRaw.webIdleSessionTimeoutMinutes ?? activeRaw.sessionTimeoutMins ?? 240
+        ) || 240
+      ),
+      webBiometricPasskeyEnabled:
+        activeRaw.webBiometricPasskeyEnabled !== undefined
+          ? Boolean(activeRaw.webBiometricPasskeyEnabled)
+          : true,
+      mobileOtpRequirementMode: mobMode,
+      mobileTrustedDurationSeconds:
+        mobMode === 'every_login' ? 0 : clientUnitToSeconds(mobVal, mobUnit),
+      mobileBiometricAuthEnabled:
+        activeRaw.mobileBiometricAuthEnabled !== undefined
+          ? Boolean(activeRaw.mobileBiometricAuthEnabled)
+          : true,
+      mobileAllowedBiometricModalities:
+        activeRaw.mobileAllowedBiometricModalities || 'facial_and_fingerprint',
+    }
+
+    cwPolicyCache.set(normCountry, { expiresAt: now + 5000, value: resolved })
+    return resolved
+  } catch {
+    return fallback
+  }
+}
+
+export function signClientTrustedDeviceCookie(
+  userId: string,
+  email: string,
+  options?: {
+    ttlSeconds?: number
+    userAgent?: string
+    country?: string
+  }
+): string {
+  const ttl = Math.max(60, Math.round(options?.ttlSeconds ?? 30 * 24 * 3600))
+  const expSec = Math.floor(Date.now() / 1000) + ttl
+  const uaHash = computeClientUaHash(options?.userAgent || '')
+  const ctry = String(options?.country || 'GLOBAL').trim().toUpperCase() || 'GLOBAL'
+  const payload = `v2.${userId}.${Buffer.from(email.toLowerCase()).toString('base64url')}.${expSec}.${uaHash}.${ctry}`
   const sig = crypto.createHmac('sha256', OTP_SIGNING_SECRET).update(payload).digest('hex')
   return `${payload}.${sig}`
 }
@@ -58,10 +280,63 @@ export function signClientTrustedDeviceCookie(userId: string, email: string): st
 export function verifyClientTrustedDeviceCookie(
   cookieVal: string | undefined | null,
   expectedUserId: string,
-  expectedEmail: string
+  expectedEmail: string,
+  options?: {
+    currentUserAgent?: string
+    currentCountry?: string
+    requireSameDevice?: boolean
+    requireSameCountry?: boolean
+    maxAllowedWindowSeconds?: number
+  }
 ): boolean {
   if (!cookieVal) return false
+  if (options?.maxAllowedWindowSeconds !== undefined && options.maxAllowedWindowSeconds <= 0) {
+    return false
+  }
   const parts = cookieVal.split('.')
+  if (parts[0] === 'v2' && parts.length === 7) {
+    const [, uid, emailB64, expStr, uaHash, savedCountry, sig] = parts
+    const expSec = Number(expStr)
+    const nowSec = Math.floor(Date.now() / 1000)
+    if (uid !== expectedUserId || !Number.isFinite(expSec) || expSec <= nowSec) {
+      return false
+    }
+    try {
+      const decodedEmail = Buffer.from(emailB64, 'base64url').toString('utf8')
+      if (decodedEmail !== expectedEmail.toLowerCase()) return false
+      const payload = `v2.${uid}.${emailB64}.${expStr}.${uaHash}.${savedCountry}`
+      const expectedSig = crypto
+        .createHmac('sha256', OTP_SIGNING_SECRET)
+        .update(payload)
+        .digest('hex')
+      const validSig =
+        sig.length === expectedSig.length &&
+        crypto.timingSafeEqual(Buffer.from(sig, 'hex'), Buffer.from(expectedSig, 'hex'))
+      if (!validSig) return false
+
+      if (options?.requireSameDevice && options?.currentUserAgent) {
+        if (uaHash && uaHash !== computeClientUaHash(options.currentUserAgent)) {
+          return false
+        }
+      }
+      if (options?.requireSameCountry && options?.currentCountry) {
+        const curr = options.currentCountry.trim().toUpperCase()
+        if (
+          savedCountry &&
+          savedCountry !== 'GLOBAL' &&
+          curr &&
+          curr !== 'GLOBAL' &&
+          savedCountry !== curr
+        ) {
+          return false
+        }
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
   if (parts.length !== 5 || parts[0] !== 'v1') return false
   const [, uid, emailB64, expStr, sig] = parts
   const expSec = Number(expStr)
@@ -156,13 +431,19 @@ export async function issueClientOtpChallenge(params: {
   email: string
   rememberMe: boolean
   redirectTo: string
+  country?: string | null
   clientIp: string
   userAgent: string
   resendCount?: number
+  otpValidityMinutes?: number
 }) {
   const otpCode = String(crypto.randomInt(1_000_000, 10_000_000))
   const challengeId = crypto.randomBytes(16).toString('hex')
   const now = Date.now()
+  const effectiveTtlMs =
+    params.otpValidityMinutes && params.otpValidityMinutes >= 2
+      ? Math.min(60, params.otpValidityMinutes) * 60 * 1000
+      : CHALLENGE_TTL_MS
   const attemptTimeUtc = new Date(now).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'
   const normalizedEmail = params.email.trim().toLowerCase()
 
@@ -172,11 +453,12 @@ export async function issueClientOtpChallenge(params: {
     email: normalizedEmail,
     rememberMe: params.rememberMe,
     redirectTo: params.redirectTo,
+    country: params.country || null,
     clientIp: params.clientIp || 'Unknown',
     userAgent: params.userAgent || 'Unknown Browser',
     attemptTimeUtc,
     issuedAtMs: now,
-    expiresAtMs: now + CHALLENGE_TTL_MS,
+    expiresAtMs: now + effectiveTtlMs,
     resendCount: params.resendCount ?? 0,
     otpDigest: computeOtpDigest(challengeId, normalizedEmail, otpCode),
   }
@@ -204,7 +486,7 @@ export async function issueClientOtpChallenge(params: {
     email: normalizedEmail,
     attemptTimeUtc,
     ipAddress: env.clientIp,
-    expiresInSeconds: 600,
+    expiresInSeconds: Math.floor(effectiveTtlMs / 1000),
   }
 }
 
