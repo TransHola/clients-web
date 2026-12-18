@@ -123,24 +123,28 @@ export async function POST(request: NextRequest) {
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookingId)
     let bQuery = admin
       .from("bookings")
-      .select("id, booking_ref, user_id, customer_id, operator_id, driver_id, vehicle_id")
+      .select("id, booking_ref, user_id, customer_id, company_id, assigned_operator_id, driver_id, vehicle_id")
     bQuery = isUuid ? bQuery.eq("id", bookingId) : bQuery.eq("booking_ref", bookingId.toUpperCase())
     const { data: booking } = await bQuery.maybeSingle()
     if (!booking) {
       return NextResponse.json({ error: "Booking not found" }, { status: 404 })
     }
 
-    const clamp = (v: unknown) => Math.max(1, Math.min(5, Math.round(Number(v) || 5)))
+    const clamp = (v: unknown) => {
+      const n = Number(v)
+      const val = Number.isFinite(n) && n > 0 ? n : 5
+      return Number(Math.max(0.25, Math.min(5, Math.round(val * 4) / 4)).toFixed(2))
+    }
     const overall = clamp(payload.overallRating)
     const row = {
       booking_id: booking.id,
       booking_ref: booking.booking_ref || booking.id,
       reviewer_side: "client_to_operator",
-      reviewer_user_id: booking.user_id || booking.customer_id || null,
+      client_user_id: booking.user_id || booking.customer_id || null,
       reviewer_name: payload.reviewerName,
-      target_company_id: booking.operator_id || null,
-      target_driver_id: booking.driver_id || null,
-      target_vehicle_id: booking.vehicle_id || null,
+      company_id: booking.assigned_operator_id || booking.company_id || null,
+      driver_id: booking.driver_id || null,
+      vehicle_id: booking.vehicle_id || null,
       overall_rating: overall,
       punctuality_rating: clamp(payload.punctualityRating),
       professionalism_rating: clamp(payload.professionalismRating),

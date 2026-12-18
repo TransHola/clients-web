@@ -93,53 +93,163 @@ const ISSUE_TAGS = [
   "Slow Dispatch Communication",
 ]
 
+function snapQuarterStar(v: number): number {
+  const n = Number(v)
+  if (!Number.isFinite(n) || n <= 0) return 5
+  return Number(Math.max(0.25, Math.min(5, Math.round(n * 4) / 4)).toFixed(2))
+}
+
+function formatStarScore(v: number): string {
+  const q = snapQuarterStar(v)
+  const frac = Math.round((q - Math.floor(q)) * 100)
+  if (frac === 25 || frac === 75) return q.toFixed(2)
+  return q.toFixed(1)
+}
+
 function StarRow({
   value,
   onChange,
+  onPreviewChange,
   readOnly = false,
   size = "md",
+  showFractionBar = false,
 }: {
   value: number
   onChange?: (val: number) => void
+  onPreviewChange?: (val: number | null) => void
   readOnly?: boolean
   size?: "sm" | "md" | "lg"
+  showFractionBar?: boolean
 }) {
   const [hovered, setHovered] = useState<number | null>(null)
-  const display = hovered ?? value
+  const cleanValue = snapQuarterStar(value)
+  const display = hovered !== null ? hovered : cleanValue
   const iconCls =
     size === "lg" ? "h-7 w-7" : size === "sm" ? "h-4 w-4" : "h-5 w-5"
 
+  const resolveQuarterFromPointer = (starIndexOneBased: number, e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    const relX = Math.max(0.01, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)))
+    const quarter = Math.ceil(relX * 4) / 4
+    return snapQuarterStar(starIndexOneBased - 1 + quarter)
+  }
+
+  const updatePreview = (next: number | null) => {
+    setHovered(next)
+    onPreviewChange?.(next)
+  }
+
+  const commit = (next: number) => {
+    const snapped = snapQuarterStar(next)
+    updatePreview(null)
+    onChange?.(snapped)
+  }
+
+  const activeFraction = Number((display - Math.floor(display)).toFixed(2))
+
   return (
-    <div className="inline-flex items-center gap-1" onMouseLeave={() => !readOnly && setHovered(null)}>
-      {[1, 2, 3, 4, 5].map((n) => {
-        const filled = n <= display
-        if (readOnly) {
-          return (
-            <Star
-              key={n}
-              className={`${iconCls} ${
-                filled ? "text-amber-500 fill-amber-400" : "text-slate-200 fill-slate-100"
-              }`}
-            />
-          )
-        }
-        return (
+    <div className="inline-flex flex-wrap items-center gap-2">
+      <div
+        className="inline-flex items-center gap-0.5"
+        onMouseLeave={() => !readOnly && updatePreview(null)}
+      >
+        {!readOnly && (
           <button
-            key={n}
             type="button"
-            onMouseEnter={() => setHovered(n)}
-            onClick={() => onChange?.(n)}
-            aria-label={`Rate ${n} out of 5 stars`}
-            className="p-0.5 rounded-md transition-transform hover:scale-110 focus:outline-none cursor-pointer"
+            onClick={() => commit(cleanValue - 0.25)}
+            disabled={cleanValue <= 0.25}
+            title="Decrease by 0.25 stars"
+            aria-label="Decrease rating by 0.25"
+            className="mr-1 h-6 w-6 rounded-md border border-amber-300/80 bg-white/90 hover:bg-amber-100 text-amber-900 font-black text-xs inline-flex items-center justify-center transition-colors disabled:opacity-35 cursor-pointer"
           >
-            <Star
-              className={`${iconCls} transition-colors ${
-                filled ? "text-amber-500 fill-amber-400" : "text-slate-300 hover:text-amber-300"
-              }`}
-            />
+            −
           </button>
-        )
-      })}
+        )}
+
+        {[1, 2, 3, 4, 5].map((n) => {
+          const fillRatio = Math.max(0, Math.min(1, display - (n - 1)))
+          const fillPct = Math.round(fillRatio * 4) * 25
+
+          if (readOnly) {
+            return (
+              <span key={n} className="relative inline-flex">
+                <Star className={`${iconCls} text-slate-200 fill-slate-100`} />
+                {fillPct > 0 && (
+                  <span
+                    className="absolute inset-y-0 left-0 overflow-hidden pointer-events-none"
+                    style={{ width: `${fillPct}%` }}
+                  >
+                    <Star className={`${iconCls} text-amber-500 fill-amber-400`} />
+                  </span>
+                )}
+              </span>
+            )
+          }
+
+          return (
+            <button
+              key={n}
+              type="button"
+              onMouseMove={(e) => updatePreview(resolveQuarterFromPointer(n, e))}
+              onClick={(e) => commit(resolveQuarterFromPointer(n, e))}
+              aria-label={`Rate up to ${n} out of 5 stars`}
+              className="relative p-0.5 rounded-md transition-transform hover:scale-110 focus:outline-none cursor-pointer"
+            >
+              <Star className={`${iconCls} text-slate-300 fill-slate-200/70`} />
+              {fillPct > 0 && (
+                <span
+                  className="absolute inset-y-0.5 left-0.5 overflow-hidden pointer-events-none"
+                  style={{ width: `calc((100% - 4px) * ${fillPct / 100})` }}
+                >
+                  <Star className={`${iconCls} text-amber-500 fill-amber-400`} />
+                </span>
+              )}
+            </button>
+          )
+        })}
+
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => commit(cleanValue + 0.25)}
+            disabled={cleanValue >= 5}
+            title="Increase by 0.25 stars"
+            aria-label="Increase rating by 0.25"
+            className="ml-1 h-6 w-6 rounded-md border border-amber-300/80 bg-white/90 hover:bg-amber-100 text-amber-900 font-black text-xs inline-flex items-center justify-center transition-colors disabled:opacity-35 cursor-pointer"
+          >
+            +
+          </button>
+        )}
+      </div>
+
+      {!readOnly && showFractionBar && (
+        <div className="inline-flex items-center rounded-lg border border-amber-300/70 bg-white/90 p-0.5 gap-0.5">
+          {([0, 0.25, 0.5, 0.75] as const).map((frac) => {
+            const label = frac === 0 ? ".0" : frac === 0.5 ? ".5" : String(frac).slice(1)
+            const isActive = activeFraction === frac
+            return (
+              <button
+                key={frac}
+                type="button"
+                onClick={() => {
+                  let base = Math.floor(cleanValue)
+                  if (base >= 5 && frac > 0) base = 4
+                  if (base <= 0 && frac === 0) base = 1
+                  commit(base + frac)
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10.5px] font-black font-mono transition-colors cursor-pointer ${
+                  isActive
+                    ? "bg-amber-500 text-white shadow-2xs"
+                    : "text-amber-900/75 hover:bg-amber-100"
+                }`}
+                title={`Set ${label} fractional star`}
+              >
+                {label}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -163,6 +273,8 @@ export function ClientTripReviewCard({
   const [counterpartySubmitted, setCounterpartySubmitted] = useState(false)
 
   const [overallRating, setOverallRating] = useState(5)
+  const [overallPreview, setOverallPreview] = useState<number | null>(null)
+  const [dimensionPreviews, setDimensionPreviews] = useState<Record<string, number | null>>({})
   const [dimensions, setDimensions] = useState<Record<string, number>>({
     punctualityRating: 5,
     professionalismRating: 5,
@@ -365,7 +477,7 @@ export function ClientTripReviewCard({
                       </span>
                       <div className="flex items-center gap-3 mt-1">
                         <span className="text-3xl font-black text-slate-900">
-                          {Number(clientReview.overall_rating).toFixed(1)}
+                          {formatStarScore(Number(clientReview.overall_rating) || 5)}
                         </span>
                         <StarRow value={Number(clientReview.overall_rating) || 5} readOnly size="md" />
                       </div>
@@ -404,8 +516,8 @@ export function ClientTripReviewCard({
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <StarRow value={score} readOnly size="sm" />
-                            <span className="text-xs font-black font-mono text-slate-700 w-5 text-right">
-                              {score}★
+                            <span className="text-xs font-black font-mono text-slate-700 min-w-[2.6rem] text-right">
+                              {formatStarScore(score)}★
                             </span>
                           </div>
                         </div>
@@ -450,10 +562,16 @@ export function ClientTripReviewCard({
                         How was your overall journey on Trip #{bookingRef}?
                       </h4>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <StarRow value={overallRating} onChange={setOverallRating} size="lg" />
-                      <span className="text-xl font-black text-amber-700 font-mono w-10 text-right">
-                        {overallRating}.0
+                    <div className="flex flex-wrap items-center gap-3">
+                      <StarRow
+                        value={overallRating}
+                        onChange={setOverallRating}
+                        onPreviewChange={setOverallPreview}
+                        size="lg"
+                        showFractionBar
+                      />
+                      <span className="text-xl font-black text-amber-700 font-mono min-w-[3.4rem] text-right">
+                        {formatStarScore(overallPreview ?? overallRating)}
                       </span>
                     </div>
                   </div>
@@ -467,6 +585,7 @@ export function ClientTripReviewCard({
                       {CLIENT_DIMENSIONS.map((dim) => {
                         const Icon = dim.icon
                         const val = dimensions[dim.key] ?? 5
+                        const liveDimVal = dimensionPreviews[dim.key] ?? val
                         return (
                           <div
                             key={dim.key}
@@ -487,16 +606,26 @@ export function ClientTripReviewCard({
                                 </div>
                               </div>
                             </div>
-                            <div className="flex items-center justify-between pt-1 border-t border-border/50">
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-border/50">
                               <StarRow
                                 value={val}
-                                onChange={(next) =>
-                                  setDimensions((prev) => ({ ...prev, [dim.key]: next }))
+                                onPreviewChange={(p) =>
+                                  setDimensionPreviews((prev) => ({ ...prev, [dim.key]: p }))
                                 }
+                                onChange={(next) => {
+                                  setDimensions((prev) => {
+                                    const updated = { ...prev, [dim.key]: next }
+                                    const vals = CLIENT_DIMENSIONS.map((d) => updated[d.key] ?? 5)
+                                    const mean = vals.reduce((a, b) => a + b, 0) / vals.length
+                                    setOverallRating(snapQuarterStar(mean))
+                                    return updated
+                                  })
+                                }}
                                 size="sm"
+                                showFractionBar
                               />
-                              <span className="text-xs font-mono font-black text-slate-700">
-                                {val} / 5
+                              <span className="text-xs font-mono font-black text-slate-700 min-w-[4.1rem] text-right">
+                                {formatStarScore(liveDimVal)} / 5
                               </span>
                             </div>
                           </div>
@@ -658,7 +787,7 @@ export function ClientTripReviewCard({
                         Passenger Group Rating
                       </span>
                       <p className="text-2xl font-black text-slate-900 mt-0.5">
-                        {Number(driverReview.overall_rating).toFixed(1)} / 5.0
+                        {formatStarScore(Number(driverReview.overall_rating) || 5)} / 5.0
                       </p>
                     </div>
                     <StarRow value={Number(driverReview.overall_rating) || 5} readOnly size="sm" />
@@ -677,7 +806,7 @@ export function ClientTripReviewCard({
                           className="flex items-center justify-between py-1.5 border-b border-border/50 last:border-b-0"
                         >
                           <span className="font-semibold text-muted-foreground">{row.label}</span>
-                          <span className="font-black text-foreground">{row.val} ★</span>
+                          <span className="font-black text-foreground">{formatStarScore(Number(row.val))} ★</span>
                         </div>
                       ) : null
                     )}
