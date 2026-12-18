@@ -17,6 +17,42 @@ export const dynamic = 'force-dynamic'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+let cachedStatusIds: { completed?: string; cancelled?: string; fetchedAt: number } | null = null
+let lastGlobalElapsedSweepAt = 0
+
+async function getBookingStatusIds(adminClient: any): Promise<{ completed?: string; cancelled?: string }> {
+  if (cachedStatusIds && Date.now() - cachedStatusIds.fetchedAt < 10 * 60_000) {
+    return cachedStatusIds
+  }
+  try {
+    const { data } = await adminClient
+      .from('booking_statuses')
+      .select('id, code')
+      .in('code', ['completed', 'cancelled'])
+    const map: { completed?: string; cancelled?: string; fetchedAt: number } = { fetchedAt: Date.now() }
+    for (const row of Array.isArray(data) ? data : []) {
+      if (row?.code === 'completed') map.completed = String(row.id)
+      if (row?.code === 'cancelled') map.cancelled = String(row.id)
+    }
+    cachedStatusIds = map
+    return map
+  } catch {
+    return {}
+  }
+}
+
+async function runThrottledElapsedBookingsSweep(adminClient: any): Promise<void> {
+  const now = Date.now()
+  if (now - lastGlobalElapsedSweepAt < 60_000) return
+  lastGlobalElapsedSweepAt = now
+  try {
+    await Promise.race([
+      adminClient.rpc('auto_close_elapsed_bookings'),
+      new Promise((resolve) => setTimeout(resolve, 600)),
+    ])
+  } catch {}
+}
+
 async function enrichBookingsWithAssignedAssets(adminClient: any, rows: any[]): Promise<any[]> {
   if (!Array.isArray(rows) || rows.length === 0) return rows
 
@@ -223,7 +259,13 @@ async function autoCompleteElapsedBookingsIfNeeded(adminClient: any, rows: any[]
   if (!Array.isArray(rows) || rows.length === 0) return rows
   const nowMs = Date.now()
   const graceMs = 15 * 60 * 1000 // 15 min post-finish grace before DB auto-heal
-  const toHealIds: Array<{ id: string; endIso: string }> = []
+  const unfulfilledExpireMs = 24 * 60 * 60 * 1000 // 24h post-window unfulfilled auto-expiry
+  const toHealItems: Array<{
+    id: string
+    nextStatus: 'completed' | 'cancelled'
+    endIso: string
+    nextDetails?: Record<string, any>
+  }> = []
 
   const normalized = rows.map((r) => {
     if (!r) return r
@@ -236,7 +278,31 @@ async function autoCompleteElapsedBookingsIfNeeded(adminClient: any, rows: any[]
     const lifecycle = resolveBookingLifecycleState(r, r.booking_details, nowMs)
     if (lifecycle.category === 'completed' && lifecycle.isPastWindow && lifecycle.endMs > 0 && nowMs - lifecycle.endMs >= graceMs) {
       const endIso = new Date(lifecycle.endMs).toISOString()
-      toHealIds.push({ id: r.id, endIso })
+      const wasAssignedOrStarted = Boolean(
+        r.assigned_operator_id ||
+          r.vehicle_id ||
+          r.driver_id ||
+          r.started_at ||
+          r.booking_details?.assignedVehicleId ||
+          r.booking_details?.assignedDriverId
+      )
+      if (!wasAssignedOrStarted && nowMs - lifecycle.endMs >= unfulfilledExpireMs) {
+        const nextDetails = {
+          ...(r.booking_details && typeof r.booking_details === 'object' ? r.booking_details : {}),
+          customStatusLabel: 'Expired / Unfulfilled',
+          customStatusCategory: 'cancelled',
+          customStatusColor: 'rose',
+          autoExpiredAt: new Date(nowMs).toISOString(),
+        }
+        toHealItems.push({ id: r.id, nextStatus: 'cancelled', endIso, nextDetails })
+        return {
+          ...r,
+          status: 'cancelled',
+          cancelled_at: r.cancelled_at || new Date(nowMs).toISOString(),
+          booking_details: nextDetails,
+        }
+      }
+      toHealItems.push({ id: r.id, nextStatus: 'completed', endIso })
       return {
         ...r,
         status: 'completed',
@@ -246,16 +312,32 @@ async function autoCompleteElapsedBookingsIfNeeded(adminClient: any, rows: any[]
     return r
   })
 
-  if (toHealIds.length > 0) {
-    // Non-blocking DB sync so PostgreSQL stays 100% consistent across Client, Operator & SuperAdmin portals
-    Promise.allSettled(
-      toHealIds.map((item) =>
-        adminClient
-          .from('bookings')
-          .update({ status: 'completed', completed_at: item.endIso })
-          .eq('id', item.id)
-      )
-    ).catch(() => {})
+  if (toHealItems.length > 0) {
+    const statusIds = await getBookingStatusIds(adminClient)
+    await Promise.race([
+      Promise.allSettled(
+        toHealItems.map((item) =>
+          adminClient
+            .from('bookings')
+            .update(
+              item.nextStatus === 'cancelled'
+                ? {
+                    status: 'cancelled',
+                    ...(statusIds.cancelled ? { status_id: statusIds.cancelled } : {}),
+                    cancelled_at: new Date(nowMs).toISOString(),
+                    ...(item.nextDetails ? { booking_details: item.nextDetails } : {}),
+                  }
+                : {
+                    status: 'completed',
+                    ...(statusIds.completed ? { status_id: statusIds.completed } : {}),
+                    completed_at: item.endIso,
+                  }
+            )
+            .eq('id', item.id)
+        )
+      ),
+      new Promise((resolve) => setTimeout(resolve, 900)),
+    ]).catch(() => {})
   }
 
   return enrichBookingsWithAssignedAssets(adminClient, normalized)
@@ -283,6 +365,7 @@ export async function GET(request: NextRequest) {
   } catch {}
 
   const adminClient = createAdminClient()
+  await runThrottledElapsedBookingsSweep(adminClient)
 
   // Single-UUID or Single-PNR booking/quotation hydration (e.g. /booking-success/[id] or ?quote=<uuid> or ?quote_ref=QTE-...)
   if (singleId) {
@@ -517,6 +600,7 @@ export async function PATCH(request: NextRequest) {
     const userId = resolved?.user?.id
 
     const adminClient = createAdminClient()
+  await runThrottledElapsedBookingsSweep(adminClient)
     const { data: existing } = await (adminClient as any)
       .from('bookings')
       .select('*')
@@ -626,10 +710,12 @@ export async function PATCH(request: NextRequest) {
       },
     }
 
+    const statusIds = await getBookingStatusIds(adminClient)
     const { error: updErr } = await (adminClient as any)
       .from('bookings')
       .update({
         status: 'cancelled',
+        ...(statusIds.cancelled ? { status_id: statusIds.cancelled } : {}),
         cancelled_at: nowIso,
         booking_details: nextDetails,
       })
