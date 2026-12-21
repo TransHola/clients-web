@@ -3190,7 +3190,7 @@ export function BookingPanel({
               ) : (
                 <div style={{ animation: 'fadeIn 0.3s ease' }}>
                   {tripType !== 'multi-day' ? (
-                <div style={{ display: 'flex', justifyContent: 'flex-start', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
+                <div data-tour="trip-mode-tabs" style={{ display: 'flex', justifyContent: 'flex-start', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
                   {/* One Way */}
                   <button
                     onClick={() => {
@@ -3299,7 +3299,7 @@ export function BookingPanel({
 
               {/* ── Multi-Day Trip Dates Engine ── */}
               {serviceMode === "scheduled" && (
-                <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '16px', border: '1.5px solid #e2e8f0', marginBottom: '16px' }}>
+                <div data-tour="pax-date-schedule" style={{ padding: '16px', background: '#f8fafc', borderRadius: '16px', border: '1.5px solid #e2e8f0', marginBottom: '16px' }}>
 
                   <div style={{ 
                     display: 'grid', 
@@ -3982,7 +3982,7 @@ export function BookingPanel({
 
 
               {/* ── Location Card (Redesigned) ── */}
-              <div style={{ position: 'relative', marginBottom: '16px' }}>
+              <div data-tour="route-addresses-card" style={{ position: 'relative', marginBottom: '16px' }}>
                 <style>{`
               @keyframes slideDown { from { opacity:0; transform:translateY(-6px); } to { opacity:1; transform:translateY(0); } }
               @keyframes fadeIn { from { opacity:0; } to { opacity:1; } }
@@ -5265,7 +5265,7 @@ export function BookingPanel({
 
           {/* ── Sticky CTA ── */}
           {activeStep !== "quotation" && (
-            <div style={{
+            <div data-tour="quote-search-cta" style={{
               position: 'sticky',
               bottom: 0,
               background: 'rgba(255, 255, 255, 0.98)',

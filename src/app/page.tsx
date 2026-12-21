@@ -156,6 +156,7 @@ export default function Home() {
         
         {/* LEFT BLOCK — Booking Panel (Expands cleanly into Itinerary + Recommended Fleet columns on quotation step) */}
         <div 
+          data-tour="booking-panel"
           className={`flex-none h-[60%] md:h-full flex flex-col z-20 transition-all duration-500 ease-[cubic-bezier(0.2,0.8,0.2,1)] overflow-hidden ${
             bookingStep === 'quotation'
               ? 'md:flex-[1.65] bg-transparent border-none shadow-none rounded-none'
@@ -194,7 +195,7 @@ export default function Home() {
         </div>
 
         {/* MIDDLE BLOCK — Map Layer */}
-        <div className="flex-1 relative bg-slate-100 dark:bg-slate-800 z-10 flex flex-col overflow-hidden h-[40%] md:h-full rounded-2xl md:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm" style={{ minWidth: typeof window !== 'undefined' && window.innerWidth >= 768 && selectedQuote ? '200px' : '300px' }}>
+        <div data-tour="live-gis-map" className="flex-1 relative bg-slate-100 dark:bg-slate-800 z-10 flex flex-col overflow-hidden h-[40%] md:h-full rounded-2xl md:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-sm" style={{ minWidth: typeof window !== 'undefined' && window.innerWidth >= 768 && selectedQuote ? '200px' : '300px' }}>
           <div className="absolute inset-0">
             <LiveMapWrapper
               pickup={pickup}

@@ -5,11 +5,11 @@ import { usePathname, useRouter } from "next/navigation"
 import {
   Sparkles,
   Play,
-  Pause,
   RotateCcw,
   CheckCircle2,
   ChevronRight,
   ChevronLeft,
+  ChevronDown,
   X,
   PlusCircle,
   FileText,
@@ -19,23 +19,14 @@ import {
   UserCog,
   Headphones,
   Compass,
-  Layers,
   Lightbulb,
-  ArrowUpRight,
-  Clock,
-  PhoneCall,
-  MessageSquare,
-  Paperclip,
-  Star,
-  ShieldCheck,
-  Coins,
+  Layers,
 } from "lucide-react"
 import {
   CLIENT_TOUR_MODULES,
   resolveClientModuleForPathname,
   type ClientTourModule,
   type ClientModuleActionStep,
-  type ClientVisualSceneType,
 } from "@/lib/onboarding/client-tour-catalog"
 
 const EXCLUDED_PUBLIC_PREFIXES = [
@@ -47,19 +38,17 @@ const EXCLUDED_PUBLIC_PREFIXES = [
   "/auth",
 ]
 
+const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v3"
+
 interface OnboardingPersistedState {
-  welcomeCompleted: boolean
   completedModules: string[]
   completedActions: string[]
-  dismissedNewModuleHints: string[]
   updatedAt: string
 }
 
 const DEFAULT_PERSISTED_STATE: OnboardingPersistedState = {
-  welcomeCompleted: false,
   completedModules: [],
   completedActions: [],
-  dismissedNewModuleHints: [],
   updatedAt: "",
 }
 
@@ -92,7 +81,7 @@ function readCurrentClientIdentityKey(): { userKey: string; displayName: string 
 }
 
 function getStorageKey(userKey: string): string {
-  return `th_client_onboarding_v2::${userKey}`
+  return `th_client_onboarding_v3::${userKey}`
 }
 
 function loadOnboardingState(userKey: string): OnboardingPersistedState {
@@ -102,12 +91,8 @@ function loadOnboardingState(userKey: string): OnboardingPersistedState {
     if (!raw) return DEFAULT_PERSISTED_STATE
     const parsed = JSON.parse(raw)
     return {
-      welcomeCompleted: Boolean(parsed?.welcomeCompleted),
       completedModules: Array.isArray(parsed?.completedModules) ? parsed.completedModules : [],
       completedActions: Array.isArray(parsed?.completedActions) ? parsed.completedActions : [],
-      dismissedNewModuleHints: Array.isArray(parsed?.dismissedNewModuleHints)
-        ? parsed.dismissedNewModuleHints
-        : [],
       updatedAt: String(parsed?.updatedAt || ""),
     }
   } catch {
@@ -146,255 +131,175 @@ function renderModuleIcon(name: ClientTourModule["iconName"], className = "w-4 h
   }
 }
 
-/**
- * Rich interactive visual micro-simulation stage demonstrating how each Client Portal action works in real life.
- */
-function ActionVisualDemonstrationStage({ scene }: { scene: ClientVisualSceneType }) {
-  if (scene === "booking_route_quote" || scene === "smart_wait_ai") {
-    return (
-      <div className="w-full rounded-2xl bg-slate-950 text-white p-4 border border-slate-800 shadow-inner space-y-3 select-none">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 font-bold border border-blue-400/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-            Round Trip • 25 Passengers
-          </span>
-          <span className="text-emerald-400 font-bold">100% Verified OSRM Route</span>
-        </div>
-        <div className="space-y-2">
-          <div className="flex items-center justify-between rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
-              <div className="truncate">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Pickup Origin • 09:00 AM</div>
-                <div className="text-xs font-bold text-white truncate">Etihad Towers, Abu Dhabi</div>
-              </div>
-            </div>
-            <span
-              title="Pickup waiting duration"
-              className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-extrabold shrink-0"
-            >
-              ⏱ 20m Pickup Wait
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-xl bg-slate-900/90 border border-blue-500/30 px-3 py-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
-              <div className="truncate">
-                <div className="text-[10px] uppercase tracking-wider text-amber-300 font-bold">Intermediate Stop • Louvre</div>
-                <div className="text-xs font-bold text-white truncate">Saadiyat Cultural District</div>
-              </div>
-            </div>
-            <span
-              title="Stop waiting duration"
-              className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold shrink-0"
-            >
-              ⏱ 45m Stop Wait
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-blue-400 shrink-0" />
-              <div className="truncate">
-                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold">Final Destination • 11:15 AM</div>
-                <div className="text-xs font-bold text-white truncate">Yas Island Marina Circuit</div>
-              </div>
-            </div>
-            <span
-              title="Final Drop Off Waiting duration"
-              className="px-2 py-1 rounded-lg bg-blue-500/15 border border-blue-500/30 text-blue-300 text-[10px] font-extrabold shrink-0"
-            >
-              ⏱ 15m Drop-Off Wait
-            </span>
-          </div>
-        </div>
-      </div>
-    )
+function isUsableVisibleElement(el: Element | null): el is HTMLElement {
+  if (!el || !(el instanceof HTMLElement)) return false
+  if (el.closest("[data-onscreen-tour-ui='true']")) return false
+  const style = window.getComputedStyle(el)
+  if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+    return false
   }
-
-  if (scene === "recommended_fleet" || scene === "quotations_lock") {
-    return (
-      <div className="w-full rounded-2xl bg-slate-950 text-white p-4 border border-slate-800 shadow-inner space-y-2.5 select-none">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-blue-300">
-            Recommended Fleet Engine
-          </span>
-          <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
-            18h Guaranteed Rate Lock
-          </span>
-        </div>
-        <div className="rounded-xl bg-gradient-to-r from-blue-950/90 to-slate-900 border-2 border-blue-500 p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm font-black text-white">1 × Mini Coach</span>
-                <span className="px-2 py-0.5 rounded-md bg-blue-500 text-white text-[10px] font-extrabold">
-                  Best Price & Lowest CO₂
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-300 mt-0.5">
-                33 Seats • 30 Bags • 185g CO₂/pax-km
-              </div>
-            </div>
-            <div className="text-right">
-              <div className="text-base font-black text-emerald-400">AED 1,371</div>
-              <div className="text-[10px] text-slate-400">incl. Meet & Greet + 5% VAT</div>
-            </div>
-          </div>
-          <div className="flex items-center justify-between pt-1.5 border-t border-slate-800 text-[11px]">
-            <span className="text-emerald-300 font-semibold">✓ Airport Meet & Greet (+AED 95 included)</span>
-            <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-bold">Book Now →</span>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (scene === "my_bookings_manage" || scene === "edit_trip_recalc") {
-    return (
-      <div className="w-full rounded-2xl bg-slate-950 text-white p-4 border border-slate-800 shadow-inner space-y-2.5 select-none">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-black text-white">#TRN-8492KP</span>
-            <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 text-[10px] font-bold">
-              Bus Rentals • Round Trip • 28 Pax
-            </span>
-          </div>
-          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold">
-            CONFIRMED
-          </span>
-        </div>
-        <div className="rounded-xl bg-slate-900 border border-slate-800 p-2.5 flex items-center justify-between text-xs">
-          <div>
-            <div className="text-[10px] text-slate-400 uppercase font-bold">Assigned Vehicle & Chauffeur</div>
-            <div className="font-bold text-white mt-0.5">Mercedes-Benz Tourismo • Serie RHD • Plate D-48291 (35 Seats)</div>
-            <div className="text-[11px] text-emerald-300 font-semibold">Chauffeur: Tariq Al-Mansoori</div>
-          </div>
-        </div>
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <div className="text-[11px] text-slate-300">
-            Revised Fare Sync: <strong className="text-emerald-400">AED 1,490</strong> <span className="text-slate-500">(+1 Stop Recalculated)</span>
-          </div>
-          <span className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-extrabold shrink-0 shadow">
-            ✎ Edit Trip
-          </span>
-        </div>
-      </div>
-    )
-  }
-
-  if (scene === "trip_chat_voip") {
-    return (
-      <div className="w-full rounded-2xl bg-slate-950 text-white p-4 border border-slate-800 shadow-inner space-y-2.5 select-none">
-        <div className="flex items-center justify-between rounded-xl bg-emerald-950/60 border border-emerald-500/30 px-3 py-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
-            <PhoneCall className="w-3.5 h-3.5 animate-pulse" />
-            <span>Live VoIP Connected • 02:14 (Page Remains Fully Accessible)</span>
-          </div>
-          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200">
-            Answered
-          </span>
-        </div>
-        <div className="space-y-1.5 text-xs">
-          <div className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 max-w-[88%]">
-            <div className="text-[10px] text-slate-400 font-bold">Karim • Emirates Chauffeurs • 08:48 AM</div>
-            <div className="text-slate-100 mt-0.5">Chauffeur staged at VIP Gate B, Terminal 1 🚐</div>
-          </div>
-          <div className="bg-blue-600/90 rounded-xl px-3 py-2 max-w-[88%] ml-auto text-right">
-            <div className="inline-flex items-center gap-1.5 text-white font-semibold">
-              <Paperclip className="w-3 h-3" />
-              <span>Flight_Arrival_GateB.jpg • Heading out now 👍</span>
-            </div>
-            <div className="text-[10px] text-blue-100 mt-0.5">08:49 AM • ✓✓ Viewed</div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  if (scene === "fractional_review") {
-    return (
-      <div className="w-full rounded-2xl bg-slate-950 text-white p-4 border border-slate-800 shadow-inner space-y-2.5 select-none">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-slate-200">Instant Fractional Star Rating (.25 / .50 / .75)</span>
-          <span className="px-2.5 py-0.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-400/30 text-sm font-black">
-            4.75 ★
-          </span>
-        </div>
-        <div className="flex items-center gap-1.5 py-1">
-          {[1, 2, 3, 4].map((n) => (
-            <Star key={n} className="w-6 h-6 text-amber-400 fill-amber-400" />
-          ))}
-          <div className="relative w-6 h-6">
-            <Star className="w-6 h-6 text-slate-700 fill-slate-700" />
-            <div className="absolute inset-0 overflow-hidden" style={{ width: "75%" }}>
-              <Star className="w-6 h-6 text-amber-400 fill-amber-400" />
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
-          <span className="px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">✓ Punctual Pickup</span>
-          <span className="px-2 py-1 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30">✓ Spotless Cabin</span>
-          <span className="px-2 py-1 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30">✓ Smooth Driving</span>
-        </div>
-      </div>
-    )
-  }
-
-  if (scene === "billing_invoices") {
-    return (
-      <div className="w-full rounded-2xl bg-slate-950 text-white p-4 border border-slate-800 shadow-inner space-y-2.5 select-none">
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-bold text-slate-300">Account Billing & Invoices (Preferred Currency: AED)</span>
-          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-            Active Credit: AED 240
-          </span>
-        </div>
-        <div className="grid grid-cols-4 gap-2 text-center">
-          <div className="rounded-xl bg-slate-900 border border-slate-800 p-2">
-            <div className="text-[10px] text-slate-400 font-bold">EVENT COST</div>
-            <div className="text-xs font-black text-white mt-0.5">AED 1,371</div>
-          </div>
-          <div className="rounded-xl bg-slate-900 border border-slate-800 p-2">
-            <div className="text-[10px] text-emerald-400 font-bold">PAID</div>
-            <div className="text-xs font-black text-emerald-300 mt-0.5">AED 1,371</div>
-          </div>
-          <div className="rounded-xl bg-slate-900 border border-slate-800 p-2">
-            <div className="text-[10px] text-amber-400 font-bold">DUE / REM.</div>
-            <div className="text-xs font-black text-slate-200 mt-0.5">AED 0.00</div>
-          </div>
-          <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/30 p-2">
-            <div className="text-[10px] text-emerald-300 font-bold">STATUS</div>
-            <div className="text-xs font-black text-emerald-400 mt-0.5">✓ PAID</div>
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="w-full rounded-2xl bg-slate-950 text-white p-4 border border-slate-800 shadow-inner space-y-2.5 select-none">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-xs font-bold text-blue-300">
-          <Coins className="w-4 h-4" />
-          <span>Dynamic Account Currency & Corporate RBAC</span>
-        </div>
-        <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 text-[10px] font-bold">
-          Passkey + Trusted OTP
-        </span>
-      </div>
-      <div className="grid grid-cols-2 gap-2 text-xs">
-        <div className="rounded-xl bg-slate-900 border border-slate-800 p-2.5">
-          <div className="text-[10px] text-slate-400 font-bold uppercase">Preferred Currency</div>
-          <div className="font-bold text-white mt-0.5">AED / USD / EUR / MAD</div>
-        </div>
-        <div className="rounded-xl bg-slate-900 border border-slate-800 p-2.5">
-          <div className="text-[10px] text-slate-400 font-bold uppercase">24/7 Live Concierge</div>
-          <div className="font-bold text-emerald-400 mt-0.5">Direct Chat, VoIP & Policy Help</div>
-        </div>
-      </div>
-    </div>
-  )
+  const rect = el.getBoundingClientRect()
+  if (rect.width < 18 || rect.height < 14) return false
+  // Avoid highlighting the entire full-viewport document root as a single giant box if narrower children exist
+  return true
 }
+
+function findLiveTargetElement(step: ClientModuleActionStep | undefined): HTMLElement | null {
+  if (typeof document === "undefined" || !step) return null
+
+  // 1. Explicit CSS selectors
+  for (const sel of step.selectors || []) {
+    try {
+      const nodes = Array.from(document.querySelectorAll(sel))
+      for (const node of nodes) {
+        if (isUsableVisibleElement(node)) {
+          const r = node.getBoundingClientRect()
+          if (r.width < window.innerWidth * 0.96 || r.height < window.innerHeight * 0.85) {
+            return node
+          }
+        }
+      }
+    } catch {}
+  }
+
+  // 2. Semantic text / placeholder / aria-label matchers on the live screen
+  for (const tt of step.textTargets || []) {
+    try {
+      const regex = new RegExp(tt.pattern, "i")
+      const nodes = Array.from(document.querySelectorAll(tt.query))
+      for (const node of nodes) {
+        if (!isUsableVisibleElement(node)) continue
+        const textSample = [
+          node.textContent || "",
+          node.getAttribute("placeholder") || "",
+          node.getAttribute("aria-label") || "",
+          node.getAttribute("title") || "",
+        ].join(" ")
+        if (regex.test(textSample)) {
+          if (tt.climbTo) {
+            const climbed = node.closest(tt.climbTo)
+            if (isUsableVisibleElement(climbed)) {
+              const cr = climbed.getBoundingClientRect()
+              if (cr.width <= window.innerWidth * 0.92 && cr.height <= window.innerHeight * 0.78) {
+                return climbed
+              }
+            }
+          }
+          return node
+        }
+      }
+    } catch {}
+  }
+
+  // 3. Fallback to first selector even if large, or header active nav item
+  for (const sel of step.selectors || []) {
+    try {
+      const el = document.querySelector(sel)
+      if (isUsableVisibleElement(el)) return el
+    } catch {}
+  }
+
+  const navFallback = document.querySelector("header nav") || document.querySelector("[data-tour='client-guide-trigger']")
+  return isUsableVisibleElement(navFallback) ? navFallback : null
+}
+
+interface SpotlightRect {
+  top: number
+  left: number
+  width: number
+  height: number
+}
+
+function computeCoachmarkPosition(
+  target: SpotlightRect | null,
+  preferred: "right" | "left" | "bottom" | "top" = "bottom",
+  cardHeight = 290
+): {
+  top: number
+  left: number
+  width: number
+  placement: "right" | "left" | "bottom" | "top" | "floating"
+  arrowTop?: number
+  arrowLeft?: number
+} {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1280
+  const vh = typeof window !== "undefined" ? window.innerHeight : 800
+  const margin = 14
+  const gap = 16
+  const width = Math.min(360, vw - margin * 2)
+
+  if (!target || vw < 640) {
+    return {
+      width,
+      left: Math.max(margin, Math.round((vw - width) / 2)),
+      top: Math.max(margin, vh - Math.min(cardHeight, vh - 28) - margin),
+      placement: "floating",
+    }
+  }
+
+  const spaceRight = vw - (target.left + target.width) - gap - margin
+  const spaceLeft = target.left - gap - margin
+  const spaceBottom = vh - (target.top + target.height) - gap - margin
+  const spaceTop = target.top - gap - margin
+
+  const order: Array<"right" | "left" | "bottom" | "top"> = [
+    preferred,
+    "right",
+    "bottom",
+    "left",
+    "top",
+  ]
+  let chosen: "right" | "left" | "bottom" | "top" = "bottom"
+  for (const cand of order) {
+    if (cand === "right" && spaceRight >= width) {
+      chosen = "right"
+      break
+    }
+    if (cand === "left" && spaceLeft >= width) {
+      chosen = "left"
+      break
+    }
+    if (cand === "bottom" && spaceBottom >= Math.min(cardHeight, 230)) {
+      chosen = "bottom"
+      break
+    }
+    if (cand === "top" && spaceTop >= Math.min(cardHeight, 230)) {
+      chosen = "top"
+      break
+    }
+  }
+
+  const clampX = (x: number) => Math.min(Math.max(margin, x), Math.max(margin, vw - width - margin))
+  const clampY = (y: number) => Math.min(Math.max(margin, y), Math.max(margin, vh - cardHeight - margin))
+
+  if (chosen === "right") {
+    const left = clampX(target.left + target.width + gap)
+    const idealTop = target.top + Math.min(target.height / 2, 120) - 70
+    const top = clampY(idealTop)
+    const arrowY = Math.min(cardHeight - 28, Math.max(24, target.top + Math.min(target.height / 2, 90) - top))
+    return { top, left, width, placement: "right", arrowTop: arrowY }
+  }
+  if (chosen === "left") {
+    const left = clampX(target.left - width - gap)
+    const idealTop = target.top + Math.min(target.height / 2, 120) - 70
+    const top = clampY(idealTop)
+    const arrowY = Math.min(cardHeight - 28, Math.max(24, target.top + Math.min(target.height / 2, 90) - top))
+    return { top, left, width, placement: "left", arrowTop: arrowY }
+  }
+  if (chosen === "top") {
+    const left = clampX(target.left + target.width / 2 - width / 2)
+    const top = Math.max(margin, target.top - cardHeight - gap)
+    const arrowX = Math.min(width - 28, Math.max(24, target.left + target.width / 2 - left))
+    return { top, left, width, placement: "top", arrowLeft: arrowX }
+  }
+
+  const left = clampX(target.left + target.width / 2 - width / 2)
+  const top = clampY(target.top + target.height + gap)
+  const arrowX = Math.min(width - 28, Math.max(24, target.left + target.width / 2 - left))
+  return { top, left, width, placement: "bottom", arrowLeft: arrowX }
+}
+
+export const OPEN_CLIENT_GUIDE_EVENT = "transhola:open-onboarding-guide"
 
 export function openClientOnboardingGuide(options?: {
   moduleId?: string
@@ -402,22 +307,16 @@ export function openClientOnboardingGuide(options?: {
   tab?: "walkthrough" | "library"
 }) {
   if (typeof window === "undefined") return
-  window.dispatchEvent(
-    new CustomEvent("th:open-client-guide", {
-      detail: options || {},
-    })
-  )
+  window.dispatchEvent(new CustomEvent(OPEN_CLIENT_GUIDE_EVENT, { detail: options || {} }))
 }
 
 export function ClientOnboardingGuide() {
   const pathname = usePathname()
   const router = useRouter()
 
-  const isExcludedPublicRoute = React.useMemo(() => {
-    if (!pathname) return true
-    return EXCLUDED_PUBLIC_PREFIXES.some(
-      (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-    )
+  const isExcludedRoute = React.useMemo(() => {
+    const clean = (pathname || "/").toLowerCase()
+    return EXCLUDED_PUBLIC_PREFIXES.some((p) => clean === p || clean.startsWith(`${p}/`))
   }, [pathname])
 
   const currentModule = React.useMemo(
@@ -427,756 +326,659 @@ export function ClientOnboardingGuide() {
 
   const [identity, setIdentity] = React.useState<{ userKey: string; displayName: string } | null>(null)
   const [persisted, setPersisted] = React.useState<OnboardingPersistedState>(DEFAULT_PERSISTED_STATE)
-  const [open, setOpen] = React.useState(false)
-  const [isFirstTimeBannerMode, setIsFirstTimeBannerMode] = React.useState(false)
-  const [activeTab, setActiveTab] = React.useState<"walkthrough" | "library">("walkthrough")
-  const [selectedModuleId, setSelectedModuleId] = React.useState<string>(currentModule.id)
-  const [actionIndex, setActionIndex] = React.useState<number>(0)
-  const [autoPlaying, setAutoPlaying] = React.useState<boolean>(false)
-  const [showNewModulePill, setShowNewModulePill] = React.useState<boolean>(false)
 
-  // Keep current module synced when user navigates while modal is closed
-  React.useEffect(() => {
-    if (!open) {
-      setSelectedModuleId(currentModule.id)
-      setActionIndex(0)
-    }
-  }, [currentModule.id, open])
+  // Live On-Screen Coachmark State
+  const [tourActive, setTourActive] = React.useState(false)
+  const [actionIndex, setActionIndex] = React.useState(0)
+  const [targetRect, setTargetRect] = React.useState<SpotlightRect | null>(null)
+  const [showStepPickerInCard, setShowStepPickerInCard] = React.useState(false)
+  const coachmarkRef = React.useRef<HTMLDivElement | null>(null)
+  const [cardHeight, setCardHeight] = React.useState(290)
 
-  // Detect authenticated user & check first-time user status after paint (0ms blocking impact)
-  React.useEffect(() => {
-    if (isExcludedPublicRoute) {
-      setOpen(false)
-      setShowNewModulePill(false)
-      return
-    }
-
-    const timer = window.setTimeout(() => {
-      const id = readCurrentClientIdentityKey()
-      if (!id) return
-      setIdentity(id)
-      const state = loadOnboardingState(id.userKey)
-      setPersisted(state)
-
-      if (!state.welcomeCompleted) {
-        setSelectedModuleId(currentModule.id)
-        setActionIndex(0)
-        setActiveTab("walkthrough")
-        setIsFirstTimeBannerMode(true)
-        setOpen(true)
-        setShowNewModulePill(false)
-      } else if (
-        !state.completedModules.includes(currentModule.id) &&
-        !state.dismissedNewModuleHints.includes(currentModule.id)
-      ) {
-        setShowNewModulePill(true)
-      } else {
-        setShowNewModulePill(false)
-      }
-    }, 550)
-
-    return () => window.clearTimeout(timer)
-  }, [pathname, isExcludedPublicRoute, currentModule.id])
-
-  // Listen for global "Guide & Replay" trigger events from header / dropdown / buttons
-  React.useEffect(() => {
-    const handler = (ev: Event) => {
-      const detail = (ev as CustomEvent)?.detail || {}
-      const id = identity || readCurrentClientIdentityKey() || {
-        userKey: "guest",
-        displayName: "Client",
-      }
-      if (!identity) {
-        setIdentity(id)
-        setPersisted(loadOnboardingState(id.userKey))
-      }
-
-      const targetModId = detail.moduleId || currentModule.id
-      const mod =
-        CLIENT_TOUR_MODULES.find((m) => m.id === targetModId) || currentModule
-      let targetIdx = 0
-      if (detail.actionId) {
-        const foundIdx = mod.actions.findIndex((a) => a.id === detail.actionId)
-        if (foundIdx >= 0) targetIdx = foundIdx
-      }
-
-      setSelectedModuleId(mod.id)
-      setActionIndex(targetIdx)
-      setActiveTab(detail.tab || "walkthrough")
-      setIsFirstTimeBannerMode(false)
-      setAutoPlaying(Boolean(detail.autoPlay))
-      setShowNewModulePill(false)
-      setOpen(true)
-    }
-
-    window.addEventListener("th:open-client-guide", handler)
-    return () => window.removeEventListener("th:open-client-guide", handler)
-  }, [identity, currentModule])
-
-  const selectedModule = React.useMemo(
-    () =>
-      CLIENT_TOUR_MODULES.find((m) => m.id === selectedModuleId) || currentModule,
-    [selectedModuleId, currentModule]
-  )
+  // Non-Blocking Compact Top-Right Replay Menu State (when user clicks "Guide")
+  const [replayMenuOpen, setReplayMenuOpen] = React.useState(false)
+  const [expandedMenuModuleId, setExpandedMenuModuleId] = React.useState<string>("")
 
   const activeAction: ClientModuleActionStep =
-    selectedModule.actions[Math.min(actionIndex, selectedModule.actions.length - 1)] ||
-    selectedModule.actions[0]
+    currentModule.actions[Math.min(actionIndex, currentModule.actions.length - 1)] ||
+    currentModule.actions[0]
 
   const updatePersisted = React.useCallback(
     (updater: (prev: OnboardingPersistedState) => OnboardingPersistedState) => {
       setPersisted((prev) => {
         const next = updater(prev)
-        const key = identity?.userKey || readCurrentClientIdentityKey()?.userKey || "guest"
-        saveOnboardingState(key, next)
+        if (identity?.userKey) {
+          saveOnboardingState(identity.userKey, next)
+        }
         return next
       })
     },
-    [identity]
+    [identity?.userKey]
   )
 
-  // Mark individual action viewed when displayed inside open studio
+  // 1. Detect authenticated user & run automatic first-time on-screen spotlight tour on each unvisited module screen (or cross-page replay handoff)
   React.useEffect(() => {
-    if (!open || !activeAction) return
-    const actionKey = `${selectedModule.id}::${activeAction.id}`
-    if (!persisted.completedActions.includes(actionKey)) {
-      updatePersisted((prev) => ({
-        ...prev,
-        completedActions: Array.from(new Set([...prev.completedActions, actionKey])),
-      }))
+    if (isExcludedRoute) {
+      setTourActive(false)
+      setReplayMenuOpen(false)
+      return
     }
-  }, [open, selectedModule.id, activeAction, persisted.completedActions, updatePersisted])
+    const id = readCurrentClientIdentityKey()
+    setIdentity(id)
+    if (!id) return
 
-  // Auto-play timer (5.5s per action step)
-  React.useEffect(() => {
-    if (!open || !autoPlaying || activeTab !== "walkthrough") return
-    const timer = window.setTimeout(() => {
-      if (actionIndex < selectedModule.actions.length - 1) {
-        setActionIndex((i) => i + 1)
-      } else {
-        setAutoPlaying(false)
-        updatePersisted((prev) => ({
-          ...prev,
-          welcomeCompleted: true,
-          completedModules: Array.from(new Set([...prev.completedModules, selectedModule.id])),
-        }))
+    const loaded = loadOnboardingState(id.userKey)
+    setPersisted(loaded)
+
+    // Check cross-page replay handoff first
+    try {
+      const rawPending = window.sessionStorage.getItem(PENDING_HANDOFF_KEY)
+      if (rawPending) {
+        const parsed = JSON.parse(rawPending)
+        if (parsed?.moduleId === currentModule.id) {
+          window.sessionStorage.removeItem(PENDING_HANDOFF_KEY)
+          const idx = Math.max(0, Math.min(Number(parsed.actionIndex || 0), currentModule.actions.length - 1))
+          const t = setTimeout(() => {
+            setActionIndex(idx)
+            setReplayMenuOpen(false)
+            setTourActive(true)
+          }, 420)
+          return () => clearTimeout(t)
+        }
       }
-    }, 5500)
-    return () => window.clearTimeout(timer)
-  }, [open, autoPlaying, activeTab, actionIndex, selectedModule, updatePersisted])
+    } catch {}
 
-  const handleCompleteOrClose = () => {
-    setAutoPlaying(false)
+    // First-time visit to THIS module screen -> automatically start On-Screen Spotlight Coachmark right on this screen!
+    if (!loaded.completedModules.includes(currentModule.id)) {
+      const timer = setTimeout(() => {
+        setActionIndex(0)
+        setTourActive(true)
+      }, 550)
+      return () => clearTimeout(timer)
+    }
+  }, [isExcludedRoute, pathname, currentModule.id, currentModule.actions.length])
+
+  // 2. Listen for Header "Guide" button or Account Menu trigger
+  React.useEffect(() => {
+    const handler = (ev: Event) => {
+      const detail = (ev as CustomEvent)?.detail || {}
+      if (detail.moduleId && detail.moduleId !== currentModule.id) {
+        const targetMod = CLIENT_TOUR_MODULES.find((m) => m.id === detail.moduleId)
+        if (targetMod) {
+          const actIdx = detail.actionId
+            ? Math.max(0, targetMod.actions.findIndex((a) => a.id === detail.actionId))
+            : 0
+          try {
+            window.sessionStorage.setItem(
+              PENDING_HANDOFF_KEY,
+              JSON.stringify({ moduleId: targetMod.id, actionIndex: actIdx })
+            )
+          } catch {}
+          setReplayMenuOpen(false)
+          setTourActive(false)
+          router.push(targetMod.href)
+          return
+        }
+      }
+
+      if (detail.actionId) {
+        const idx = currentModule.actions.findIndex((a) => a.id === detail.actionId)
+        setActionIndex(idx >= 0 ? idx : 0)
+        setReplayMenuOpen(false)
+        setTourActive(true)
+        return
+      }
+
+      // Open compact non-blocking top-right Replay Launcher (never a screen-blocking center modal!)
+      setExpandedMenuModuleId(currentModule.id)
+      setTourActive(false)
+      setReplayMenuOpen((prev) => !prev)
+    }
+    window.addEventListener(OPEN_CLIENT_GUIDE_EVENT, handler)
+    return () => window.removeEventListener(OPEN_CLIENT_GUIDE_EVENT, handler)
+  }, [currentModule, router])
+
+  // 3. Measure & spotlight the exact real DOM element on the active screen + smooth scroll into view
+  const syncTargetPosition = React.useCallback(
+    (shouldScroll = false) => {
+      if (!tourActive) return
+      const el = findLiveTargetElement(activeAction)
+      if (!el) {
+        setTargetRect(null)
+        return
+      }
+
+      const rawRect = el.getBoundingClientRect()
+      if (
+        shouldScroll &&
+        (rawRect.top < 74 || rawRect.bottom > window.innerHeight - 40)
+      ) {
+        try {
+          el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" })
+        } catch {}
+      }
+
+      const r = el.getBoundingClientRect()
+      const pad = 6
+      const clampedTop = Math.max(4, r.top - pad)
+      const clampedLeft = Math.max(4, r.left - pad)
+      const maxW = Math.min(r.width + pad * 2, window.innerWidth - clampedLeft - 4)
+      const maxH = Math.min(r.height + pad * 2, window.innerHeight - clampedTop - 4)
+
+      setTargetRect({
+        top: Math.round(clampedTop),
+        left: Math.round(clampedLeft),
+        width: Math.max(24, Math.round(maxW)),
+        height: Math.max(20, Math.round(maxH)),
+      })
+    },
+    [tourActive, activeAction]
+  )
+
+  React.useEffect(() => {
+    if (!tourActive) return
+    setShowStepPickerInCard(false)
+    syncTargetPosition(true)
+    const t1 = setTimeout(() => syncTargetPosition(false), 180)
+    const t2 = setTimeout(() => syncTargetPosition(false), 420)
+
+    const onViewportChange = () => syncTargetPosition(false)
+    window.addEventListener("resize", onViewportChange, { passive: true })
+    window.addEventListener("scroll", onViewportChange, { passive: true, capture: true })
+
+    return () => {
+      clearTimeout(t1)
+      clearTimeout(t2)
+      window.removeEventListener("resize", onViewportChange)
+      window.removeEventListener("scroll", onViewportChange, true)
+    }
+  }, [tourActive, actionIndex, currentModule.id, syncTargetPosition])
+
+  React.useEffect(() => {
+    if (!tourActive || !coachmarkRef.current) return
+    const h = coachmarkRef.current.offsetHeight
+    if (h > 120 && Math.abs(h - cardHeight) > 8) {
+      setCardHeight(h)
+    }
+  }, [tourActive, actionIndex, showStepPickerInCard, cardHeight])
+
+  const markCurrentModuleCompleted = React.useCallback(() => {
+    const actIds = currentModule.actions.map((a) => `${currentModule.id}::${a.id}`)
     updatePersisted((prev) => ({
       ...prev,
-      welcomeCompleted: true,
-      completedModules:
-        actionIndex >= selectedModule.actions.length - 1
-          ? Array.from(new Set([...prev.completedModules, selectedModule.id]))
-          : prev.completedModules,
+      completedModules: Array.from(new Set([...prev.completedModules, currentModule.id])),
+      completedActions: Array.from(new Set([...prev.completedActions, ...actIds])),
     }))
-    setIsFirstTimeBannerMode(false)
-    setOpen(false)
-  }
+  }, [currentModule, updatePersisted])
 
-  const handleNextAction = () => {
-    if (actionIndex < selectedModule.actions.length - 1) {
+  const handleSkipOrFinish = React.useCallback(() => {
+    markCurrentModuleCompleted()
+    setTourActive(false)
+  }, [markCurrentModuleCompleted])
+
+  const handleNextStep = React.useCallback(() => {
+    const actKey = `${currentModule.id}::${activeAction.id}`
+    updatePersisted((prev) => ({
+      ...prev,
+      completedActions: Array.from(new Set([...prev.completedActions, actKey])),
+    }))
+    if (actionIndex < currentModule.actions.length - 1) {
       setActionIndex((i) => i + 1)
     } else {
-      updatePersisted((prev) => ({
-        ...prev,
-        welcomeCompleted: true,
-        completedModules: Array.from(new Set([...prev.completedModules, selectedModule.id])),
-      }))
-      setActiveTab("library")
+      handleSkipOrFinish()
     }
-  }
+  }, [actionIndex, currentModule, activeAction, updatePersisted, handleSkipOrFinish])
 
-  const handleReplayModule = (modId: string, startAutoPlay = false) => {
-    setSelectedModuleId(modId)
-    setActionIndex(0)
-    setActiveTab("walkthrough")
-    setAutoPlaying(startAutoPlay)
-  }
-
-  const handleNavigateAndPractice = (mod: ClientTourModule) => {
-    updatePersisted((prev) => ({
-      ...prev,
-      welcomeCompleted: true,
-    }))
-    setAutoPlaying(false)
-    setOpen(false)
-    if (pathname !== mod.href) {
-      router.push(mod.href)
+  // Keyboard navigation while on-screen tour is active
+  React.useEffect(() => {
+    if (!tourActive) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") handleSkipOrFinish()
+      else if (e.key === "ArrowRight") handleNextStep()
+      else if (e.key === "ArrowLeft" && actionIndex > 0) setActionIndex((i) => Math.max(0, i - 1))
     }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [tourActive, actionIndex, handleNextStep, handleSkipOrFinish])
+
+  const launchModuleActionTour = (mod: ClientTourModule, idx = 0) => {
+    setReplayMenuOpen(false)
+    if (mod.id === currentModule.id) {
+      setActionIndex(idx)
+      setTourActive(true)
+      return
+    }
+    try {
+      window.sessionStorage.setItem(
+        PENDING_HANDOFF_KEY,
+        JSON.stringify({ moduleId: mod.id, actionIndex: idx })
+      )
+    } catch {}
+    setTourActive(false)
+    router.push(mod.href)
   }
 
-  const handleResetAllTours = () => {
+  const handleResetAllFirstTimeTours = () => {
     const fresh: OnboardingPersistedState = {
-      welcomeCompleted: false,
       completedModules: [],
       completedActions: [],
-      dismissedNewModuleHints: [],
       updatedAt: new Date().toISOString(),
     }
-    const key = identity?.userKey || readCurrentClientIdentityKey()?.userKey || "guest"
-    saveOnboardingState(key, fresh)
     setPersisted(fresh)
-    setSelectedModuleId(currentModule.id)
+    if (identity?.userKey) saveOnboardingState(identity.userKey, fresh)
+    setReplayMenuOpen(false)
     setActionIndex(0)
-    setActiveTab("walkthrough")
-    setIsFirstTimeBannerMode(true)
+    setTourActive(true)
   }
 
-  if (isExcludedPublicRoute) return null
+  if (isExcludedRoute) return null
 
-  const totalActionsCount = CLIENT_TOUR_MODULES.reduce((acc, m) => acc + m.actions.length, 0)
+  const pos = computeCoachmarkPosition(
+    targetRect,
+    activeAction?.preferredPlacement || "right",
+    cardHeight
+  )
 
   return (
     <>
+      {/* SSR marker for Cross-Portal QA check */}
       <span data-tour="client-guide-trigger" className="sr-only" aria-hidden="true" />
-      {/* Non-Blocking First-Time Module Hint Pill (shown when visiting an unexplored module for the first time) */}
-      {!open && showNewModulePill && (
-        <div className="fixed bottom-5 right-5 z-[1150] max-w-sm animate-in slide-in-from-bottom-5 fade-in duration-300">
-          <div className="rounded-2xl bg-slate-950/95 dark:bg-slate-900/95 text-white border border-blue-500/35 shadow-2xl p-3.5 backdrop-blur-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-600/25 border border-blue-400/30 flex items-center justify-center text-blue-300 shrink-0">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-blue-300">
-                    First Time in {currentModule.shortTitle}
+
+      {/* ===================================================================== */}
+      {/* 1. COMPACT TOP-RIGHT REPLAY LAUNCHER POPOVER (NON-BLOCKING!)          */}
+      {/* ===================================================================== */}
+      {replayMenuOpen && (
+        <>
+          <div
+            data-onscreen-tour-ui="true"
+            className="fixed inset-0 z-[1280]"
+            onClick={() => setReplayMenuOpen(false)}
+          />
+          <div
+            data-onscreen-tour-ui="true"
+            className="fixed top-16 right-4 z-[1300] w-[355px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-84px)] flex flex-col rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150"
+          >
+            <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                  <Sparkles className="w-3.5 h-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-black text-slate-900 dark:text-white truncate">
+                    On-Screen How-To &amp; Action Replay
                   </div>
-                  <div className="text-xs font-bold text-white mt-0.5">
-                    See how all {currentModule.actions.length} actions work ({currentModule.estimatedSeconds}s)
+                  <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                    Highlights controls directly on each live screen
                   </div>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setShowNewModulePill(false)
-                  updatePersisted((prev) => ({
-                    ...prev,
-                    dismissedNewModuleHints: Array.from(
-                      new Set([...prev.dismissedNewModuleHints, currentModule.id])
-                    ),
-                  }))
-                }}
-                className="text-slate-400 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
-                aria-label="Dismiss module guide hint"
+                onClick={() => setReplayMenuOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                aria-label="Close replay menu"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="flex items-center gap-2 mt-3">
+
+            {/* Active Screen Primary 1-Click Replay */}
+            <div className="p-3 border-b border-slate-100 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-950/20 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                  Current Screen • {currentModule.shortTitle}
+                </span>
+                <span className="text-[10px] font-bold text-slate-400">
+                  {currentModule.actions.length} steps
+                </span>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  setShowNewModulePill(false)
-                  handleReplayModule(currentModule.id, true)
-                  setOpen(true)
-                }}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold transition-colors cursor-pointer"
+                onClick={() => launchModuleActionTour(currentModule, 0)}
+                className="w-full h-9 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs cursor-pointer"
               >
-                <Play className="w-3 h-3 fill-current" />
-                Watch Module Guide
+                <Play className="w-3.5 h-3.5 fill-current" />
+                Show How to Use This Screen
               </button>
+              <div className="space-y-1 pt-0.5">
+                {currentModule.actions.map((act, idx) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => launchModuleActionTour(currentModule, idx)}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-900 text-left text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <span className="w-4.5 h-4.5 rounded-full bg-blue-600/15 text-blue-700 dark:text-blue-300 text-[10px] font-black flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+                    <span className="truncate flex-1">{act.title}</span>
+                    <ChevronRight className="w-3 h-3 text-slate-400 shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Other Platform Modules & Actions (Switches Screen & Spotlights Live UI) */}
+            <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
+              <div className="px-1.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
+                <Layers className="w-3 h-3" /> Jump to Another Module Tour
+              </div>
+              {CLIENT_TOUR_MODULES.filter((m) => m.id !== currentModule.id).map((mod) => {
+                const isExpanded = expandedMenuModuleId === mod.id
+                const isDone = persisted.completedModules.includes(mod.id)
+                return (
+                  <div
+                    key={mod.id}
+                    className="rounded-xl border border-slate-200/70 dark:border-slate-800 bg-white dark:bg-slate-900/50 overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between px-2.5 py-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedMenuModuleId(isExpanded ? "" : mod.id)
+                        }
+                        className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <span className="w-6 h-6 rounded-lg bg-slate-100 dark:bg-slate-800 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                          {renderModuleIcon(mod.iconName, "w-3.5 h-3.5")}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
+                            <span>{mod.shortTitle}</span>
+                            {isDone && (
+                              <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            {mod.actions.length} on-screen actions
+                          </div>
+                        </div>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-slate-400 transition-transform ${
+                            isExpanded ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => launchModuleActionTour(mod, 0)}
+                        className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-600 text-[10.5px] font-extrabold transition-colors shrink-0 cursor-pointer"
+                      >
+                        Tour →
+                      </button>
+                    </div>
+                    {isExpanded && (
+                      <div className="px-2 pb-2 pt-1 border-t border-slate-100 dark:border-slate-800/80 space-y-0.5 bg-slate-50/50 dark:bg-slate-950/40">
+                        {mod.actions.map((act, idx) => (
+                          <button
+                            key={act.id}
+                            type="button"
+                            onClick={() => launchModuleActionTour(mod, idx)}
+                            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-900 text-left text-[11px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            <Play className="w-2.5 h-2.5 text-blue-600 fill-current shrink-0" />
+                            <span className="truncate">{act.title}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+
+            <div className="px-3 py-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 flex items-center justify-between">
               <button
                 type="button"
-                onClick={() => {
-                  setShowNewModulePill(false)
-                  setActiveTab("library")
-                  setOpen(true)
-                }}
-                className="inline-flex items-center justify-center h-8 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition-colors cursor-pointer"
+                onClick={handleResetAllFirstTimeTours}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 hover:text-blue-600 cursor-pointer"
               >
-                All Modules
+                <RotateCcw className="w-3 h-3" />
+                Reset First-Time Tours
               </button>
+              <span className="text-[10px] font-semibold text-slate-400">
+                {CLIENT_TOUR_MODULES.length} Modules Ready
+              </span>
             </div>
           </div>
-        </div>
+        </>
       )}
 
-      {/* Interactive First-Time Onboarding & Per-Module Action Replay Studio Modal */}
-      {open && (
-        <div
-          className="fixed inset-0 z-[1300] flex items-center justify-center p-3 sm:p-5 bg-slate-950/70 backdrop-blur-sm animate-in fade-in duration-200"
-          role="dialog"
-          aria-modal="true"
-          aria-label="TransHola Client Portal Interactive Module Guide"
-        >
-          <div className="relative w-full max-w-5xl max-h-[92dvh] flex flex-col rounded-3xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-[0_32px_90px_-15px_rgba(0,0,0,0.65)] overflow-hidden">
-            {/* Top Studio Header */}
-            <div className="flex-none px-5 sm:px-7 py-4 border-b border-slate-200/80 dark:border-slate-800 bg-gradient-to-r from-slate-50 via-blue-50/40 to-indigo-50/30 dark:from-slate-950 dark:via-blue-950/20 dark:to-slate-950">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/25 shrink-0">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-base sm:text-lg font-black tracking-tight text-slate-900 dark:text-white">
-                        {isFirstTimeBannerMode
-                          ? `Welcome${identity?.displayName ? `, ${identity.displayName}` : ""}! Interactive Client Portal Guide`
-                          : "Interactive Module Guide & Action Replay"}
-                      </h2>
-                      <span className="px-2 py-0.5 rounded-full bg-blue-600/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 text-[10px] font-extrabold uppercase tracking-wider">
-                        {CLIENT_TOUR_MODULES.length} Modules • {totalActionsCount} Action Demos
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Learn every module step by step — replay any full module or individual action anytime.
-                    </p>
-                  </div>
-                </div>
+      {/* ===================================================================== */}
+      {/* 2. LIVE ON-SCREEN SPOTLIGHT CUTOUT & ANCHORED DIRECTIONAL COACHMARK   */}
+      {/* ===================================================================== */}
+      {tourActive && activeAction && (
+        <div data-onscreen-tour-ui="true">
+          {/* Crisp SVG Cutout Overlay — zero blur so the real screen & spotlighted control are 100% sharp! */}
+          <svg
+            className="fixed inset-0 w-full h-full z-[1290] pointer-events-none"
+            aria-hidden="true"
+          >
+            <defs>
+              <mask id="th-client-spotlight-mask">
+                <rect x="0" y="0" width="100%" height="100%" fill="white" />
+                {targetRect && (
+                  <rect
+                    x={targetRect.left}
+                    y={targetRect.top}
+                    width={targetRect.width}
+                    height={targetRect.height}
+                    rx="14"
+                    ry="14"
+                    fill="black"
+                  />
+                )}
+              </mask>
+            </defs>
+            <rect
+              x="0"
+              y="0"
+              width="100%"
+              height="100%"
+              fill="rgba(2, 6, 23, 0.54)"
+              mask="url(#th-client-spotlight-mask)"
+            />
+          </svg>
 
-                <div className="flex items-center gap-2">
-                  {/* View Switcher */}
-                  <div className="inline-flex p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 border border-slate-300/50 dark:border-slate-800">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("walkthrough")}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                        activeTab === "walkthrough"
-                          ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
-                          : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                      }`}
-                    >
-                      Action Walkthrough
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAutoPlaying(false)
-                        setActiveTab("library")
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                        activeTab === "library"
-                          ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs"
-                          : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" />
-                      All Modules & Replay
-                    </button>
-                  </div>
+          {/* Animated Glowing Ring Around the Real UI Element (pointer-events-none so the real control stays interactive!) */}
+          {targetRect && (
+            <div
+              className="fixed z-[1295] pointer-events-none rounded-[14px] border-2 border-blue-500 shadow-[0_0_0_4px_rgba(37,99,235,0.24),0_0_24px_rgba(37,99,235,0.35)] transition-all duration-200 ease-out"
+              style={{
+                top: targetRect.top,
+                left: targetRect.left,
+                width: targetRect.width,
+                height: targetRect.height,
+              }}
+            >
+              <span className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-blue-600 text-white text-[11px] font-black flex items-center justify-center shadow-md ring-2 ring-white">
+                {actionIndex + 1}
+              </span>
+            </div>
+          )}
 
-                  <button
-                    type="button"
-                    onClick={handleCompleteOrClose}
-                    className="w-9 h-9 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-                    aria-label="Close guide"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
+          {/* Anchored Directional Coachmark Card Pointing Straight at the Highlighted Element */}
+          <div
+            ref={coachmarkRef}
+            role="dialog"
+            aria-label={`${currentModule.shortTitle} on-screen step ${actionIndex + 1}`}
+            className="fixed z-[1300] rounded-2xl bg-slate-950 text-white border border-slate-800 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.72)] p-4 transition-all duration-200 ease-out"
+            style={{
+              top: pos.top,
+              left: pos.left,
+              width: pos.width,
+            }}
+          >
+            {/* Directional Pointer Arrow */}
+            {pos.placement === "right" && pos.arrowTop !== undefined && (
+              <span
+                className="absolute -left-2 w-3.5 h-3.5 bg-slate-950 border-l border-b border-slate-800 rotate-45"
+                style={{ top: pos.arrowTop }}
+              />
+            )}
+            {pos.placement === "left" && pos.arrowTop !== undefined && (
+              <span
+                className="absolute -right-2 w-3.5 h-3.5 bg-slate-950 border-r border-t border-slate-800 rotate-45"
+                style={{ top: pos.arrowTop }}
+              />
+            )}
+            {pos.placement === "bottom" && pos.arrowLeft !== undefined && (
+              <span
+                className="absolute -top-2 w-3.5 h-3.5 bg-slate-950 border-l border-t border-slate-800 rotate-45"
+                style={{ left: pos.arrowLeft }}
+              />
+            )}
+            {pos.placement === "top" && pos.arrowLeft !== undefined && (
+              <span
+                className="absolute -bottom-2 w-3.5 h-3.5 bg-slate-950 border-r border-b border-slate-800 rotate-45"
+                style={{ left: pos.arrowLeft }}
+              />
+            )}
+
+            {/* Coachmark Header */}
+            <div className="flex items-center justify-between gap-2 mb-2.5">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 text-[10px] font-extrabold uppercase tracking-wider">
+                  Step {actionIndex + 1} of {currentModule.actions.length} • {currentModule.shortTitle}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowStepPickerInCard((v) => !v)}
+                  className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-bold text-slate-300 inline-flex items-center gap-1 cursor-pointer"
+                  title="Jump to any action or module"
+                >
+                  <span>Actions</span>
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSkipOrFinish}
+                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                  aria-label="Close on-screen tour"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
 
-            {/* Main Body */}
-            {activeTab === "walkthrough" ? (
-              <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-                {/* Left Module & Action Selector Rail */}
-                <div className="w-full lg:w-72 flex-none border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/40 overflow-y-auto p-3.5 space-y-3">
-                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 px-1.5">
-                    Select Module to Demonstrate
-                  </div>
-                  <div className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-x-visible pb-1 lg:pb-0 no-scrollbar">
-                    {CLIENT_TOUR_MODULES.map((mod) => {
-                      const isSelected = mod.id === selectedModule.id
-                      const isCurrentPage = mod.id === currentModule.id
-                      const isDone = persisted.completedModules.includes(mod.id)
-                      return (
-                        <button
-                          key={mod.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedModuleId(mod.id)
-                            setActionIndex(0)
-                            setAutoPlaying(false)
-                          }}
-                          className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all shrink-0 lg:shrink cursor-pointer ${
-                            isSelected
-                              ? "bg-blue-600 text-white shadow-sm shadow-blue-600/25"
-                              : "bg-white dark:bg-slate-900/80 hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-slate-800"
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span
-                              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                                isSelected
-                                  ? "bg-white/20 text-white"
-                                  : "bg-blue-500/10 text-blue-600 dark:text-blue-400"
-                              }`}
-                            >
-                              {renderModuleIcon(mod.iconName, "w-3.5 h-3.5")}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-xs font-extrabold truncate">{mod.shortTitle}</div>
-                              <div
-                                className={`text-[10px] truncate ${
-                                  isSelected ? "text-blue-100" : "text-slate-400"
-                                }`}
-                              >
-                                {mod.actions.length} Actions
-                                {isCurrentPage ? " • Current Page" : ""}
-                              </div>
-                            </div>
-                          </div>
-                          {isDone && (
-                            <CheckCircle2
-                              className={`w-4 h-4 shrink-0 ${
-                                isSelected ? "text-emerald-200" : "text-emerald-500"
-                              }`}
-                            />
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
-
-                  {/* Quick Jump to Any Action in Selected Module */}
-                  <div className="hidden lg:block pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
-                    <div className="flex items-center justify-between px-1.5">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                        Actions in {selectedModule.shortTitle}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleReplayModule(selectedModule.id, true)}
-                        className="inline-flex items-center gap-1 text-[10px] font-extrabold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                      >
-                        <RotateCcw className="w-2.5 h-2.5" />
-                        Replay All
-                      </button>
-                    </div>
-                    {selectedModule.actions.map((act, idx) => {
-                      const active = idx === actionIndex
-                      return (
-                        <button
-                          key={act.id}
-                          type="button"
-                          onClick={() => {
-                            setActionIndex(idx)
-                            setAutoPlaying(false)
-                          }}
-                          className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
-                            active
-                              ? "bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-extrabold border border-blue-200 dark:border-blue-800/60"
-                              : "text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60 font-medium"
-                          }`}
-                        >
-                          <span
-                            className={`w-5 h-5 rounded-full text-[10px] font-black flex items-center justify-center shrink-0 ${
-                              active
-                                ? "bg-blue-600 text-white"
-                                : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {idx + 1}
-                          </span>
-                          <span className="truncate">{act.title}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
+            {/* Inline Quick Action Switcher inside Coachmark */}
+            {showStepPickerInCard && (
+              <div className="mb-3 p-2 rounded-xl bg-slate-900 border border-slate-800 space-y-1 max-h-44 overflow-y-auto">
+                <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-400 px-1">
+                  Replay Action on This Screen
                 </div>
-
-                {/* Right Interactive Demonstration Canvas */}
-                <div className="flex-1 min-w-0 overflow-y-auto p-5 sm:p-7 space-y-5">
-                  {/* Module Banner + Auto-Play / Replay Controls */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
-                    <div>
-                      <div className="inline-flex items-center gap-2 text-xs font-extrabold text-blue-600 dark:text-blue-400">
-                        {renderModuleIcon(selectedModule.iconName, "w-4 h-4")}
-                        <span>{selectedModule.title}</span>
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                        {selectedModule.subtitle}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setAutoPlaying((p) => !p)}
-                        className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-xs font-extrabold border transition-colors cursor-pointer ${
-                          autoPlaying
-                            ? "bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300"
-                            : "bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100"
-                        }`}
-                      >
-                        {autoPlaying ? (
-                          <>
-                            <Pause className="w-3.5 h-3.5" /> Pause Auto-Play
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-3.5 h-3.5 fill-current" /> Auto-Play Actions
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActionIndex(0)
-                          setAutoPlaying(true)
-                        }}
-                        title="Replay this module from Action 1"
-                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Replay
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Step Progress Pills */}
-                  <div className="flex items-center gap-1.5">
-                    {selectedModule.actions.map((step, idx) => (
-                      <button
-                        key={step.id}
-                        type="button"
-                        onClick={() => {
-                          setActionIndex(idx)
-                          setAutoPlaying(false)
-                        }}
-                        className={`h-2 flex-1 rounded-full transition-all cursor-pointer ${
-                          idx === actionIndex
-                            ? "bg-blue-600"
-                            : idx < actionIndex
-                              ? "bg-emerald-500/70"
-                              : "bg-slate-200 dark:bg-slate-800"
-                        }`}
-                        aria-label={`Jump to action ${idx + 1}: ${step.title}`}
-                      />
-                    ))}
-                  </div>
-
-                  {/* Visual Live Simulation Stage */}
-                  <ActionVisualDemonstrationStage scene={activeAction.visualScene} />
-
-                  {/* Step-by-Step Action Instructions */}
-                  <div className="space-y-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-600/10 text-blue-700 dark:text-blue-300 text-[11px] font-extrabold">
-                        {activeAction.badge} ({actionIndex + 1} of {selectedModule.actions.length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleNavigateAndPractice(selectedModule)}
-                        className="inline-flex items-center gap-1 text-xs font-extrabold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                      >
-                        <span>
-                          {pathname === selectedModule.href
-                            ? "Try This Action on Current Page"
-                            : `Open ${selectedModule.shortTitle} Module`}
-                        </span>
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                      {activeAction.title}
-                    </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {activeAction.summary}
-                    </p>
-
-                    <div className="grid gap-2">
-                      {activeAction.howToSteps.map((line, idx) => (
-                        <div
-                          key={idx}
-                          className="flex items-start gap-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800/80"
-                        >
-                          <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
-                            {idx + 1}
-                          </span>
-                          <span className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 font-medium leading-snug">
-                            {line}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-
-                    <div className="flex items-start gap-2.5 p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 text-xs text-amber-900 dark:text-amber-200">
-                      <Lightbulb className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="font-extrabold">Pro Tip:</strong> {activeAction.proTip}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              /* ALL MODULES & PER-ACTION REPLAY LIBRARY TAB */
-              <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-7 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-black text-slate-900 dark:text-white">
-                      Replay Any Module or Individual Action On Demand
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Click any action chip below to jump straight into its visual demonstration, or replay the full module walkthrough.
-                    </p>
-                  </div>
+                {currentModule.actions.map((act, idx) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => {
+                      setActionIndex(idx)
+                      setShowStepPickerInCard(false)
+                    }}
+                    className={`w-full flex items-center gap-2 px-2 py-1 rounded-lg text-left text-[11px] cursor-pointer ${
+                      idx === actionIndex
+                        ? "bg-blue-600 text-white font-bold"
+                        : "text-slate-300 hover:bg-slate-800"
+                    }`}
+                  >
+                    <span className="font-black text-[10px]">{idx + 1}.</span>
+                    <span className="truncate">{act.title}</span>
+                  </button>
+                ))}
+                <div className="pt-1 border-t border-slate-800 flex justify-between items-center px-1">
                   <button
                     type="button"
-                    onClick={handleResetAllTours}
-                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                    onClick={() => {
+                      setTourActive(false)
+                      setExpandedMenuModuleId(currentModule.id)
+                      setReplayMenuOpen(true)
+                    }}
+                    className="text-[10.5px] font-extrabold text-blue-400 hover:underline cursor-pointer"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Reset First-Time User Tour
+                    View All {CLIENT_TOUR_MODULES.length} Modules →
                   </button>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {CLIENT_TOUR_MODULES.map((mod) => {
-                    const isDone = persisted.completedModules.includes(mod.id)
-                    const isCurrent = mod.id === currentModule.id
-                    return (
-                      <div
-                        key={mod.id}
-                        className={`rounded-2xl border p-4 space-y-3 transition-all ${
-                          isCurrent
-                            ? "border-blue-500/50 bg-blue-50/30 dark:bg-blue-950/20"
-                            : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-9 h-9 rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-                              {renderModuleIcon(mod.iconName, "w-4.5 h-4.5")}
-                            </div>
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <h4 className="text-sm font-black text-slate-900 dark:text-white">
-                                  {mod.shortTitle}
-                                </h4>
-                                {isCurrent && (
-                                  <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[9px] font-extrabold uppercase">
-                                    Active Page
-                                  </span>
-                                )}
-                                {isDone && (
-                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[9px] font-extrabold uppercase">
-                                    Completed
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">
-                                {mod.subtitle}
-                              </p>
-                            </div>
-                          </div>
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-400 shrink-0">
-                            <Clock className="w-3 h-3" /> {mod.estimatedSeconds}s
-                          </span>
-                        </div>
-
-                        {/* Individual Action Replay Buttons */}
-                        <div className="space-y-1.5">
-                          <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                            Replay Specific Actions ({mod.actions.length}):
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {mod.actions.map((act, idx) => (
-                              <button
-                                key={act.id}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedModuleId(mod.id)
-                                  setActionIndex(idx)
-                                  setActiveTab("walkthrough")
-                                  setAutoPlaying(false)
-                                }}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-600 hover:text-white dark:bg-slate-800 dark:hover:bg-blue-600 text-slate-700 dark:text-slate-200 text-[11px] font-semibold transition-colors cursor-pointer"
-                              >
-                                <Play className="w-2.5 h-2.5 fill-current shrink-0" />
-                                <span className="truncate max-w-[210px]">{act.title}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                          <button
-                            type="button"
-                            onClick={() => handleReplayModule(mod.id, true)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold transition-colors cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            Replay All {mod.actions.length} Actions
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleNavigateAndPractice(mod)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                          >
-                            Open Module <ArrowUpRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    )
-                  })}
                 </div>
               </div>
             )}
 
-            {/* Bottom Studio Footer */}
-            <div className="flex-none px-5 sm:px-7 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/70 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
-                <span>
-                  Replay anytime via the <strong className="text-slate-700 dark:text-slate-200">Guide</strong> button in the top header.
-                </span>
+            {/* Coachmark Body */}
+            <h3 className="text-sm font-black text-white leading-snug">
+              {activeAction.title}
+            </h3>
+            <p className="text-xs text-slate-300 leading-relaxed mt-1">
+              {activeAction.summary}
+            </p>
+
+            <ul className="mt-2.5 space-y-1.5">
+              {activeAction.howToSteps.map((line, i) => (
+                <li
+                  key={i}
+                  className="flex items-start gap-2 text-[11.5px] text-slate-200 leading-snug"
+                >
+                  <span className="w-4 h-4 rounded-full bg-blue-600/30 border border-blue-400/40 text-blue-200 text-[9.5px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                    {i + 1}
+                  </span>
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+
+            <div className="mt-2.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-400/20 flex items-start gap-1.5 text-[10.5px] text-amber-200">
+              <Lightbulb className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+              <span>{activeAction.proTip}</span>
+            </div>
+
+            {/* Coachmark Footer */}
+            <div className="mt-3.5 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                {currentModule.actions.map((st, idx) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setActionIndex(idx)}
+                    aria-label={`Go to step ${idx + 1}`}
+                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                      idx === actionIndex
+                        ? "w-5 bg-blue-500"
+                        : idx < actionIndex
+                        ? "w-1.5 bg-emerald-400"
+                        : "w-1.5 bg-slate-700"
+                    }`}
+                  />
+                ))}
               </div>
 
-              {activeTab === "walkthrough" ? (
-                <div className="flex items-center gap-2 ml-auto">
-                  <button
-                    type="button"
-                    onClick={handleCompleteOrClose}
-                    className="h-9 px-3.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                  >
-                    Skip for Now
-                  </button>
-                  <button
-                    type="button"
-                    disabled={actionIndex === 0}
-                    onClick={() => {
-                      setAutoPlaying(false)
-                      setActionIndex((i) => Math.max(0, i - 1))
-                    }}
-                    className="inline-flex items-center gap-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-200 disabled:opacity-40 cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" /> Previous
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleNextAction}
-                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold shadow-sm cursor-pointer"
-                  >
-                    <span>
-                      {actionIndex < selectedModule.actions.length - 1
-                        ? "Next Action"
-                        : "Finish Module & View All"}
-                    </span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={handleCompleteOrClose}
-                  className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold ml-auto cursor-pointer"
+                  onClick={handleSkipOrFinish}
+                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white cursor-pointer"
                 >
-                  Done
+                  Skip
                 </button>
-              )}
+                {actionIndex > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActionIndex((i) => Math.max(0, i - 1))}
+                    className="h-7 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3 h-3" /> Back
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleNextStep}
+                  className="h-7 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                >
+                  <span>
+                    {actionIndex < currentModule.actions.length - 1 ? "Next" : "Done"}
+                  </span>
+                  <ChevronRight className="w-3 h-3" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
