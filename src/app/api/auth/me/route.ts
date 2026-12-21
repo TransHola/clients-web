@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import {
-  CLIENT_SESSION_COOKIE,
-  SUPABASE_SSR_COOKIE,
-  buildSessionCookieOptions,
+  appendClearClientCookiesHeaders,
+  applyClientSessionCookies,
   buildSupabaseUserObject,
   createClientSessionBundle,
   isTrustedEcosystemOrigin,
@@ -156,8 +155,12 @@ export async function GET(request: NextRequest) {
       { authenticated: false, user: null, profile: null, savedCards: [] },
       { status: 200 }
     )
-    deniedRes.cookies.set(CLIENT_SESSION_COOKIE, '', { path: '/', maxAge: 0, expires: new Date(0) })
-    deniedRes.cookies.set(SUPABASE_SSR_COOKIE, '', { path: '/', maxAge: 0, expires: new Date(0) })
+    appendClearClientCookiesHeaders(
+      deniedRes,
+      request.headers.get('host'),
+      request.headers.get('x-forwarded-proto') || 'https',
+      request.headers.get('x-forwarded-host')
+    )
     return withCors(deniedRes, origin)
   }
   const profile = regCheck.profile
@@ -340,9 +343,7 @@ export async function POST(request: NextRequest) {
       const host = request.headers.get('host')
       const forwardedHost = request.headers.get('x-forwarded-host')
       const proto = request.headers.get('x-forwarded-proto') || 'https'
-      const cookieOpts = buildSessionCookieOptions(host, proto, forwardedHost)
-      res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
-      res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+      applyClientSessionCookies(res, bundle, host, proto, forwardedHost)
 
       return withCors(res, origin)
     }

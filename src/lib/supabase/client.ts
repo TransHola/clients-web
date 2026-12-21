@@ -46,6 +46,8 @@ export function createClient() {
           : {}),
       },
       auth: {
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
         // @ts-ignore: Next.js / Supabase experimental flag
         experimental: {
           passkey: true,

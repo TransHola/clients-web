@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   CLIENT_SESSION_COOKIE,
   SUPABASE_SSR_COOKIE,
+  appendClearClientCookiesHeaders,
   isTrustedEcosystemUrl,
-  resolveCookieDomain,
 } from '@/lib/auth/clientSession'
 
 const DEFAULT_PUBLIC_ORIGIN =
@@ -40,15 +40,7 @@ function resolvePublicOrigin(request: NextRequest): string {
 }
 
 function clearCookies(res: NextResponse, hostHeader?: string | null, request?: NextRequest) {
-  const domain = resolveCookieDomain(hostHeader)
-  const names = new Set<string>([
-    CLIENT_SESSION_COOKIE,
-    SUPABASE_SSR_COOKIE,
-    `${SUPABASE_SSR_COOKIE}.0`,
-    `${SUPABASE_SSR_COOKIE}.1`,
-    'sb-localhost-auth-token',
-  ])
-
+  const extraNames: string[] = []
   if (request) {
     for (const c of request.cookies.getAll()) {
       if (
@@ -57,17 +49,18 @@ function clearCookies(res: NextResponse, hostHeader?: string | null, request?: N
         c.name.startsWith(SUPABASE_SSR_COOKIE) ||
         c.name.startsWith('sb-')
       ) {
-        names.add(c.name)
+        extraNames.push(c.name)
       }
     }
   }
 
-  for (const name of names) {
-    res.cookies.set(name, '', { path: '/', maxAge: 0, expires: new Date(0) })
-    if (domain) {
-      res.cookies.set(name, '', { path: '/', domain, maxAge: 0, expires: new Date(0) })
-    }
-  }
+  appendClearClientCookiesHeaders(
+    res,
+    hostHeader,
+    request?.headers.get('x-forwarded-proto') || 'https',
+    request?.headers.get('x-forwarded-host'),
+    extraNames
+  )
   res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate')
 }
 

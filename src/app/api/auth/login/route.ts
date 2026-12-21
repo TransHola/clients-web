@@ -4,6 +4,7 @@ import {
   CLIENT_TRUSTED_DEVICE_COOKIE,
   issueClientOtpChallenge,
   resolveClientAuthOtpPolicy,
+  signClientTrustedDeviceCookie,
   verifyClientTrustedDeviceCookie,
 } from '@/lib/security/loginOtpGuard'
 import {
@@ -17,9 +18,7 @@ import {
   sanitizeAuthError,
 } from '@/lib/security/authGuard'
 import {
-  CLIENT_SESSION_COOKIE,
-  SUPABASE_SSR_COOKIE,
-  buildSessionCookieOptions,
+  applyClientSessionCookies,
   createClientSessionBundle,
   isTrustedEcosystemHost,
   isTrustedEcosystemOrigin,
@@ -369,9 +368,36 @@ export async function POST(request: NextRequest) {
       redirectTo,
     })
 
-    const cookieOpts = buildSessionCookieOptions(host, proto, request.headers.get('x-forwarded-host'))
-    res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
-    res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+    applyClientSessionCookies(
+      res,
+      bundle,
+      host,
+      proto,
+      request.headers.get('x-forwarded-host')
+    )
+
+    if (
+      isDeviceTrusted &&
+      rememberMe !== false &&
+      !authPolicy.webRequiresOtpEveryLogin &&
+      authPolicy.webTrustedDurationSeconds > 0
+    ) {
+      res.cookies.set(
+        CLIENT_TRUSTED_DEVICE_COOKIE,
+        signClientTrustedDeviceCookie(verifiedUser.id, normalizedEmail, {
+          ttlSeconds: authPolicy.webTrustedDurationSeconds,
+          userAgent,
+          country: country || clientCountry,
+        }),
+        {
+          httpOnly: true,
+          secure: proto === 'https' || process.env.NODE_ENV === 'production',
+          sameSite: 'lax',
+          path: '/',
+          maxAge: authPolicy.webTrustedDurationSeconds,
+        }
+      )
+    }
 
     return withCors(res, origin)
   } catch (err: any) {

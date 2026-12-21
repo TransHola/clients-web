@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import {
-  CLIENT_SESSION_COOKIE,
-  SUPABASE_SSR_COOKIE,
-  buildSessionCookieOptions,
+  applyClientSessionCookies,
   createClientSessionBundle,
   isTrustedEcosystemOrigin,
   verifySsoHandoffTicket,
@@ -134,10 +132,7 @@ async function handleClaim(request: NextRequest, ticket: string) {
   const host = request.headers.get('host')
   const forwardedHost = request.headers.get('x-forwarded-host')
   const proto = request.headers.get('x-forwarded-proto') || 'https'
-  const cookieOpts = buildSessionCookieOptions(host, proto, forwardedHost)
-
-  res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
-  res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+  applyClientSessionCookies(res, bundle, host, proto, forwardedHost)
 
   return withCors(res, origin)
 }

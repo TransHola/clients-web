@@ -9,11 +9,15 @@ import {
   sanitizeAuthError,
 } from '@/lib/security/authGuard'
 import {
-  CLIENT_SESSION_COOKIE,
-  SUPABASE_SSR_COOKIE,
-  buildSessionCookieOptions,
+  applyClientSessionCookies,
   createClientSessionBundle,
 } from '@/lib/auth/clientSession'
+import {
+  extractRequestCountry,
+  hashSessionFingerprint,
+  recordPortalAuthAttempt,
+  registerPortalSecuritySession,
+} from '@/lib/security/security-telemetry'
 import {
   CLIENT_TRUSTED_DEVICE_COOKIE,
   resendClientOtpCode,
@@ -97,6 +101,42 @@ export async function POST(request: Request) {
 
     recordLoginSuccess(clientIp, env.email)
 
+    const geoCountry =
+      request.headers.get('cf-ipcountry') ||
+      request.headers.get('x-vercel-ip-country') ||
+      extractRequestCountry(request.headers) ||
+      ''
+    const clientCountry =
+      (profile as any)?.country || env.country || geoCountry || 'GLOBAL'
+
+    const fp = hashSessionFingerprint(`clients-web:${env.userId}:${clientIp}:${userAgent}`)
+    await Promise.all([
+      registerPortalSecuritySession(adminClient, {
+        sessionFingerprint: fp,
+        userId: env.userId,
+        email: env.email,
+        actorName:
+          profile?.full_name || authUserRes?.user?.user_metadata?.full_name || env.email,
+        role: regCheck.role || 'client',
+        portal: 'clients-web',
+        ip: clientIp,
+        userAgent,
+        country: clientCountry,
+        ttlHours: 12,
+      }),
+      recordPortalAuthAttempt(adminClient, {
+        email: env.email,
+        userId: env.userId,
+        portal: 'clients-web',
+        ip: clientIp,
+        userAgent,
+        country: clientCountry,
+        outcome: 'success',
+        blockedAutomatically: false,
+        reason: 'Verified password + 7-digit email OTP on Client Portal',
+      }),
+    ]).catch(() => {})
+
     const res = NextResponse.json({
       success: true,
       user: bundle.user,
@@ -105,16 +145,14 @@ export async function POST(request: Request) {
       redirectTo: env.redirectTo || '/',
     })
 
-    const cookieOpts = buildSessionCookieOptions(host, proto)
-    res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
-    res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+    applyClientSessionCookies(
+      res,
+      bundle,
+      host,
+      proto,
+      request.headers.get('x-forwarded-host')
+    )
 
-    const geoCountry =
-      request.headers.get('cf-ipcountry') ||
-      request.headers.get('x-vercel-ip-country') ||
-      ''
-    const clientCountry =
-      (profile as any)?.country || env.country || geoCountry || 'GLOBAL'
     const authPolicy = await resolveClientAuthOtpPolicy(adminClient, clientCountry)
 
     if (

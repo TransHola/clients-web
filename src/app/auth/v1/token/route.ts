@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import {
-  CLIENT_SESSION_COOKIE,
-  SUPABASE_SSR_COOKIE,
-  buildSessionCookieOptions,
+  applyClientSessionCookies,
   createClientSessionBundle,
   resolveVerifiedUserFromCookiesOrHeader,
-  verifySupabaseJwt,
+  verifyClientRefreshJwt,
 } from '@/lib/auth/clientSession'
 import {
   verifyRegisteredClientAccount,
@@ -42,7 +40,7 @@ export async function POST(request: NextRequest) {
 
   if (grantType === 'refresh_token') {
     const rawRefresh = body?.refresh_token || ''
-    const claims = await verifySupabaseJwt(rawRefresh)
+    const claims = await verifyClientRefreshJwt(rawRefresh)
     const fallback = claims
       ? {
           id: String(claims.sub),
@@ -94,9 +92,13 @@ export async function POST(request: NextRequest) {
     })
 
     const res = NextResponse.json(bundle.session)
-    const cookieOpts = buildSessionCookieOptions(host, proto)
-    res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
-    res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+    applyClientSessionCookies(
+      res,
+      bundle,
+      host,
+      proto,
+      request.headers.get('x-forwarded-host')
+    )
     return withCors(res, origin)
   }
 
@@ -152,9 +154,13 @@ export async function POST(request: NextRequest) {
   })
 
   const res = NextResponse.json(bundle.session)
-  const cookieOpts = buildSessionCookieOptions(host, proto)
-  res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
-  res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+  applyClientSessionCookies(
+    res,
+    bundle,
+    host,
+    proto,
+    request.headers.get('x-forwarded-host')
+  )
   return withCors(res, origin)
 }
 

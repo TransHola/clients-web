@@ -144,6 +144,23 @@ export function LoginForm({
       }
   }, [challengeStep])
 
+  const purgeHostShadowSessionCookies = () => {
+      if (typeof document === "undefined") return
+      const host = window.location.hostname.toLowerCase()
+      if (host === "transhola.com" || host.endsWith(".transhola.com")) {
+          // Delete any host-only shadow copies (without Domain) so only canonical .transhola.com cookies exist
+          for (const name of [
+              "cw_client_session",
+              "sb-client-session",
+              "sb-client-session.0",
+              "sb-client-session.1",
+              "sb-client-session.2",
+          ]) {
+              document.cookie = `${name}=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT;`
+          }
+      }
+  }
+
   const onSubmit = async (data: LoginFormData) => {
       setLoading(true)
       setAuthError(null)
@@ -155,41 +172,38 @@ export function LoginForm({
           localStorage.removeItem("cw_remembered_email")
       }
 
-      const activeShieldToken = await ensureFreshBotShieldToken({
-          currentToken: botShieldToken,
-          action: "login",
-          honeypot: botHoneypot,
-      })
-      if (activeShieldToken) {
-          setBotShieldToken(activeShieldToken)
-      }
-
-      const formData = new FormData()
-      formData.append("email", data.email)
-      formData.append("password", data.password)
-      formData.append("rememberMe", data.rememberMe ? "true" : "false")
-      formData.append("botShieldToken", activeShieldToken)
-      formData.append("website_url_confirm", botHoneypot)
-
       try {
-          let result: any = null
-          try {
-              result = await login(formData)
-          } catch (actionErr: any) {
-              console.warn("Server action failed or hash mismatch, falling back to API route:", actionErr)
-              const res = await fetch("/api/auth/login", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({
-                      email: data.email,
-                      password: data.password,
-                      rememberMe: Boolean(data.rememberMe),
-                      botShieldToken: activeShieldToken,
-                      honeypot: botHoneypot,
-                  })
-              })
-              result = await res.json()
+          purgeHostShadowSessionCookies()
+
+          const activeShieldToken = await ensureFreshBotShieldToken({
+              currentToken: botShieldToken,
+              action: "login",
+              honeypot: botHoneypot,
+          })
+          if (activeShieldToken) {
+              setBotShieldToken(activeShieldToken)
           }
+
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 10000)
+
+          const res = await fetch("/api/auth/login", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              cache: "no-store",
+              body: JSON.stringify({
+                  email: data.email,
+                  password: data.password,
+                  rememberMe: Boolean(data.rememberMe),
+                  botShieldToken: activeShieldToken,
+                  honeypot: botHoneypot,
+              }),
+              signal: controller.signal,
+          })
+          clearTimeout(timer)
+
+          const result = await res.json().catch(() => ({}))
 
           if (result?.requiresVerification && result?.challengeToken) {
               setChallengeToken(result.challengeToken)
@@ -205,18 +219,26 @@ export function LoginForm({
               return
           }
 
-          if (result?.error) {
-              setAuthError(result.error)
+          if (!res.ok || result?.error) {
+              setAuthError(result?.error || "Invalid email or password.")
               setBotShieldToken("")
               setShieldRefresh((n) => n + 1)
-          } else if (result?.success) {
-              const target = sanitizeClientRedirect(redirectTarget || result.redirectTo, '/')
-              window.location.href = target
               return
           }
+
+          if (result?.success) {
+              const target = sanitizeClientRedirect(redirectTarget || result.redirectTo, '/')
+              window.location.assign(target)
+              return
+          }
+
+          setAuthError("Authentication response was incomplete. Please try signing in again.")
       } catch (err: any) {
-          console.error(err)
-          setAuthError(err.message || "An unexpected error occurred.")
+          if (err?.name === "AbortError") {
+              setAuthError("Authentication timed out. Please check your connection and try again.")
+          } else {
+              setAuthError(err?.message || "An unexpected error occurred while signing in.")
+          }
       } finally {
           setLoading(false)
       }
@@ -234,26 +256,31 @@ export function LoginForm({
       setInfoMsg(null)
 
       try {
-          let result: any = null
-          try {
-              result = await verifyClientLoginOtp({ challengeToken, otpCode: clean })
-          } catch {
-              const res = await fetch("/api/auth/verify-otp", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ action: "verify", challengeToken, otpCode: clean }),
-              })
-              result = await res.json()
-          }
+          purgeHostShadowSessionCookies()
 
-          if (result?.error) {
-              setAuthError(result.error)
+          const controller = new AbortController()
+          const timer = setTimeout(() => controller.abort(), 10000)
+
+          const res = await fetch("/api/auth/verify-otp", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              cache: "no-store",
+              body: JSON.stringify({ action: "verify", challengeToken, otpCode: clean }),
+              signal: controller.signal,
+          })
+          clearTimeout(timer)
+
+          const result = await res.json().catch(() => ({}))
+
+          if (!res.ok || result?.error) {
+              setAuthError(result?.error || "Invalid verification code.")
               return
           }
 
           if (result?.success) {
               const target = sanitizeClientRedirect(redirectTarget || result.redirectTo, "/")
-              window.location.href = target
+              window.location.assign(target)
               return
           }
           setAuthError("Verification failed. Please check your 7-digit code.")
@@ -271,20 +298,17 @@ export function LoginForm({
       setInfoMsg(null)
 
       try {
-          let result: any = null
-          try {
-              result = await resendClientLoginOtp({ challengeToken })
-          } catch {
-              const res = await fetch("/api/auth/verify-otp", {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ action: "resend", challengeToken }),
-              })
-              result = await res.json()
-          }
+          const res = await fetch("/api/auth/verify-otp", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              credentials: "include",
+              cache: "no-store",
+              body: JSON.stringify({ action: "resend", challengeToken }),
+          })
+          const result = await res.json().catch(() => ({}))
 
-          if (result?.error) {
-              setAuthError(result.error)
+          if (!res.ok || result?.error) {
+              setAuthError(result?.error || "Unable to resend verification code.")
           } else if (result?.challengeToken) {
               setChallengeToken(result.challengeToken)
               setOtpCode("")

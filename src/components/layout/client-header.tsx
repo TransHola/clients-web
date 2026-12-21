@@ -54,8 +54,12 @@ function decodeJwtPayloadBrowser(token: string): any | null {
     const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
     const parsed = JSON.parse(new TextDecoder().decode(bytes))
-    if (!parsed?.sub || !parsed?.email || parsed?.role === "anon") return null
+    if (!parsed?.sub || !parsed?.email || parsed?.role === "anon" || parsed?.token_use === "refresh") return null
     if (typeof parsed.exp === "number" && parsed.exp * 1000 < Date.now()) return null
+    const providers: string[] = Array.isArray(parsed?.app_metadata?.providers)
+      ? parsed.app_metadata.providers
+      : []
+    if (!providers.includes("transhola_client") && parsed.iss !== "transhola-sso") return null
     return parsed
   } catch {
     return null
@@ -66,20 +70,20 @@ function readInitialBrowserSession(): { user: any; profile: any } | null {
   if (typeof document === "undefined") return null
   try {
     const rawCookies = document.cookie.split(";")
-    let cwToken = ""
-    for (const entry of rawCookies) {
-      const trimmed = entry.trim()
+    let claims: any = null
+    // Inspect ALL cw_client_session entries (reverse order prefers .transhola.com over any stale host-only shadow cookie)
+    for (let i = rawCookies.length - 1; i >= 0; i--) {
+      const trimmed = rawCookies[i].trim()
       if (trimmed.startsWith("cw_client_session=")) {
         const val = decodeURIComponent(trimmed.slice("cw_client_session=".length))
-        if (val && !val.includes("OY2hIsG9vbIZRg1bLu3fAYy")) {
-          cwToken = val
+        const decoded = decodeJwtPayloadBrowser(val)
+        if (decoded) {
+          claims = decoded
           break
         }
       }
     }
 
-    if (!cwToken) return null
-    const claims = decodeJwtPayloadBrowser(cwToken)
     if (!claims) return null
 
     const meta = claims.user_metadata || {}

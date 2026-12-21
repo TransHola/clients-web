@@ -1,5 +1,10 @@
 import { NextResponse, type NextRequest } from 'next/server'
-import { resolveVerifiedUserFromCookiesOrHeader } from '@/lib/auth/clientSession'
+import {
+  CLIENT_SESSION_COOKIE,
+  SUPABASE_SSR_COOKIE,
+  appendClearClientCookiesHeaders,
+  resolveVerifiedUserFromCookiesOrHeader,
+} from '@/lib/auth/clientSession'
 import {
   encodeClientResourceId,
   isMaliciousClientPath,
@@ -186,6 +191,29 @@ export async function proxy(request: NextRequest) {
       const internalUrl = request.nextUrl.clone()
       internalUrl.pathname = routeRes.internalPath
       return applyClientSecurityHeaders(NextResponse.rewrite(internalUrl, { request }))
+    }
+  }
+
+  // Self-heal poisoned/expired/shadowed browser cookies whenever an unauthenticated client hits /login or /register
+  if (!user && (pathname === '/login' || pathname === '/register')) {
+    const staleAuthCookies = request.cookies
+      .getAll()
+      .filter(
+        (c) =>
+          c.name === CLIENT_SESSION_COOKIE ||
+          c.name === SUPABASE_SSR_COOKIE ||
+          c.name.startsWith(`${SUPABASE_SSR_COOKIE}.`)
+      )
+    if (staleAuthCookies.length > 0) {
+      const cleanRes = applyClientSecurityHeaders(NextResponse.next({ request }), pathname)
+      appendClearClientCookiesHeaders(
+        cleanRes,
+        request.headers.get('host'),
+        request.headers.get('x-forwarded-proto') || 'https',
+        request.headers.get('x-forwarded-host'),
+        staleAuthCookies.map((c) => c.name)
+      )
+      return cleanRes
     }
   }
 

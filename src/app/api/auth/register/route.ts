@@ -2,9 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/server'
 import { validateAuthInputs, sanitizeAuthError } from '@/lib/security/authGuard'
 import {
-  CLIENT_SESSION_COOKIE,
-  SUPABASE_SSR_COOKIE,
-  buildSessionCookieOptions,
+  applyClientSessionCookies,
   createClientSessionBundle,
   isTrustedEcosystemOrigin,
 } from '@/lib/auth/clientSession'
@@ -113,9 +111,13 @@ export async function POST(request: NextRequest) {
       session: bundle.session,
       redirectTo: '/',
     })
-    const cookieOpts = buildSessionCookieOptions(host, proto)
-    res.cookies.set(CLIENT_SESSION_COOKIE, bundle.accessToken, cookieOpts)
-    res.cookies.set(SUPABASE_SSR_COOKIE, bundle.ssrCookieValue, cookieOpts)
+    applyClientSessionCookies(
+      res,
+      bundle,
+      host,
+      proto,
+      request.headers.get('x-forwarded-host')
+    )
     return withCors(res, origin)
   } catch (err: any) {
     return withCors(
