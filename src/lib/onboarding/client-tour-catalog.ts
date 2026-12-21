@@ -41,90 +41,209 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     id: "book-service",
     title: "Book Service & Instant <30s Quote",
     shortTitle: "Book Service",
-    subtitle: "Configure your route, passengers, smart wait times & lock guaranteed fleet rates directly on this screen.",
+    subtitle:
+      "Every booking field explained individually — from city, trip mode, passengers & schedule to pickup, add stop, final destination & instant pricing.",
     href: "/",
     iconName: "PlusCircle",
     accentColor: "blue",
     routeMatchers: ["/"],
-    estimatedSeconds: 35,
+    estimatedSeconds: 55,
     actions: [
       {
-        id: "select-trip-type-and-mode",
-        title: "Choose Your Journey Mode (One-Way, Round Trip, Shuttle)",
-        badge: "Step 1 • Trip Type",
+        id: "active-city-hub-selector",
+        title: "Active Operating City & Region",
+        badge: "Field • Operating Area",
         summary:
-          "Start right here by picking whether your group needs a One-Way transfer, a Round Trip charter, or a continuous Shuttle loop.",
+          "Displays your active city and country hub for address autocomplete, regional fleet tariffs, and local road routing.",
         howToSteps: [
-          "Click One Way, Round Trip, or Shuttle to match your itinerary.",
-          "Switch your preferred display currency anytime from the top header currency pill.",
+          "Click 'Change' anytime to switch your active city or operating country.",
         ],
         proTip:
-          "Round Trip automatically calculates return routing and venue turnaround waiting windows.",
-        selectors: [
-          "[data-tour='trip-mode-tabs']",
-          "[data-tour='booking-panel'] button",
-        ],
-        textTargets: [
-          { query: "button", pattern: "One Way|Round Trip", climbTo: "div" },
-        ],
+          "Address search automatically prioritizes landmarks, airports, and hotels in your selected city.",
+        selectors: ["[data-tour-field='hub-selector']"],
         preferredPlacement: "right",
       },
       {
-        id: "passengers-and-dates",
-        title: "Set Passengers & Travel Date / Time",
-        badge: "Step 2 • Pax & Schedule",
+        id: "mode-one-way",
+        title: "One Way Transfer Mode",
+        badge: "Field • One Way",
         summary:
-          "Enter your passenger headcount and pick your departure date & time so our Recommended Fleet Engine sizes vehicles accurately.",
+          "Select One Way for a direct point-to-point journey from your Pickup to your Final Destination (with optional intermediate stops).",
         howToSteps: [
-          "Type or use + / − to set total Passengers (or Shuttle vehicle count).",
-          "Select your Start Date (or multiple dates for multi-day charters) and departure time.",
+          "Click 'One Way' when you only need outbound transport without keeping the vehicle for a return leg.",
         ],
         proTip:
-          "Entering accurate passenger counts automatically tunes smart boarding wait buffers.",
-        selectors: ["[data-tour='pax-date-schedule']"],
-        textTargets: [
-          { query: "label", pattern: "Passengers|Start Date", climbTo: "div" },
-        ],
+          "You can still add intermediate pickup or drop-off stops along a One Way route.",
+        selectors: ["[data-tour-field='mode-oneway']"],
         preferredPlacement: "right",
       },
       {
-        id: "addresses-and-smart-waits",
-        title: "Enter Pickup, Stops, Drop-Off & Smart Waiting Durations",
-        badge: "Step 3 • Route & Smart Wait",
+        id: "mode-round-trip",
+        title: "Round Trip & Multi-Day Charter Mode",
+        badge: "Field • Round Trip",
         summary:
-          "Type your Pickup, optional Intermediate Stops, and Final Destination — and hover or adjust the smart waiting duration chips on each stop.",
+          "Select Round Trip when you need outbound & return routing, hourly venue standby, or a multi-day charter itinerary.",
         howToSteps: [
-          "Type your Pickup and Drop-off addresses (and click '+ Add Stop' for multi-stop trips).",
-          "Hover any wait stepper to inspect Pickup, Stop, or Final Drop-Off Waiting Duration and adjust minutes with + / −.",
+          "Click 'Round Trip' to unlock return scheduling, multi-date selection, and automatic stop wait splitting.",
         ],
         proTip:
-          "You can also fine-tune exact curb pickup points by dragging the green/blue pins directly on the live map.",
-        selectors: [
-          "[data-tour='route-addresses-card']",
-          ".loc-card",
-        ],
-        textTargets: [
-          { query: "input", pattern: "Pickup|Where|Destination|Drop", climbTo: ".loc-card" },
-        ],
+          "Round Trip renders dual-leg Outbound & Return road polylines on the live GIS map.",
+        selectors: ["[data-tour-field='mode-roundtrip']"],
         preferredPlacement: "right",
       },
       {
-        id: "live-map-and-instant-quotes",
-        title: "Preview Live Road Map & Get Instant <30s Fleet Quotes",
-        badge: "Step 4 • Map & Guaranteed Pricing",
+        id: "mode-shuttle",
+        title: "Continuous Shuttle Loop Mode",
+        badge: "Field • Shuttle",
         summary:
-          "Watch your drivable road route update live on the map, then click the search button below to compare Recommended Fleet options or lock an 18h PDF quote.",
+          "Select Shuttle for continuous loop circuits cycling passengers between hotels, venues, or terminals.",
         howToSteps: [
-          "Continue to Recommended Fleet to pick the #1 Best Price & Lowest CO₂ vehicle or add Airport Meet & Greet.",
-          "Confirm immediately with saved account details or click 'Save as Quotation' for an 18-hour rate lock.",
+          "Click 'Shuttle' to size loop vehicles and preview total circuit loops and turnaround times.",
         ],
         proTip:
-          "All fleet tariffs display in your Account Preferred Currency from search through checkout.",
-        selectors: [
-          "[data-tour='quote-search-cta']",
-          "[data-tour='live-gis-map']",
-        ],
+          "Shuttle automatically presets fast 5-minute terminal turnarounds and 2-minute stop dwells.",
+        selectors: ["[data-tour-field='mode-shuttle']"],
         preferredPlacement: "right",
+      },
+      {
+        id: "passengers-field",
+        title: "Passengers Headcount Field",
+        badge: "Field • Passengers *",
+        summary:
+          "Enter your exact passenger headcount (or vehicle count in Shuttle mode) so the Recommended Fleet Engine sizes compliant vehicles.",
+        howToSteps: [
+          "Type a number directly or tap + / − to adjust your total group size.",
+        ],
+        proTip:
+          "Your passenger count automatically calibrates smart AI boarding and offload waiting durations.",
+        selectors: ["[data-tour-field='passengers-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "start-date-field",
+        title: "Start Date Field",
+        badge: "Field • Start Date *",
+        summary:
+          "Pick your departure date (or multiple calendar dates when booking a Round Trip / Multi-Day charter).",
+        howToSteps: [
+          "Click 'Pick date' to choose your travel date from the calendar.",
+        ],
+        proTip:
+          "Same-day bookings automatically enforce the minimum operator dispatch preparation window.",
+        selectors: ["[data-tour-field='start-date-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "start-time-field",
+        title: "Start Time Field",
+        badge: "Field • Start Time *",
+        summary:
+          "Set the exact curb arrival time when your vehicle should be staged and ready for passenger boarding at Pickup.",
+        howToSteps: [
+          "Select your desired pickup time from the 15-minute schedule selector.",
+        ],
+        proTip:
+          "Arrival, boarding window, and departure timestamps update automatically below Pickup.",
+        selectors: ["[data-tour-field='start-time-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "pickup-location-field",
+        title: "Pickup (Start Location) Field",
+        badge: "Field • Pickup",
+        summary:
+          "Enter your exact Pickup address, airport terminal, hotel, or landmark — or tap the GPS locate icon inside this field.",
+        howToSteps: [
+          "Type your Start Location and choose a verified result from the Sovereign GIS suggestions.",
+        ],
+        proTip:
+          "Every pickup point snaps to the nearest drivable road curb; you can also fine-tune the green pin on the map.",
+        selectors: ["[data-tour-field='pickup-input-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "pickup-waiting-duration-field",
+        title: "Pickup Waiting Duration",
+        badge: "Field • Pickup Wait",
+        summary:
+          "Controls how many minutes the vehicle waits at Pickup for passenger boarding before departing.",
+        howToSteps: [
+          "Hover to verify 'Pickup waiting duration' or tap + / − to add extra boarding buffer.",
+        ],
+        proTip:
+          "Pre-filled intelligently based on your passenger count so large groups have comfortable boarding time.",
+        selectors: ["[data-tour-field='pickup-wait-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "add-destination-stop-field",
+        title: "Add Destination Stop (+ Stop)",
+        badge: "Field • Add Stop",
+        summary:
+          "Insert one or more intermediate stops between Pickup and Final Destination — each with its own address and Stop Waiting Duration.",
+        howToSteps: [
+          "Click '+ Add Destination Stop' after entering Pickup to insert an intermediate stop row.",
+        ],
+        proTip:
+          "Every added stop gets its own smart Stop Waiting Duration stepper and live leg ETA.",
+        selectors: ["[data-tour-field='add-stop-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "final-destination-field",
+        title: "Final Destination Field",
+        badge: "Field • Final Destination",
+        summary:
+          "Enter where your journey finishes (venue, airport terminal, resort, or corporate headquarters).",
+        howToSteps: [
+          "Type your Final Destination address to compute exact drivable road distance and total travel time.",
+        ],
+        proTip:
+          "Your live drivable road polyline and total distance/duration appear immediately on the map.",
+        selectors: ["[data-tour-field='dropoff-input-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "final-dropoff-waiting-duration-field",
+        title: "Final Drop-Off Waiting Duration",
+        badge: "Field • Drop-Off Wait",
+        summary:
+          "Sets the passenger & luggage offload window (or venue turnaround window on Round Trips) at your Final Destination.",
+        howToSteps: [
+          "Hover to inspect 'Final Drop Off Waiting duration' and adjust minutes with + / − if needed.",
+        ],
+        proTip:
+          "Included directly in total trip duration so operator schedules stay 100% conflict-free.",
+        selectors: ["[data-tour-field='dropoff-wait-field']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "request-price-cta-field",
+        title: "Request Instant <30s Price Button",
+        badge: "Action • Request Price",
+        summary:
+          "Calculates guaranteed fleet rates in under 30 seconds — ranked by #1 Best Price, Lowest CO₂, and capacity fit.",
+        howToSteps: [
+          "Once Passengers, Date, Pickup, and Final Destination are filled, click 'REQUEST PRICE'.",
+        ],
+        proTip:
+          "On the next screen you can add Airport Meet & Greet, book instantly, or lock an 18-hour PDF quotation.",
+        selectors: ["[data-tour-field='request-price-btn']"],
+        preferredPlacement: "right",
+      },
+      {
+        id: "account-preferred-currency-field",
+        title: "Account Preferred Currency Switcher",
+        badge: "Field • Currency",
+        summary:
+          "Displays and switches your active currency — every trip rate, add-on, invoice, and checkout total follows this currency.",
+        howToSteps: [
+          "Click the currency button in the top header anytime to convert all displayed rates instantaneously.",
+        ],
+        proTip:
+          "Your chosen currency stays synchronized across Book Service, Quotations, My Bookings, and Billing.",
+        selectors: ["[data-tour-field='currency-switcher']"],
+        preferredPlacement: "bottom",
       },
     ],
   },
@@ -132,7 +251,8 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     id: "quotations",
     title: "Quotations & 18-Hour Rate Locks",
     shortTitle: "Quotations",
-    subtitle: "Inspect saved rate-locked quotes, download official PDFs, and convert into confirmed bookings.",
+    subtitle:
+      "Search saved quotes, inspect 18-hour rate-lock validity, download PDFs, or convert to a booking.",
     href: "/quotations",
     iconName: "FileText",
     accentColor: "indigo",
@@ -140,45 +260,54 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     estimatedSeconds: 25,
     actions: [
       {
-        id: "review-rate-locked-quotes",
-        title: "Inspect Active 18-Hour Rate-Locked Quotations",
-        badge: "Step 1 • Rate Lock Ledger",
+        id: "search-quotations-input",
+        title: "Search Quotations Field",
+        badge: "Field • Search",
         summary:
-          "Review your active and historical charter quotations with remaining 18-hour rate-lock validity, passenger manifest, and itemized fare.",
+          "Search your saved 18-hour rate-locked quotations by quote reference, pickup/destination city, or date.",
         howToSteps: [
-          "Use the filter tabs or search bar on this page to locate any saved quotation.",
-          "Check the Guaranteed Rate Lock countdown and itemized tariff in your preferred currency.",
+          "Type a reference (QTE-...) or location keyword into this search field.",
         ],
         proTip:
-          "Clicking 'Open in Account & Book' inside any quotation email brings you directly here.",
+          "Opening a quotation link from your email brings you straight to the matching quote.",
         selectors: [
-          "main input[type='text']",
           "main input[type='search']",
+          "main input[type='text']",
           "main h1",
-        ],
-        textTargets: [
-          { query: "h1, h2", pattern: "Quotation", climbTo: "div" },
         ],
         preferredPlacement: "bottom",
       },
       {
-        id: "convert-or-export-quote",
-        title: "Download PDF Proposal or Book in 1 Click",
-        badge: "Step 2 • Export & Convert",
+        id: "filter-quotation-status-tab",
+        title: "Quotation Status Filter Tabs",
+        badge: "Field • Status Filter",
         summary:
-          "Download shareable PDF tariff sheets for internal approval or convert any valid quote directly into a confirmed reservation.",
+          "Filter between Active Rate-Locked quotes, Converted bookings, and Expired historical proposals.",
         howToSteps: [
-          "Click 'Download PDF' or 'Email' on a quote card to export the official quotation.",
-          "Click 'Book Now' to lock your e-ticket at the guaranteed rate without re-typing route details.",
+          "Click any status filter pill to narrow your quotation list.",
         ],
         proTip:
-          "Converted quotes retain your exact stops, passenger count, and selected vehicle configuration.",
-        selectors: [
-          "main table",
-          "main [class*='rounded-2xl']",
-        ],
+          "All quoted amounts automatically display in your Account Preferred Currency.",
+        selectors: ["[role='tablist'] button:first-child", "main button"],
         textTargets: [
-          { query: "button, a", pattern: "Book|PDF|Download|Quote", climbTo: "div" },
+          { query: "button", pattern: "^(All|Active|Valid|Pending)" },
+        ],
+        preferredPlacement: "bottom",
+      },
+      {
+        id: "convert-or-download-quote-btn",
+        title: "Download PDF or Book Quote Action",
+        badge: "Action • Book / PDF",
+        summary:
+          "Export an official PDF proposal or convert a valid quote into a confirmed e-ticket in 1 click.",
+        howToSteps: [
+          "Click 'Download PDF' to share internally or 'Book Now' to confirm at the locked tariff.",
+        ],
+        proTip:
+          "Converting a quote preserves your exact stops, passenger count, and vehicle choice.",
+        selectors: [],
+        textTargets: [
+          { query: "button, a", pattern: "Book Now|Convert|Download PDF|PDF" },
         ],
         preferredPlacement: "bottom",
       },
@@ -188,7 +317,8 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     id: "my-bookings",
     title: "My Bookings & Itinerary Modifications",
     shortTitle: "My Bookings",
-    subtitle: "Filter your journeys, modify upcoming trips via Edit Trip, download e-tickets, or cancel cleanly.",
+    subtitle:
+      "Filter bookings individually, search trips, use the unified Edit Trip button, open E-Tickets, or cancel.",
     href: "/bookings",
     iconName: "CalendarCheck",
     accentColor: "emerald",
@@ -196,59 +326,71 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     estimatedSeconds: 35,
     actions: [
       {
-        id: "filter-and-inspect-bookings",
-        title: "Filter Journeys & Check Assigned Vehicle & Chauffeur",
-        badge: "Step 1 • Journey Filters",
+        id: "bookings-status-tab",
+        title: "Booking Lifecycle Filter Tab",
+        badge: "Field • Status Tab",
         summary:
-          "Switch between Upcoming, In Progress, Completed, and Cancelled tabs to view Trip Type, passenger count, and assigned fleet.",
+          "Filter your reservations by Upcoming, In Progress, Completed, or Cancelled status.",
         howToSteps: [
-          "Click Upcoming, In Progress, Completed, or Cancelled to filter your trips.",
-          "Inspect each card for Assigned Vehicle (Make, Model, Serie, Plate, Capacity) and Driver (First & Last Name).",
+          "Click Upcoming, In Progress, Completed, or Cancelled to focus on that trip stage.",
         ],
         proTip:
-          "Semantic status colors clearly distinguish Confirmed, In-Progress, Completed, and Cancelled bookings.",
-        selectors: [
-          "[role='tablist']",
-          "main input[placeholder*='Search']",
-        ],
+          "Cancelled bookings use a dedicated rose/red badge — never green — so statuses are unmistakable.",
+        selectors: ["[role='tablist'] [role='tab']:first-child"],
         textTargets: [
-          { query: "button", pattern: "Upcoming|Completed|All", climbTo: "div" },
+          { query: "button", pattern: "^(Upcoming|All)" },
         ],
         preferredPlacement: "bottom",
       },
       {
-        id: "single-edit-trip-action",
-        title: "Modify Passengers, Stops or Schedule via 'Edit Trip'",
-        badge: "Step 2 • Unified Edit Trip",
+        id: "bookings-search-input",
+        title: "Search Bookings Field",
+        badge: "Field • Search",
         summary:
-          "Use the single 'Edit Trip' action on any eligible upcoming booking to add passengers, insert stops, or adjust pickup times with live fare recalculation.",
+          "Quickly find any trip by booking reference (#TRN-...), pickup/destination address, or assigned vehicle.",
         howToSteps: [
-          "Click 'Edit Trip' on your upcoming booking card.",
-          "Update passengers or add stops — only the net fare difference is charged or credited, and logged in the Job Audit Log.",
+          "Type your #TRN reference or destination name into this search box.",
         ],
         proTip:
-          "All permitted modifications live inside 'Edit Trip' so there are never duplicate edit buttons.",
-        selectors: ["main [class*='rounded-2xl']"],
+          "Each card displays Assigned Vehicle (Make, Model, Serie, Plate, Capacity) and Driver (First & Last Name).",
+        selectors: [
+          "main input[placeholder*='Search']",
+          "main input[type='search']",
+          "main input[type='text']",
+        ],
+        preferredPlacement: "bottom",
+      },
+      {
+        id: "single-edit-trip-button",
+        title: "Unified 'Edit Trip' Button",
+        badge: "Action • Edit Trip",
+        summary:
+          "Modify passengers, intermediate stops, or schedule on an eligible upcoming booking through one single 'Edit Trip' button.",
+        howToSteps: [
+          "Click 'Edit Trip' to add passengers or stops with automatic net fare recalculation.",
+        ],
+        proTip:
+          "Every modification is recorded in the trip's Job Audit Log with before/after pricing.",
+        selectors: [],
         textTargets: [
-          { query: "button, a", pattern: "Edit Trip", climbTo: "div" },
+          { query: "button, a", pattern: "^Edit Trip$" },
         ],
         preferredPlacement: "top",
       },
       {
-        id: "download-eticket-or-cancel",
-        title: "Open E-Ticket Pass or Cancel with Structured Reason",
-        badge: "Step 3 • E-Ticket & Cancel",
+        id: "open-trip-or-eticket-button",
+        title: "Open Trip Profile / E-Ticket Action",
+        badge: "Action • Trip & E-Ticket",
         summary:
-          "View your airline-style e-ticket with route map snapshot, or cancel eligible bookings with transparent refund/credit preview.",
+          "Open the full Trip Profile to view your e-ticket boarding pass, live road navigation, chat/VoIP, or structured cancellation.",
         howToSteps: [
-          "Click 'E-Ticket' or open the trip to download your boarding pass and route map.",
-          "To cancel, click 'Cancel Trip' and select a reason (or 'Other') to preview your refund or wallet credit.",
+          "Click the trip action button to inspect your boarding pass, assigned chauffeur, and live map.",
         ],
         proTip:
-          "Cancelling immediately locks operator start/modify controls across all portals.",
-        selectors: ["main [class*='rounded-2xl']"],
+          "Cancelling an eligible booking previews your exact refund or wallet credit before confirming.",
+        selectors: [],
         textTargets: [
-          { query: "button, a", pattern: "Ticket|Cancel|View|Manage", climbTo: "div" },
+          { query: "button, a", pattern: "E-Ticket|View|Details|Manage|Cancel" },
         ],
         preferredPlacement: "top",
       },
@@ -258,7 +400,8 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     id: "trip-profile",
     title: "Trip Profile, Live Chat/VoIP & Reviews",
     shortTitle: "Trip Profile",
-    subtitle: "Follow road navigation, compare Booked vs. Actual itinerary, chat/call via VoIP, and rate in 0.25 star steps.",
+    subtitle:
+      "Each Trip Profile tab spotlighted individually: Overview, Journey, Communication, Reviews, and Job Audit Log.",
     href: "/bookings",
     iconName: "MapPin",
     accentColor: "violet",
@@ -266,57 +409,78 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     estimatedSeconds: 35,
     actions: [
       {
-        id: "live-route-and-actual-itinerary",
-        title: "Inspect Journey Map & Booked vs. Actual Itinerary",
-        badge: "Step 1 • Journey & Audit Log",
+        id: "trip-overview-tab",
+        title: "Overview Tab",
+        badge: "Tab • Overview",
         summary:
-          "Follow real OSRM road navigation on active trips, and compare Booked vs. Actual timestamps on completed trips.",
+          "Displays compact itinerary timeline, assigned Vehicle (Make, Model, Serie, Plate, Capacity), and Chauffeur (First & Last Name).",
         howToSteps: [
-          "Use the Overview, Journey, Communication, Reviews, and Job Audit Log tabs right here on the Trip Profile.",
-          "On completed trips, compare Booked Itinerary vs. Actual Itinerary side by side.",
+          "Click 'Overview' to check vehicle specs, pickup schedule, and e-ticket download.",
         ],
         proTip:
-          "Job Audit Log records who made every update and approval across Client, Operator, and Super Admin.",
-        selectors: ["[role='tablist']", "main h1"],
-        textTargets: [
-          { query: "button", pattern: "Overview|Journey|Audit", climbTo: "div" },
-        ],
+          "Designed in a multi-column layout so key details are visible with minimal scrolling.",
+        selectors: [],
+        textTargets: [{ query: "button, [role='tab']", pattern: "^Overview" }],
         preferredPlacement: "bottom",
       },
       {
-        id: "live-chat-attachments-voip",
-        title: "Chat with Attachments/Emojis & Place Non-Blocking VoIP Calls",
-        badge: "Step 2 • Communication",
+        id: "trip-journey-tab",
+        title: "Journey & Actual vs. Booked Tab",
+        badge: "Tab • Journey",
         summary:
-          "Coordinate with your operator using live Delivered / Viewed receipts, photo attachments, emojis, and two-way browser VoIP.",
+          "Follow live OSRM road navigation during the ride, and compare Booked Itinerary vs. Actual Itinerary once completed.",
         howToSteps: [
-          "Click the 'Communication' tab to send messages, emojis, or curb photos.",
-          "Click the Phone icon for a live VoIP call — the floating call bar keeps the whole page accessible while talking.",
+          "Click 'Journey' to inspect live curb-to-curb progress and actual arrival/departure timestamps.",
         ],
         proTip:
-          "Call history logs caller side, time, duration, and Answered / Missed status directly in the thread.",
-        selectors: ["[role='tablist']"],
-        textTargets: [
-          { query: "button", pattern: "Communication|Chat|Call" },
-        ],
+          "Booked vs. Actual timing variance is preserved automatically for SLA transparency.",
+        selectors: [],
+        textTargets: [{ query: "button, [role='tab']", pattern: "^Journey" }],
         preferredPlacement: "bottom",
       },
       {
-        id: "bilateral-fractional-reviews",
-        title: "Submit 0.25-Increment Fractional Star Reviews",
-        badge: "Step 3 • Precision Review",
+        id: "trip-communication-tab",
+        title: "Communication (Live Chat & VoIP) Tab",
+        badge: "Tab • Communication",
         summary:
-          "Once completed, rate your driver, vehicle, and punctuality in 0.25 star increments (e.g. 4.25, 4.50, 4.75, 5.0).",
+          "Chat with live Delivered/Viewed status, emojis, and file attachments — or start a non-blocking browser VoIP call.",
         howToSteps: [
-          "Open the 'Reviews' tab after trip completion.",
-          "Hover or click across any star — the fractional star fill updates instantaneously.",
+          "Click 'Communication' to message dispatch or place a 1-click voice call.",
         ],
         proTip:
-          "Verified ratings directly power operator ranking in the Recommended Fleet Engine.",
-        selectors: ["[role='tablist']"],
-        textTargets: [
-          { query: "button", pattern: "Review" },
+          "The floating VoIP call bar keeps your Trip Profile fully accessible during calls.",
+        selectors: [],
+        textTargets: [{ query: "button, [role='tab']", pattern: "Communication" }],
+        preferredPlacement: "bottom",
+      },
+      {
+        id: "trip-reviews-tab",
+        title: "0.25-Step Precision Reviews Tab",
+        badge: "Tab • Reviews",
+        summary:
+          "Rate punctuality, vehicle cleanliness, and chauffeur professionalism in 0.25 star steps (e.g. 4.25, 4.50, 4.75, 5.0).",
+        howToSteps: [
+          "Click 'Reviews' after completion and click across any star for instant fractional rating.",
         ],
+        proTip:
+          "Fractional star fills update instantaneously as you move or click across the stars.",
+        selectors: [],
+        textTargets: [{ query: "button, [role='tab']", pattern: "Review" }],
+        preferredPlacement: "bottom",
+      },
+      {
+        id: "trip-audit-log-tab",
+        title: "Job Audit Log Tab",
+        badge: "Tab • Job Audit Log",
+        summary:
+          "Tracks every booking modification, operator change proposal, and approval timestamp with full actor attribution.",
+        howToSteps: [
+          "Click 'Job Audit Log' to review who updated any stop, passenger count, or schedule.",
+        ],
+        proTip:
+          "Operator-proposed itinerary edits require Client or Super Admin approval right here.",
+        selectors: [],
+        textTargets: [{ query: "button, [role='tab']", pattern: "Job Audit Log|Audit" }],
         preferredPlacement: "bottom",
       },
     ],
@@ -325,7 +489,8 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     id: "billing",
     title: "Billing, Invoices & Wallet Credits",
     shortTitle: "Billing",
-    subtitle: "Inspect per-booking fees, Paid / Due / Remaining balances, active credits, and PDF invoices.",
+    subtitle:
+      "Individual financial metrics, invoice filters, and per-booking PDF receipt actions.",
     href: "/billing",
     iconName: "CreditCard",
     accentColor: "amber",
@@ -333,46 +498,52 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     estimatedSeconds: 30,
     actions: [
       {
-        id: "inspect-invoice-breakdown",
-        title: "Track Total Paid, Outstanding Due & Active Wallet Credits",
-        badge: "Step 1 • Financial Summary",
+        id: "billing-primary-kpi-card",
+        title: "Total Paid Summary Card",
+        badge: "Metric • Total Paid",
         summary:
-          "These KPI cards summarize your Total Paid, Due balances, and Active Wallet Credits automatically converted into your Account Currency.",
+          "Shows your cumulative settled trip payments automatically converted into your Account Preferred Currency.",
         howToSteps: [
-          "Review your Total Paid, Outstanding Due, and Active Policy Credits at the top of Billing.",
-          "Filter invoices by All, Paid, Due, or Refunded status.",
+          "Check this card to verify total settled spend in your active currency.",
         ],
         proTip:
-          "Changing your currency in the top header immediately converts every billing figure on this screen.",
-        selectors: [
-          "main .grid",
-          "main h1",
+          "Switching your header currency converts every billing card and invoice row immediately.",
+        selectors: ["main .grid > *:first-child"],
+        preferredPlacement: "bottom",
+      },
+      {
+        id: "billing-status-filter",
+        title: "Invoice Status Filter",
+        badge: "Field • Invoice Filter",
+        summary:
+          "Filter your booked event invoices by All, Paid, Due, or Credit/Refunded status.",
+        howToSteps: [
+          "Click Paid, Due, or All to isolate unsettled balances or completed tax receipts.",
         ],
+        proTip:
+          "Each invoice clearly shows Total Cost, Paid, Remaining Balance, and Status.",
+        selectors: ["[role='tablist'] button:first-child"],
         textTargets: [
-          { query: "div, span", pattern: "Total Paid|Active Credit|Outstanding|Due", climbTo: ".grid" },
+          { query: "button", pattern: "^(All|Paid|Due)" },
         ],
         preferredPlacement: "bottom",
       },
       {
-        id: "credits-cards-and-receipts",
-        title: "Inspect Per-Event Costs, Status & Download PDF Invoices",
-        badge: "Step 2 • Invoice Ledger",
+        id: "billing-download-pdf-btn",
+        title: "Download PDF Invoice Action",
+        badge: "Action • PDF Receipt",
         summary:
-          "Every booked event row displays its exact cost, Paid amount, Remaining balance, Status pill, and 1-click PDF invoice download.",
+          "Export an itemized PDF invoice for any booked journey showing vehicle cost, add-ons, Paid, and Remaining balance.",
         howToSteps: [
-          "Check Paid, Due, Remaining, and Status on each booked trip invoice row.",
-          "Click Download PDF to export tax receipts or settle any open balance online.",
+          "Click the PDF / Download button on an invoice row to download your official receipt.",
         ],
         proTip:
-          "Booking modifications only bill or credit the net delta — never a duplicate full charge.",
-        selectors: [
-          "main table",
-          "main [class*='rounded-2xl']",
-        ],
+          "Trip modifications bill or credit only the net difference — never duplicate charges.",
+        selectors: [],
         textTargets: [
-          { query: "th, button", pattern: "Invoice|Remaining|Download|Status", climbTo: "table" },
+          { query: "button, a", pattern: "PDF|Download|Invoice|Receipt" },
         ],
-        preferredPlacement: "top",
+        preferredPlacement: "left",
       },
     ],
   },
@@ -380,7 +551,8 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     id: "profile-team",
     title: "Profile, Preferred Currency & Security",
     shortTitle: "Profile & Team",
-    subtitle: "Set preferred currency, corporate team access, and passkey / trusted-device OTP settings.",
+    subtitle:
+      "Update individual contact fields, preferred currency, and trusted-device security.",
     href: "/profile",
     iconName: "UserCog",
     accentColor: "cyan",
@@ -388,36 +560,38 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     estimatedSeconds: 25,
     actions: [
       {
-        id: "preferred-currency-and-settings",
-        title: "Personalize Account Currency, Contact Info & Preferences",
-        badge: "Step 1 • Profile & Currency",
+        id: "profile-first-input-field",
+        title: "Account Profile Field",
+        badge: "Field • Profile Info",
         summary:
-          "Update your personal/company details and preferred currency so quotes, bookings, and invoices match your accounting currency.",
+          "Keep your registered name, email, and phone current so checkout auto-fills without re-entering details.",
         howToSteps: [
-          "Edit your profile details or switch your preferred currency here or via the top header pill.",
-          "Save changes to apply immediately across every module without losing active sessions.",
+          "Update any field individually and click Save Changes.",
         ],
         proTip:
-          "Saved profile details auto-fill checkout so you never re-enter name, email, or phone.",
-        selectors: ["main form", "main [class*='rounded-2xl']"],
-        preferredPlacement: "bottom",
+          "Your authenticated profile stays retained across all TransHola booking flows.",
+        selectors: [
+          "main form input:not([type='hidden'])",
+          "main input:not([type='hidden'])",
+        ],
+        preferredPlacement: "right",
       },
       {
-        id: "corporate-team-and-passkeys",
-        title: "Manage Corporate Team Roles & Trusted-Device Security",
-        badge: "Step 2 • Team & Security",
+        id: "profile-save-or-security-btn",
+        title: "Save Profile / Security Action",
+        badge: "Action • Save",
         summary:
-          "Configure corporate team member permissions and manage Passkeys / trusted-device OTP settings.",
+          "Persist your account preferences, preferred currency, and trusted-device OTP settings immediately.",
         howToSteps: [
-          "Review Security & Passkey options or invite team members with role-based module access.",
+          "Click Save to apply updates across all devices and active booking sessions.",
         ],
         proTip:
-          "Trusted devices remember your verified browser for the SuperAdmin-configured OTP window.",
-        selectors: ["header [data-tour='client-guide-trigger']", "main"],
+          "Passkeys and trusted-device durations follow your regional security policy.",
+        selectors: ["main button[type='submit']"],
         textTargets: [
-          { query: "button, h2, h3", pattern: "Security|Team|Password|Passkey", climbTo: "div" },
+          { query: "button", pattern: "Save|Update|Passkey|Security" },
         ],
-        preferredPlacement: "bottom",
+        preferredPlacement: "top",
       },
     ],
   },
@@ -425,7 +599,8 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     id: "support",
     title: "24/7 Live Dispatch & Concierge Support",
     shortTitle: "Support",
-    subtitle: "Reach live dispatch coordinators protected by frictionless anti-bot verification.",
+    subtitle:
+      "Individual support topic, trip reference, and verified submission controls.",
     href: "/support",
     iconName: "Headphones",
     accentColor: "rose",
@@ -433,18 +608,40 @@ export const CLIENT_TOUR_MODULES: ClientTourModule[] = [
     estimatedSeconds: 20,
     actions: [
       {
-        id: "submit-verified-support-ticket",
-        title: "Send Priority Support or Trip Assistance Requests",
-        badge: "Step 1 • Priority Support",
+        id: "support-first-field",
+        title: "Support Topic / Message Field",
+        badge: "Field • Inquiry",
         summary:
-          "Submit an inquiry linked to your booking reference for priority handling by our 24/7 Operations Desk.",
+          "Enter your inquiry topic or Trip Reference (#TRN-...) so our 24/7 Operations Desk can assist immediately.",
         howToSteps: [
-          "Select your topic and optional Trip Reference (#TRN-...), describe your request, and click Send.",
+          "Fill in your subject or message in this field.",
         ],
         proTip:
-          "For immediate curbside updates on an active ride, use Live Chat or VoIP directly inside your Trip Profile.",
-        selectors: ["main form", "main [class*='rounded-2xl']"],
+          "For real-time curb updates on an active trip, use Communication inside your Trip Profile.",
+        selectors: [
+          "main form input:not([type='hidden'])",
+          "main form select",
+          "main form textarea",
+          "main textarea",
+        ],
         preferredPlacement: "right",
+      },
+      {
+        id: "support-submit-button",
+        title: "Send Verified Support Request Button",
+        badge: "Action • Submit",
+        summary:
+          "Submits your inquiry protected by zero-fee smart anti-bot reCAPTCHA verification.",
+        howToSteps: [
+          "Click Send / Submit once your message is ready.",
+        ],
+        proTip:
+          "Urgent active-trip tickets automatically alert live dispatch supervisors.",
+        selectors: ["main form button[type='submit']"],
+        textTargets: [
+          { query: "button", pattern: "Send|Submit" },
+        ],
+        preferredPlacement: "top",
       },
     ],
   },

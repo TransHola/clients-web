@@ -3081,6 +3081,7 @@ export function BookingPanel({
                     <button
                       ref={locationPillRef}
                       type="button"
+                      data-tour-field="hub-selector"
                       onClick={() => setIsCityModalOpen((prev) => !prev)}
                       style={{
                         display: 'inline-flex',
@@ -3193,6 +3194,7 @@ export function BookingPanel({
                 <div data-tour="trip-mode-tabs" style={{ display: 'flex', justifyContent: 'flex-start', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
                   {/* One Way */}
                   <button
+                    data-tour-field="mode-oneway"
                     onClick={() => {
                       setShowReturn(false)
                       setIsShuttle(false)
@@ -3217,6 +3219,7 @@ export function BookingPanel({
 
                   {/* Round Trip */}
                   <button
+                    data-tour-field="mode-roundtrip"
                     onClick={() => {
                       setShowReturn(true)
                       setIsShuttle(false)
@@ -3239,6 +3242,7 @@ export function BookingPanel({
 
                   {/* Shuttle */}
                   <button
+                    data-tour-field="mode-shuttle"
                     onClick={() => {
                       setIsShuttle(true)
                       setShowReturn(false)
@@ -3309,7 +3313,7 @@ export function BookingPanel({
                     boxSizing: 'border-box'
                   }}>
                     {/* ── Redesigned Passenger / Shuttle Vehicles Field ── */}
-                    <div style={{ minWidth: 0 }}>
+                    <div data-tour-field="passengers-field" style={{ minWidth: 0 }}>
                       <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', display: 'block', marginBottom: '5px' }}>
                         {tripType === 'shuttle' ? 'Vehicles' : 'Passengers'} <span style={{ color: '#ef4444' }}>*</span>
                       </label>
@@ -3402,7 +3406,7 @@ export function BookingPanel({
                         </div>
                       </div>
                     </div>
-                    <div style={{ minWidth: 0 }}>
+                    <div data-tour-field="start-date-field" style={{ minWidth: 0 }}>
                       <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', display: 'block', marginBottom: '5px' }}>
                         {(!showReturn && !isShuttle) ? 'Start Date' : 'Dates'} <span style={{ color: '#ef4444' }}>*</span>
                       </label>
@@ -3576,7 +3580,7 @@ export function BookingPanel({
                       </div>
                     </div>
                     {tripType === 'one-way' && (
-                      <div style={{ minWidth: 0 }}>
+                      <div data-tour-field="start-time-field" style={{ minWidth: 0 }}>
                         <label style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
                           <span>Start Time <span style={{ color: '#ef4444' }}>*</span></span>
                         </label>
@@ -3594,7 +3598,7 @@ export function BookingPanel({
                               minTime={minTimeBound}
                               disabled={!startDate}
                               placeholder="Select time"
-                              style={{ width: '100%', minWidth: 0, height: '42px', padding: '0 8px', borderRadius: '10px', border: missingFields.includes('start time') ? '1.5px solid #ef4444' : `1.5px solid ${startTime ? '#2563eb' : '#e2e8f0'}`, fontSize: '13px', fontWeight: 600, background: startDate ? 'white' : '#f8fafc', boxSizing: 'border-box', color: '#0f172a', cursor: startDate ? 'pointer' : 'not-allowed', opacity: startDate ? 1 : 0.5 }}
+                              style={{ width: '100%', minWidth: 0, height: '42px', padding: '0 8px', borderRadius: '10px', border: missingFields.includes('start time') ? '1.5px solid #ef4444' : `1.5px solid ${startTime ? '#2563eb' : '#cbd5e1'}`, fontSize: '13px', fontWeight: 600, background: 'white', boxSizing: 'border-box', color: startDate ? '#0f172a' : '#64748b', cursor: startDate ? 'pointer' : 'not-allowed', opacity: 1 }}
                             />
                           );
                         })()}
@@ -3776,21 +3780,23 @@ export function BookingPanel({
                           const currentLocalTime = mounted ? `${String(_now.getHours()).padStart(2, '0')}:${String(_now.getMinutes()).padStart(2, '0')}` : undefined;
                           const minTimeBound = (activeDate === today && today !== '') ? currentLocalTime : undefined;
                           return (
-                            <TimePickerSelect
-                              prefix="Start"
-                              value={startTime}
-                              onChange={(val) => {
-                                setStartTime(val)
-                                if (tripType === 'shuttle') setShuttleVehicleCustomLoops({})
-                              }}
-                              minTime={minTimeBound}
-                              style={{ width: '100%', height: '40px', padding: '0 10px', borderRadius: '10px', border: missingFields.includes('start time') ? '1.5px solid #ef4444' : `1.5px solid ${startTime ? '#2563eb' : '#e2e8f0'}`, fontSize: '13px', fontWeight: 600, background: 'white', boxSizing: 'border-box', color: '#0f172a', cursor: 'pointer' }}
-                            />
+                            <div data-tour-field="start-time-field" style={{ minWidth: 0 }}>
+                              <TimePickerSelect
+                                prefix="Start"
+                                value={startTime}
+                                onChange={(val) => {
+                                  setStartTime(val)
+                                  if (tripType === 'shuttle') setShuttleVehicleCustomLoops({})
+                                }}
+                                minTime={minTimeBound}
+                                style={{ width: '100%', height: '40px', padding: '0 10px', borderRadius: '10px', border: missingFields.includes('start time') ? '1.5px solid #ef4444' : `1.5px solid ${startTime ? '#2563eb' : '#e2e8f0'}`, fontSize: '13px', fontWeight: 600, background: 'white', boxSizing: 'border-box', color: '#0f172a', cursor: 'pointer' }}
+                              />
+                            </div>
                           );
                         })()}
 
                         {((showReturn && !isShuttle && roundTripMode === 'continuous') || tripType === 'shuttle' || tripType === 'multi-day') && (
-                          <div style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
+                          <div data-tour-field="end-time-field" style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
                             <TimePickerSelect
                               prefix="End"
                               value={endTime}
@@ -4013,83 +4019,108 @@ export function BookingPanel({
                 {(() => {
                   const isLocationLocked = isItineraryLocked;
                   const lockPromptText = !hasEnteredValidPax
-                    ? (tripType === 'shuttle' ? 'Please select Vehicles & Date first' : 'Please select Passengers & Date first')
+                    ? (tripType === 'shuttle' ? 'Enter Vehicles & Date above first' : 'Enter Passengers & Start Date above first')
                     : !hasSelectedValidDate
-                      ? 'Please select Date & Start Time first'
-                      : 'Please select Start Time first';
+                      ? 'Select Start Date above first'
+                      : 'Select Start Time above first';
+                  const handleLockedRouteClick = () => {
+                    if (!isLocationLocked) return;
+                    if (!hasEnteredValidPax) {
+                      setPulseField('pax');
+                      paxInputRef.current?.focus();
+                      setTimeout(() => setPulseField(null), 1600);
+                    } else if (!hasSelectedValidDate) {
+                      setPulseField('date');
+                      setIsDatePopoverOpen(true);
+                      setTimeout(() => setPulseField(null), 1600);
+                    }
+                  };
                   return (
-                    <div className="loc-card" style={{ opacity: isLocationLocked ? 0.65 : 1, transition: 'opacity 0.2s' }}>
-                      {isLocationLocked && (
+                    <>
+                      {isLocationLocked && (pulseField === 'pax' || pulseField === 'date') && (
                         <div
-                          onClick={() => {
-                            if (!hasEnteredValidPax) {
-                              setPulseField('pax');
-                              paxInputRef.current?.focus();
-                              setTimeout(() => setPulseField(null), 900);
-                            } else if (!hasSelectedValidDate) {
-                              setPulseField('date');
-                              setIsDatePopoverOpen(true);
-                              setTimeout(() => setPulseField(null), 900);
-                            }
-                          }}
-                          title={lockPromptText}
                           style={{
-                            position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10,
-                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            background: 'rgba(255, 255, 255, 0.45)', backdropFilter: 'blur(2px)', borderRadius: '20px',
-                            cursor: 'pointer'
+                            marginBottom: '8px',
+                            padding: '6px 12px',
+                            borderRadius: '10px',
+                            background: '#eff6ff',
+                            border: '1px solid #bfdbfe',
+                            color: '#1e40af',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            animation: 'fadeIn 0.2s ease',
                           }}
                         >
-                          <div style={{
-                            background: '#1e293b', color: 'white', padding: '8px 18px', borderRadius: '20px',
-                            fontSize: '12px', fontWeight: 700, boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
-                            display: 'flex', alignItems: 'center', gap: '8px', animation: 'fadeIn 0.25s ease'
-                          }}>
-                            <span style={{ fontSize: '14px' }}>🔒</span>
-                            {lockPromptText}
-                          </div>
+                          <span>↑</span>
+                          <span>{lockPromptText}</span>
                         </div>
                       )}
+                      <div className="loc-card" style={{ opacity: 1, transition: 'box-shadow 0.2s' }}>
+                        {isLocationLocked && (
+                          <div
+                            onClick={handleLockedRouteClick}
+                            title={lockPromptText}
+                            style={{
+                              position: 'absolute',
+                              top: 0,
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              zIndex: 10,
+                              background: 'transparent',
+                              borderRadius: '20px',
+                              cursor: 'pointer',
+                            }}
+                          />
+                        )}
                   {/* ── PICKUP ROW ── */}
                   <div style={{ padding: '10px 0 4px', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
                     <div className="loc-row" style={{ minHeight: '44px', padding: '0 14px', gap: '10px' }}>
-                      <div title="Start / Pickup" style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0f172a', flexShrink: 0 }}>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3" /></svg>
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <LocationSearchInput
-                          key={`pickup-${activeDayIdx}`}
-                          hasError={missingFields.includes('pickup') && !isLocationLocked}
-                          disabled={isLocationLocked}
-                          placeholder="Start Location"
-                          value={pickupValue}
-                          showLocateMe
-                          onLocateMe={() => detectLocation(true)}
-                          bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
-                          onSelect={(loc) => {
-                            setPickupValue(loc.address)
-                            setPickupLoc(loc)
-                            saveRecentLocation(loc)
-                            if (onPickupChange) onPickupChange(loc)
-                            if (loc.coordinate) {
-                              const parts = loc.address.split(',').map((s: string) => s.trim())
-                              const city = loc.name || parts[0]
-                              const country = parts.length > 1 ? parts[parts.length - 1] : parts[0]
-                              setClientGeoContext((prev: any) => ({ ...prev, city, country, countryCode: loc.countryCode || prev.countryCode, lat: loc.coordinate!.lat, lon: loc.coordinate!.lon }))
-                              GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
-                                if (snapped.distanceMovedMeters >= 15) {
-                                  const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } }
-                                  setPickupLoc(snappedLoc)
-                                  onPickupChange?.(snappedLoc)
-                                }
-                              }).catch(() => {})
-                            }
-                          }}
-                        />
+                      <div
+                        data-tour-field="pickup-input-field"
+                        style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0, padding: '4px 6px 4px 2px', borderRadius: '10px' }}
+                      >
+                        <div title="Start / Pickup" style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#0f172a', flexShrink: 0 }}>
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3" /></svg>
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <LocationSearchInput
+                            key={`pickup-${activeDayIdx}`}
+                            hasError={missingFields.includes('pickup') && !isLocationLocked}
+                            disabled={isLocationLocked}
+                            placeholder="Start Location"
+                            value={pickupValue}
+                            showLocateMe
+                            onLocateMe={() => detectLocation(true)}
+                            bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
+                            onSelect={(loc) => {
+                              setPickupValue(loc.address)
+                              setPickupLoc(loc)
+                              saveRecentLocation(loc)
+                              if (onPickupChange) onPickupChange(loc)
+                              if (loc.coordinate) {
+                                const parts = loc.address.split(',').map((s: string) => s.trim())
+                                const city = loc.name || parts[0]
+                                const country = parts.length > 1 ? parts[parts.length - 1] : parts[0]
+                                setClientGeoContext((prev: any) => ({ ...prev, city, country, countryCode: loc.countryCode || prev.countryCode, lat: loc.coordinate!.lat, lon: loc.coordinate!.lon }))
+                                GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
+                                  if (snapped.distanceMovedMeters >= 15) {
+                                    const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } }
+                                    setPickupLoc(snappedLoc)
+                                    onPickupChange?.(snappedLoc)
+                                  }
+                                }).catch(() => {})
+                              }
+                            }}
+                          />
+                        </div>
                       </div>
 
                       {/* Pickup Waiting Duration Stepper */}
-                      <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                      <div data-tour-field="pickup-wait-field" style={{ display: 'flex', alignItems: 'center', flexShrink: 0, padding: '2px', borderRadius: '10px' }}>
                         <SmartWaitStepper
                           valueMin={pickupWaitMin}
                           minFloor={smartGroupWaitThresholds.minPickup}
@@ -4236,17 +4267,17 @@ export function BookingPanel({
                       {(() => {
                         const canAddStop = !isLocationLocked && (pickupLoc !== null || pickupValue.trim().length >= 3) && (stops.length === 0 || stops[stops.length - 1].loc !== null || stops[stops.length - 1].address.trim().length >= 3);
                         return (
-                          <div className="loc-row" style={{ minHeight: '38px', alignItems: 'center', background: '#fafafa', padding: '6px 14px', gap: '10px', opacity: canAddStop ? 1 : 0.55, transition: 'opacity 0.2s' }}>
+                          <div data-tour-field="add-stop-field" className="loc-row" style={{ minHeight: '38px', alignItems: 'center', background: '#fafafa', padding: '6px 14px', gap: '10px', opacity: 1, transition: 'background 0.2s' }}>
                             <div style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                              <button type="button" disabled={!canAddStop} onClick={() => addStop()} style={{ width: '20px', height: '20px', borderRadius: '50%', border: '1.5px dashed #7c3aed', background: '#f5f3ff', color: '#6d28d9', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: canAddStop ? 'pointer' : 'not-allowed', flexShrink: 0, padding: 0 }}
+                              <button type="button" disabled={!canAddStop} onClick={() => addStop()} style={{ width: '20px', height: '20px', borderRadius: '50%', border: '1.5px dashed #7c3aed', background: '#f5f3ff', color: '#6d28d9', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: canAddStop ? 'pointer' : 'default', flexShrink: 0, padding: 0 }}
                                 onMouseEnter={e => { if (canAddStop) (e.currentTarget as HTMLElement).style.background = '#ede9fe'; }}
                                 onMouseLeave={e => { if (canAddStop) (e.currentTarget as HTMLElement).style.background = '#f5f3ff'; }}>
                                 <Plus size={12} strokeWidth={3} />
                               </button>
                             </div>
                             <div className="loc-input-wrapper" style={{ display: 'flex', alignItems: 'center', flex: 1 }}>
-                              <span onClick={() => canAddStop && addStop()} style={{ color: '#6d28d9', fontSize: '12.5px', fontWeight: 700, cursor: canAddStop ? 'pointer' : 'not-allowed', padding: '2px 0' }}>
-                                Destination Stop
+                              <span onClick={() => canAddStop && addStop()} style={{ color: '#6d28d9', fontSize: '12.5px', fontWeight: 700, cursor: canAddStop ? 'pointer' : 'default', padding: '2px 0' }}>
+                                Add Destination Stop
                               </span>
                             </div>
                           </div>
@@ -4258,52 +4289,57 @@ export function BookingPanel({
                   <div className="loc-row-sep" />
                   <div style={{ padding: '6px 0 6px', pointerEvents: isLocationLocked ? 'none' : 'auto' }}>
                     <div className="loc-row" style={{ minHeight: '44px', padding: '0 14px', gap: '10px', alignItems: 'center' }}>
-                      <div title="Destination / Finish" style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <svg width="13" height="13" viewBox="0 0 24 24" fill="#2563eb"><path d="M4 2v20h2V14h13l-2.5-4.5L19 4H6V2H4z" /></svg>
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <LocationSearchInput
-                          key={`dropoff-${activeDayIdx}`}
-                          hasError={(missingFields.includes('dropoff') || missingFields.includes('same-location')) && !isLocationLocked}
-                          disabled={isLocationLocked}
-                          placeholder="Destination Location"
-                          value={dropoffValue}
-                          showLocateMe={tripType !== 'one-way'}
-                          onLocateMe={() => {
-                            if (pickupLoc) {
-                              setDropoffValue(pickupLoc.address)
-                              setDropoffLoc(pickupLoc)
-                              onDropoffChange?.(pickupLoc)
-                            } else {
-                              detectLocation(true)
-                            }
-                          }}
-                          bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
-                          onSelect={(loc) => {
-                            setDropoffValue(loc.address);
-                            setDropoffLoc(loc);
-                            saveRecentLocation(loc);
-                            if (onDropoffChange) onDropoffChange(loc);
-                            if (loc.coordinate) {
-                              GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
-                                if (snapped.distanceMovedMeters >= 15) {
-                                  const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } };
-                                  setDropoffLoc(snappedLoc);
-                                  onDropoffChange?.(snappedLoc);
-                                }
-                              }).catch(() => {});
-                            }
-                          }}
-                        />
-                        {missingFields.includes('same-location') && (
-                          <div style={{ color: '#ef4444', fontSize: '11px', fontWeight: 600, marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                            <span>⚠️</span> Start and Final Destination cannot be the same.
-                          </div>
-                        )}
+                      <div
+                        data-tour-field="dropoff-input-field"
+                        style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 0, padding: '4px 6px 4px 2px', borderRadius: '10px' }}
+                      >
+                        <div title="Destination / Finish" style={{ width: '16px', height: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="#2563eb"><path d="M4 2v20h2V14h13l-2.5-4.5L19 4H6V2H4z" /></svg>
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <LocationSearchInput
+                            key={`dropoff-${activeDayIdx}`}
+                            hasError={(missingFields.includes('dropoff') || missingFields.includes('same-location')) && !isLocationLocked}
+                            disabled={isLocationLocked}
+                            placeholder="Final Destination"
+                            value={dropoffValue}
+                            showLocateMe={tripType !== 'one-way'}
+                            onLocateMe={() => {
+                              if (pickupLoc) {
+                                setDropoffValue(pickupLoc.address)
+                                setDropoffLoc(pickupLoc)
+                                onDropoffChange?.(pickupLoc)
+                              } else {
+                                detectLocation(true)
+                              }
+                            }}
+                            bias={{ lat: clientGeoContext.lat, lon: clientGeoContext.lon, countryCode: clientGeoContext.countryCode, city: clientGeoContext.city }}
+                            onSelect={(loc) => {
+                              setDropoffValue(loc.address);
+                              setDropoffLoc(loc);
+                              saveRecentLocation(loc);
+                              if (onDropoffChange) onDropoffChange(loc);
+                              if (loc.coordinate) {
+                                GisClient.snapToDrivableRoad(loc.coordinate.lat, loc.coordinate.lon, clientGeoContext).then((snapped) => {
+                                  if (snapped.distanceMovedMeters >= 15) {
+                                    const snappedLoc = { ...loc, coordinate: { lat: snapped.lat, lon: snapped.lon } };
+                                    setDropoffLoc(snappedLoc);
+                                    onDropoffChange?.(snappedLoc);
+                                  }
+                                }).catch(() => {});
+                              }
+                            }}
+                          />
+                          {missingFields.includes('same-location') && (
+                            <div style={{ color: '#ef4444', fontSize: '11px', fontWeight: 600, marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <span>⚠️</span> Start and Final Destination cannot be the same.
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       {/* Final Drop Off Waiting Duration Stepper (Visible on ALL trip modes for 100% parity with Guest Console) */}
-                      <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                      <div data-tour-field="dropoff-wait-field" style={{ display: 'flex', alignItems: 'center', flexShrink: 0, padding: '2px', borderRadius: '10px' }}>
                         <SmartWaitStepper
                           valueMin={dropoffWaitMin}
                           minFloor={smartGroupWaitThresholds.minDropoff}
@@ -4373,6 +4409,7 @@ export function BookingPanel({
                   {/* ── DROPOFF ENDS HERE ── */}
 
                 </div>
+                    </>
               );
             })()}
 
@@ -5278,6 +5315,7 @@ export function BookingPanel({
               gap: '10px'
             }}>
               <button
+                data-tour-field="reset-itinerary-btn"
                 onClick={() => setShowCancelDialog(true)}
                 style={{
                   width: '64px', height: '54px', borderRadius: '14px',
@@ -5293,6 +5331,7 @@ export function BookingPanel({
                 <X style={{ width: '24px', height: '24px' }} />
               </button>
               <button
+                data-tour-field="request-price-btn"
                 onClick={async () => {
                   if (!isFormValid) return;
                   setRouteLoading(true);

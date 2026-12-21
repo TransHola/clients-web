@@ -38,7 +38,7 @@ const EXCLUDED_PUBLIC_PREFIXES = [
   "/auth",
 ]
 
-const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v3"
+const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v4"
 
 interface OnboardingPersistedState {
   completedModules: string[]
@@ -81,7 +81,7 @@ function readCurrentClientIdentityKey(): { userKey: string; displayName: string 
 }
 
 function getStorageKey(userKey: string): string {
-  return `th_client_onboarding_v3::${userKey}`
+  return `th_client_onboarding_v4::${userKey}`
 }
 
 function loadOnboardingState(userKey: string): OnboardingPersistedState {
@@ -134,27 +134,41 @@ function renderModuleIcon(name: ClientTourModule["iconName"], className = "w-4 h
 function isUsableVisibleElement(el: Element | null): el is HTMLElement {
   if (!el || !(el instanceof HTMLElement)) return false
   if (el.closest("[data-onscreen-tour-ui='true']")) return false
-  const style = window.getComputedStyle(el)
-  if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
-    return false
+  if (el.getAttribute("aria-hidden") === "true") return false
+
+  let cur: HTMLElement | null = el
+  while (cur && cur !== document.body) {
+    const st = window.getComputedStyle(cur)
+    if (
+      st.display === "none" ||
+      st.visibility === "hidden" ||
+      Number(st.opacity) < 0.35 ||
+      (st.filter && st.filter.includes("blur("))
+    ) {
+      return false
+    }
+    cur = cur.parentElement
   }
+
   const rect = el.getBoundingClientRect()
   if (rect.width < 18 || rect.height < 14) return false
-  // Avoid highlighting the entire full-viewport document root as a single giant box if narrower children exist
   return true
 }
 
-function findLiveTargetElement(step: ClientModuleActionStep | undefined): HTMLElement | null {
+function findLiveTargetElement(
+  step: ClientModuleActionStep | undefined,
+  strictOnly = false
+): HTMLElement | null {
   if (typeof document === "undefined" || !step) return null
 
-  // 1. Explicit CSS selectors
+  // 1. Explicit single-field CSS selectors
   for (const sel of step.selectors || []) {
     try {
       const nodes = Array.from(document.querySelectorAll(sel))
       for (const node of nodes) {
         if (isUsableVisibleElement(node)) {
           const r = node.getBoundingClientRect()
-          if (r.width < window.innerWidth * 0.96 || r.height < window.innerHeight * 0.85) {
+          if (r.width < window.innerWidth * 0.88 && r.height < window.innerHeight * 0.72) {
             return node
           }
         }
@@ -162,7 +176,7 @@ function findLiveTargetElement(step: ClientModuleActionStep | undefined): HTMLEl
     } catch {}
   }
 
-  // 2. Semantic text / placeholder / aria-label matchers on the live screen
+  // 2. Semantic single-control text / placeholder / aria-label matchers on the live screen
   for (const tt of step.textTargets || []) {
     try {
       const regex = new RegExp(tt.pattern, "i")
@@ -170,17 +184,19 @@ function findLiveTargetElement(step: ClientModuleActionStep | undefined): HTMLEl
       for (const node of nodes) {
         if (!isUsableVisibleElement(node)) continue
         const textSample = [
-          node.textContent || "",
+          (node.textContent || "").trim(),
           node.getAttribute("placeholder") || "",
           node.getAttribute("aria-label") || "",
           node.getAttribute("title") || "",
-        ].join(" ")
+        ]
+          .filter(Boolean)
+          .join(" ")
         if (regex.test(textSample)) {
           if (tt.climbTo) {
             const climbed = node.closest(tt.climbTo)
             if (isUsableVisibleElement(climbed)) {
               const cr = climbed.getBoundingClientRect()
-              if (cr.width <= window.innerWidth * 0.92 && cr.height <= window.innerHeight * 0.78) {
+              if (cr.width <= window.innerWidth * 0.65 && cr.height <= 140) {
                 return climbed
               }
             }
@@ -191,15 +207,9 @@ function findLiveTargetElement(step: ClientModuleActionStep | undefined): HTMLEl
     } catch {}
   }
 
-  // 3. Fallback to first selector even if large, or header active nav item
-  for (const sel of step.selectors || []) {
-    try {
-      const el = document.querySelector(sel)
-      if (isUsableVisibleElement(el)) return el
-    } catch {}
-  }
+  if (strictOnly) return null
 
-  const navFallback = document.querySelector("header nav") || document.querySelector("[data-tour='client-guide-trigger']")
+  const navFallback = document.querySelector("[data-tour='client-guide-trigger']")
   return isUsableVisibleElement(navFallback) ? navFallback : null
 }
 
@@ -338,10 +348,28 @@ export function ClientOnboardingGuide() {
   // Non-Blocking Compact Top-Right Replay Menu State (when user clicks "Guide")
   const [replayMenuOpen, setReplayMenuOpen] = React.useState(false)
   const [expandedMenuModuleId, setExpandedMenuModuleId] = React.useState<string>("")
+  const [visibleSteps, setVisibleSteps] = React.useState<ClientModuleActionStep[]>(currentModule.actions)
 
+  // Dynamically keep ONLY steps whose individual field/control is currently visible & unhidden on screen
+  React.useEffect(() => {
+    const computeVisible = () => {
+      if (typeof document === "undefined") return
+      const liveMatched = currentModule.actions.filter((st) => findLiveTargetElement(st, true) !== null)
+      setVisibleSteps(liveMatched.length > 0 ? liveMatched : currentModule.actions)
+    }
+    computeVisible()
+    const t1 = setTimeout(computeVisible, 220)
+    const t2 = setTimeout(computeVisible, 600)
+    return () => {
+      clearTimeout(t1)
+      clearTimeout(t2)
+    }
+  }, [currentModule, pathname, tourActive, replayMenuOpen])
+
+  const activeStepsList = visibleSteps.length > 0 ? visibleSteps : currentModule.actions
+  const clampedActionIndex = Math.min(actionIndex, Math.max(0, activeStepsList.length - 1))
   const activeAction: ClientModuleActionStep =
-    currentModule.actions[Math.min(actionIndex, currentModule.actions.length - 1)] ||
-    currentModule.actions[0]
+    activeStepsList[clampedActionIndex] || currentModule.actions[0]
 
   const updatePersisted = React.useCallback(
     (updater: (prev: OnboardingPersistedState) => OnboardingPersistedState) => {
@@ -422,7 +450,7 @@ export function ClientOnboardingGuide() {
       }
 
       if (detail.actionId) {
-        const idx = currentModule.actions.findIndex((a) => a.id === detail.actionId)
+        const idx = activeStepsList.findIndex((a) => a.id === detail.actionId)
         setActionIndex(idx >= 0 ? idx : 0)
         setReplayMenuOpen(false)
         setTourActive(true)
@@ -522,12 +550,12 @@ export function ClientOnboardingGuide() {
       ...prev,
       completedActions: Array.from(new Set([...prev.completedActions, actKey])),
     }))
-    if (actionIndex < currentModule.actions.length - 1) {
-      setActionIndex((i) => i + 1)
+    if (clampedActionIndex < activeStepsList.length - 1) {
+      setActionIndex(clampedActionIndex + 1)
     } else {
       handleSkipOrFinish()
     }
-  }, [actionIndex, currentModule, activeAction, updatePersisted, handleSkipOrFinish])
+  }, [clampedActionIndex, activeStepsList.length, currentModule, activeAction, updatePersisted, handleSkipOrFinish])
 
   // Keyboard navigation while on-screen tour is active
   React.useEffect(() => {
@@ -629,7 +657,7 @@ export function ClientOnboardingGuide() {
                   Current Screen • {currentModule.shortTitle}
                 </span>
                 <span className="text-[10px] font-bold text-slate-400">
-                  {currentModule.actions.length} steps
+                  {activeStepsList.length} fields
                 </span>
               </div>
               <button
@@ -640,8 +668,8 @@ export function ClientOnboardingGuide() {
                 <Play className="w-3.5 h-3.5 fill-current" />
                 Show How to Use This Screen
               </button>
-              <div className="space-y-1 pt-0.5">
-                {currentModule.actions.map((act, idx) => (
+              <div className="space-y-1 pt-0.5 max-h-52 overflow-y-auto">
+                {activeStepsList.map((act, idx) => (
                   <button
                     key={act.id}
                     type="button"
@@ -792,7 +820,7 @@ export function ClientOnboardingGuide() {
               }}
             >
               <span className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-blue-600 text-white text-[11px] font-black flex items-center justify-center shadow-md ring-2 ring-white">
-                {actionIndex + 1}
+                {clampedActionIndex + 1}
               </span>
             </div>
           )}
@@ -839,7 +867,7 @@ export function ClientOnboardingGuide() {
             <div className="flex items-center justify-between gap-2 mb-2.5">
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 text-[10px] font-extrabold uppercase tracking-wider">
-                  Step {actionIndex + 1} of {currentModule.actions.length} • {currentModule.shortTitle}
+                  Field {clampedActionIndex + 1} of {activeStepsList.length} • {currentModule.shortTitle}
                 </span>
               </div>
 
@@ -868,9 +896,9 @@ export function ClientOnboardingGuide() {
             {showStepPickerInCard && (
               <div className="mb-3 p-2 rounded-xl bg-slate-900 border border-slate-800 space-y-1 max-h-44 overflow-y-auto">
                 <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-400 px-1">
-                  Replay Action on This Screen
+                  Jump to Any Field on This Screen
                 </div>
-                {currentModule.actions.map((act, idx) => (
+                {activeStepsList.map((act, idx) => (
                   <button
                     key={act.id}
                     type="button"
@@ -879,7 +907,7 @@ export function ClientOnboardingGuide() {
                       setShowStepPickerInCard(false)
                     }}
                     className={`w-full flex items-center gap-2 px-2 py-1 rounded-lg text-left text-[11px] cursor-pointer ${
-                      idx === actionIndex
+                      idx === clampedActionIndex
                         ? "bg-blue-600 text-white font-bold"
                         : "text-slate-300 hover:bg-slate-800"
                     }`}
@@ -933,17 +961,17 @@ export function ClientOnboardingGuide() {
 
             {/* Coachmark Footer */}
             <div className="mt-3.5 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                {currentModule.actions.map((st, idx) => (
+              <div className="flex items-center gap-1 flex-wrap max-w-[145px]">
+                {activeStepsList.map((st, idx) => (
                   <button
                     key={st.id}
                     type="button"
                     onClick={() => setActionIndex(idx)}
-                    aria-label={`Go to step ${idx + 1}`}
+                    aria-label={`Go to field ${idx + 1}`}
                     className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                      idx === actionIndex
-                        ? "w-5 bg-blue-500"
-                        : idx < actionIndex
+                      idx === clampedActionIndex
+                        ? "w-4 bg-blue-500"
+                        : idx < clampedActionIndex
                         ? "w-1.5 bg-emerald-400"
                         : "w-1.5 bg-slate-700"
                     }`}
@@ -951,7 +979,7 @@ export function ClientOnboardingGuide() {
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={handleSkipOrFinish}
@@ -959,10 +987,10 @@ export function ClientOnboardingGuide() {
                 >
                   Skip
                 </button>
-                {actionIndex > 0 && (
+                {clampedActionIndex > 0 && (
                   <button
                     type="button"
-                    onClick={() => setActionIndex((i) => Math.max(0, i - 1))}
+                    onClick={() => setActionIndex(Math.max(0, clampedActionIndex - 1))}
                     className="h-7 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-0.5 cursor-pointer"
                   >
                     <ChevronLeft className="w-3 h-3" /> Back
@@ -974,7 +1002,7 @@ export function ClientOnboardingGuide() {
                   className="h-7 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-xs cursor-pointer"
                 >
                   <span>
-                    {actionIndex < currentModule.actions.length - 1 ? "Next" : "Done"}
+                    {clampedActionIndex < activeStepsList.length - 1 ? "Next" : "Done"}
                   </span>
                   <ChevronRight className="w-3 h-3" />
                 </button>
