@@ -17,7 +17,10 @@ import {
   LogOut,
   Coins,
   Check,
+  Sparkles,
+  PlayCircle,
 } from "lucide-react"
+import { openClientOnboardingGuide } from "@/components/onboarding/client-onboarding-guide"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -417,6 +420,17 @@ export function ClientHeader() {
                 </DropdownMenuContent>
               </DropdownMenu>
 
+              <button
+                type="button"
+                onClick={() => openClientOnboardingGuide({ tab: "walkthrough" })}
+                title="Interactive Module Guide & Action Replay"
+                data-tour="client-guide-trigger"
+                className="inline-flex h-9 px-2.5 items-center gap-1.5 bg-blue-50/90 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 border border-blue-200/80 dark:border-blue-800/70 rounded-xl text-xs font-extrabold text-blue-700 dark:text-blue-300 outline-none transition-colors cursor-pointer"
+              >
+                <PlayCircle className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="hidden sm:inline">Guide</span>
+              </button>
+
               <ClientNotificationsBell />
 
               <div className="h-6 w-px bg-border mx-0.5 hidden sm:block"></div>
@@ -498,6 +512,12 @@ export function ClientHeader() {
                         {effectiveAccess.canManageTeam ? "Team & Access Control" : "Team & My Permissions"}
                       </DropdownMenuItem>
                     )}
+                    <DropdownMenuItem
+                      className="gap-2.5 cursor-pointer py-2 rounded-lg text-blue-700 dark:text-blue-300 font-semibold"
+                      onClick={() => openClientOnboardingGuide({ tab: "library" })}
+                    >
+                      <Sparkles className="w-4 h-4 text-blue-600" /> Interactive Guide & Replay
+                    </DropdownMenuItem>
                   </DropdownMenuGroup>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem

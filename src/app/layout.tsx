@@ -3,6 +3,7 @@ import { Inter } from "next/font/google";
 import "./globals.css";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { GlobalNetworkErrorGuard } from "@/components/common/GlobalNetworkErrorGuard";
+import { ClientOnboardingGuide } from "@/components/onboarding/client-onboarding-guide";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -82,6 +83,7 @@ export default function RootLayout({
         <TooltipProvider>
           <GlobalNetworkErrorGuard />
           {children}
+          <ClientOnboardingGuide />
         </TooltipProvider>
       </body>
     </html>
