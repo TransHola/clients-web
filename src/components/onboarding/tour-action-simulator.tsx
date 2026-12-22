@@ -11,9 +11,10 @@ export type TourSimulatorKind =
   | "calendar-date"
   | "clock-time"
   | "pickup-autocomplete"
-  | "wait-duration"
+  | "pickup-wait-duration"
   | "add-stop"
   | "dropoff-autocomplete"
+  | "dropoff-wait-duration"
   | "request-price"
   | "currency-switch"
   | "search-filter"
@@ -32,8 +33,9 @@ export function inferClientSimulatorKind(stepId: string): TourSimulatorKind {
   if (id.includes("shuttle")) return "mode-shuttle"
   if (id.includes("passenger")) return "passengers-stepper"
   if (id.includes("date")) return "calendar-date"
-  if (id.includes("time")) return "clock-time"
-  if (id.includes("pickup-wait") || id.includes("dropoff-wait") || id.includes("waiting")) return "wait-duration"
+  if (id.includes("time") && !id.includes("waiting")) return "clock-time"
+  if (id.includes("pickup-waiting")) return "pickup-wait-duration"
+  if (id.includes("dropoff-waiting")) return "dropoff-wait-duration"
   if (id.includes("add-destination-stop") || id.includes("add-stop")) return "add-stop"
   if (id.includes("pickup")) return "pickup-autocomplete"
   if (id.includes("final-destination") || id.includes("dropoff")) return "dropoff-autocomplete"
@@ -49,8 +51,8 @@ export function inferClientSimulatorKind(stepId: string): TourSimulatorKind {
 }
 
 /**
- * Ultra-fast (~1.2s loop) 60fps micro-infographic simulator demonstrating each field's exact interaction
- * at a glance so first-time users understand the control instantaneously.
+ * Fast 3-option visual infographic simulator (zero "Instant Demo" badge, exact field labels,
+ * demonstrating EVERY interaction method available inside the spotlighted field).
  */
 export function TourActionSimulator({
   kind,
@@ -59,316 +61,390 @@ export function TourActionSimulator({
   kind: TourSimulatorKind
   accent?: "blue" | "violet"
 }) {
-  // Fast 3-phase tick (0 -> 1 -> 2 every 450ms => complete visual story in ~1.35s!)
+  // Fast 550ms 3-step visual sweep across all options of the field (clickable too!)
   const [phase, setPhase] = React.useState(0)
 
   React.useEffect(() => {
     setPhase(0)
     const timer = window.setInterval(() => {
       setPhase((p) => (p + 1) % 3)
-    }, 450)
+    }, 550)
     return () => window.clearInterval(timer)
   }, [kind])
 
   const primaryBg = accent === "violet" ? "bg-violet-600" : "bg-blue-600"
-  const primaryBorder = accent === "violet" ? "border-violet-400/50" : "border-blue-400/50"
-  const primarySoft = accent === "violet" ? "bg-violet-500/20 text-violet-200" : "bg-blue-500/20 text-blue-200"
+
+  const optionCardClass = (idx: number) =>
+    `flex-1 min-w-0 rounded-xl border px-2.5 py-2 transition-all duration-150 cursor-pointer ${
+      phase === idx
+        ? "bg-slate-800/95 border-blue-400 shadow-[0_0_0_1px_rgba(96,165,250,0.35)] scale-[1.015]"
+        : "bg-slate-950/75 border-slate-800/90 opacity-75"
+    }`
 
   return (
-    <div className="relative h-[108px] w-full rounded-xl bg-slate-900/95 border border-slate-800 px-3.5 py-2.5 overflow-hidden select-none flex items-center justify-between gap-3">
-      {/* Subtle animated grid backdrop */}
-      <div
-        className="absolute inset-0 opacity-[0.07] pointer-events-none"
-        style={{
-          backgroundImage:
-            "linear-gradient(to right, #94a3b8 1px, transparent 1px), linear-gradient(to bottom, #94a3b8 1px, transparent 1px)",
-          backgroundSize: "18px 18px",
-        }}
-      />
-
-      {/* Live Fast-Sim Badge */}
-      <span className="absolute top-2 right-2.5 z-10 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/80 text-[9.5px] font-extrabold uppercase tracking-wider text-emerald-300">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-        Instant Demo
-      </span>
-
-      {kind === "city-hub" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div className="flex flex-col gap-1.5">
-            <div
-              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-extrabold transition-all duration-150 ${
-                phase === 0
-                  ? "bg-slate-800 border-slate-700 text-slate-200"
-                  : "bg-blue-600/25 border-blue-400 text-white scale-[1.03]"
-              }`}
-            >
-              <span>🇦🇪</span>
-              <span>{phase < 2 ? "Abu Dhabi, UAE" : "Dubai, UAE"}</span>
-              <span className="text-blue-300 underline">Change ▾</span>
-            </div>
-            <div className="text-[11px] text-slate-400 font-semibold">
-              {phase === 0 ? "1. Tap Change" : phase === 1 ? "2. Pick Operating Hub" : "✓ Local Rates & GIS Synced"}
-            </div>
+    <div className="relative h-[126px] w-full rounded-2xl bg-slate-900/95 border border-slate-800 p-3 overflow-hidden select-none flex items-center">
+      {/* 1. PICKUP WAITING TIME DURATION & FINAL DROP-OFF WAITING TIME DURATION (Shows all 3 options: +/- | Presets Min/Hour | Manual Typing) */}
+      {(kind === "pickup-wait-duration" || kind === "dropoff-wait-duration") && (
+        <div className="w-full flex flex-col gap-2">
+          <div className="flex items-center justify-between text-[11px] font-extrabold">
+            <span className="text-violet-300">
+              {kind === "pickup-wait-duration"
+                ? "Pickup Waiting Time Duration — 3 Ways to Set:"
+                : "Final Drop-Off Waiting Time Duration — 3 Ways to Set:"}
+            </span>
+            <span className="text-emerald-300 tabular-nums">
+              {kind === "pickup-wait-duration"
+                ? phase === 0
+                  ? "Arrive 9:00 → Depart 9:15"
+                  : phase === 1
+                  ? "Arrive 9:00 → Depart 9:30"
+                  : "Arrive 9:00 → Depart 9:45"
+                : phase === 0
+                ? "Arrive 10:15 → Finish 10:30"
+                : phase === 1
+                ? "Arrive 10:15 → Finish 11:15"
+                : "Arrive 10:15 → Finish 12:45"}
+            </span>
           </div>
-          <div className="flex flex-col gap-1 bg-slate-950/90 border border-slate-800 rounded-lg p-1.5 w-36">
-            <div className={`px-2 py-0.5 rounded text-[10.5px] font-bold ${phase < 2 ? "bg-slate-800 text-white" : "text-slate-400"}`}>
-              🇦🇪 Abu Dhabi
+
+          <div className="flex items-stretch gap-2">
+            {/* Option 1: Tap + / - */}
+            <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+              <div className="text-[10px] font-extrabold text-slate-400 mb-1">1. Click + / −</div>
+              <div className="h-7 rounded-lg bg-white text-slate-900 px-2 flex items-center justify-between border border-violet-300">
+                <span className="text-[11px] font-black">
+                  15 <span className="text-violet-600 text-[10px]">min</span>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-4 h-4 rounded-full bg-violet-100 text-violet-800 text-xs font-bold flex items-center justify-center">
+                    −
+                  </span>
+                  <span
+                    className={`w-4 h-4 rounded-full text-xs font-black flex items-center justify-center ${
+                      phase === 0 ? "bg-violet-600 text-white scale-110" : "bg-violet-100 text-violet-800"
+                    }`}
+                  >
+                    +
+                  </span>
+                </span>
+              </div>
             </div>
-            <div className={`px-2 py-0.5 rounded text-[10.5px] font-bold transition-all duration-150 ${phase >= 1 ? `${primaryBg} text-white` : "text-slate-400"}`}>
-              🇦🇪 Dubai, UAE {phase === 2 ? "✓" : ""}
+
+            {/* Option 2: Click Time -> Predefined Presets + Min/Hour */}
+            <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+              <div className="flex items-center justify-between text-[10px] font-extrabold text-slate-400 mb-1">
+                <span>2. Click Time → Preset</span>
+                <span className="px-1 rounded bg-violet-600 text-white text-[9px]">Min | Hr</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(kind === "pickup-wait-duration"
+                  ? ["10m", "15m", "30m", "1h"]
+                  : ["15m", "30m", "1h", "2h"]
+                ).map((p, i) => (
+                  <span
+                    key={p}
+                    className={`py-1 rounded text-[10px] font-black text-center border ${
+                      phase === 1 && i === 2
+                        ? "bg-violet-600 text-white border-violet-400"
+                        : "bg-slate-900 text-slate-300 border-slate-700"
+                    }`}
+                  >
+                    {p}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Option 3: Type Custom Duration Manually */}
+            <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+              <div className="text-[10px] font-extrabold text-slate-400 mb-1">3. Type Manually</div>
+              <div className="h-7 rounded-lg bg-white text-slate-900 px-2 flex items-center justify-between border-2 border-violet-500">
+                <span className="text-[11px] font-black tabular-nums">
+                  {kind === "pickup-wait-duration" ? "45m" : "2h 30m"}
+                  <span className="text-violet-600 animate-pulse">|</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-700 text-[9px] font-black">
+                  Enter ↵
+                </span>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {(kind === "mode-oneway" || kind === "mode-roundtrip" || kind === "mode-shuttle") && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div className="flex items-center gap-1.5">
-            {[
-              { k: "mode-oneway", label: "⇀ One Way" },
-              { k: "mode-roundtrip", label: "⇄ Round Trip" },
-              { k: "mode-shuttle", label: "↺ Shuttle" },
-            ].map((pill) => {
-              const active = pill.k === kind
-              return (
-                <span
-                  key={pill.k}
-                  className={`px-2.5 py-1.5 rounded-full text-[11px] font-extrabold border transition-all duration-150 ${
-                    active
-                      ? `${primaryBg} text-white border-white/30 shadow-md ${phase === 1 ? "scale-105 ring-2 ring-blue-400/50" : ""}`
-                      : "bg-slate-800/70 text-slate-400 border-slate-700"
-                  }`}
-                >
-                  {pill.label}
-                </span>
-              )
-            })}
-          </div>
-          <div className="flex items-center gap-2 bg-slate-950/85 border border-slate-800 rounded-xl px-3 py-2 min-w-[145px] justify-center">
-            {kind === "mode-oneway" && (
-              <div className="flex items-center gap-1.5 text-xs font-black text-blue-300">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
-                <span>A</span>
-                <span className="text-slate-500">━━{phase >= 1 ? "➤" : "─"}</span>
-                <span>B</span>
-                <span className="w-2.5 h-2.5 rounded-xs bg-blue-400" />
-              </div>
-            )}
-            {kind === "mode-roundtrip" && (
-              <div className="flex flex-col items-center text-[10.5px] font-black">
-                <span className="text-blue-300">Outbound: A ━━➤ B</span>
-                <span className={`transition-opacity duration-150 ${phase >= 1 ? "opacity-100 text-emerald-300" : "opacity-40 text-slate-500"}`}>
-                  Return: B ━━➤ A ✓
-                </span>
-              </div>
-            )}
-            {kind === "mode-shuttle" && (
-              <div className="flex items-center gap-1.5 text-[11px] font-black text-violet-300">
-                <span className={`inline-block transition-transform duration-300 ${phase === 1 ? "rotate-180" : phase === 2 ? "rotate-360" : ""}`}>
-                  ↺
-                </span>
-                <span>Loop #{phase + 1} Active</span>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
+      {/* 2. PASSENGERS FIELD (Shows both +/- and Manual Keyboard Entry) */}
       {kind === "passengers-stepper" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-4 pr-20">
-          <div className="flex items-center gap-2 bg-white text-slate-900 rounded-xl px-3 py-2 shadow-sm border-2 border-blue-500">
-            <span className="text-xs font-bold text-slate-500">👥 Pax:</span>
-            <span className="text-base font-black w-8 text-center tabular-nums">
-              {phase === 0 ? "1" : phase === 1 ? "14" : "28"}
-            </span>
-            <span className="w-6 h-6 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center font-bold text-sm">
-              −
-            </span>
-            <span
-              className={`w-6 h-6 rounded-full flex items-center justify-center font-black text-sm transition-transform duration-150 ${
-                phase >= 1 ? "bg-blue-600 text-white scale-110" : "bg-slate-200 text-slate-800"
-              }`}
-            >
-              +
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 text-xs">
-            <span className="font-extrabold text-white">
-              {phase === 0 ? "Sedan (1–3 Pax)" : phase === 1 ? "Executive Van (14 Pax)" : "Mini Coach (28 Pax) ✓"}
-            </span>
-            <span className="text-[11px] text-emerald-300 font-semibold">
-              ⏱ Smart Wait: {phase === 0 ? "10m" : phase === 1 ? "15m" : "20m"} Auto-Tuned
-            </span>
-          </div>
-        </div>
-      )}
-
-      {kind === "calendar-date" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-4 pr-20">
-          <div className="bg-white text-slate-900 rounded-xl px-3 py-2 border-2 border-blue-500 flex items-center gap-2">
-            <span className="text-blue-600 font-bold text-sm">📅</span>
-            <span className="text-xs font-black">
-              {phase === 0 ? "Pick date" : "Dec 28, 2026 ✓"}
-            </span>
-          </div>
-          <div className="grid grid-cols-5 gap-1 bg-slate-950 border border-slate-800 p-1.5 rounded-lg">
-            {[25, 26, 27, 28, 29].map((d) => (
-              <span
-                key={d}
-                className={`w-6 h-6 rounded text-[10.5px] font-extrabold flex items-center justify-center transition-all duration-150 ${
-                  d === 28 && phase >= 1
-                    ? `${primaryBg} text-white scale-110 shadow`
-                    : "bg-slate-800/80 text-slate-400"
-                }`}
-              >
-                {d}
+        <div className="w-full flex items-stretch gap-2.5">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">1. Click + / − Buttons</div>
+            <div className="h-8 rounded-lg bg-white text-slate-900 px-2.5 flex items-center justify-between border border-blue-400">
+              <span className="text-xs font-black">👥 14</span>
+              <span className="flex items-center gap-1">
+                <span className="w-5 h-5 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center text-xs font-bold">
+                  −
+                </span>
+                <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-black ${phase === 0 ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-800"}`}>
+                  +
+                </span>
               </span>
-            ))}
+            </div>
+          </div>
+
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">2. Or Type Exact Number</div>
+            <div className="h-8 rounded-lg bg-white text-slate-900 px-2.5 flex items-center justify-between border-2 border-blue-500">
+              <span className="text-xs font-black tabular-nums">
+                👥 32<span className="text-blue-600 animate-pulse">|</span>
+              </span>
+              <span className="text-[10px] font-bold text-slate-400">1–999</span>
+            </div>
+          </div>
+
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">3. Auto-Sizes Fleet</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-emerald-500/40 px-2.5 flex items-center justify-between text-[11px] font-black text-emerald-300">
+              <span>Mini Coach (33 Seats)</span>
+              <span>✓</span>
+            </div>
           </div>
         </div>
       )}
 
+      {/* 3. CITY / COUNTRY HUB SELECTOR (Shows Browse List | Search City | GPS Locate) */}
+      {kind === "city-hub" && (
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">1. Click Change</div>
+            <div className="h-8 rounded-full bg-white text-slate-900 px-3 flex items-center justify-between text-[11px] font-black">
+              <span>🇦🇪 Dubai, UAE</span>
+              <span className="text-blue-600">Change ▾</span>
+            </div>
+          </div>
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">2. Search or Pick City</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2.5 flex items-center justify-between text-[11px] font-bold text-white">
+              <span>🔍 Abu Dhabi / Riyadh</span>
+              <span className="text-blue-400">✓</span>
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">3. Or GPS Locate</div>
+            <div className="h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/40 px-2.5 flex items-center justify-center gap-1.5 text-[11px] font-black text-emerald-300">
+              <span>⌖</span>
+              <span>Current City (km/mi)</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. TRIP MODES (One Way | Round Trip | Shuttle) */}
+      {(kind === "mode-oneway" || kind === "mode-roundtrip" || kind === "mode-shuttle") && (
+        <div className="w-full flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1.5">
+              {[
+                { k: "mode-oneway", label: "⇀ One Way" },
+                { k: "mode-roundtrip", label: "⇄ Round Trip" },
+                { k: "mode-shuttle", label: "↺ Shuttle" },
+              ].map((pill) => {
+                const active = pill.k === kind
+                return (
+                  <span
+                    key={pill.k}
+                    className={`px-3 py-1.5 rounded-full text-xs font-extrabold border ${
+                      active
+                        ? `${primaryBg} text-white border-blue-300 shadow`
+                        : "bg-slate-800/70 text-slate-400 border-slate-700"
+                    }`}
+                  >
+                    {pill.label}
+                  </span>
+                )
+              })}
+            </div>
+            <div className="text-[11px] font-bold text-slate-300">
+              {kind === "mode-oneway"
+                ? "Direct Pickup → Optional Stops → Final Destination (+ Multi-Transfer option)"
+                : kind === "mode-roundtrip"
+                ? "Single or Multi-Day Dates + Start & End Times + Match Route or Hourly Standby"
+                : "Vehicles Count + Start & End Window + Automatic Continuous Loop Calculation"}
+            </div>
+          </div>
+          <div className="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-black shrink-0">
+            {kind === "mode-oneway" && <span className="text-blue-300">▶ A ━━{phase >= 1 ? "■ ━━" : ""}➤ ⚑ B</span>}
+            {kind === "mode-roundtrip" && (
+              <div className="flex flex-col text-[11px]">
+                <span className="text-blue-300">Leg 1: A ━━➤ B</span>
+                <span className="text-emerald-300">Leg 2: B ━━➤ A</span>
+              </div>
+            )}
+            {kind === "mode-shuttle" && <span className="text-violet-300">↺ Loop #{phase + 1} • Continuous</span>}
+          </div>
+        </div>
+      )}
+
+      {/* 5. START DATE FIELD (Single Date | Multi-Day Range | Clear ×) */}
+      {kind === "calendar-date" && (
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">1. Single Date</div>
+            <div className="h-8 rounded-lg bg-white text-slate-900 px-2.5 flex items-center gap-1.5 text-[11px] font-black">
+              <span className="text-blue-600">📅</span>
+              <span>Dec 28, 2026</span>
+            </div>
+          </div>
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">2. Multi-Day (Round Trip)</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2 flex items-center justify-center gap-1">
+              {[28, 29, 30].map((d) => (
+                <span key={d} className="px-2 py-0.5 rounded bg-blue-600 text-white text-[10.5px] font-black">
+                  {d}
+                </span>
+              ))}
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">3. Clear &amp; Re-pick</div>
+            <div className="h-8 rounded-lg bg-white text-slate-900 px-2.5 flex items-center justify-between text-[11px] font-bold">
+              <span className="text-slate-400">Pick date</span>
+              <span className="w-5 h-5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-black">
+                ×
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. START TIME FIELD (15-Min Slots | Same-Day Valid Filter | End Time Pair) */}
       {kind === "clock-time" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-4 pr-20">
-          <div className="bg-white text-slate-900 rounded-xl px-3 py-2 border-2 border-blue-500 flex items-center gap-2">
-            <span className="text-blue-600 text-sm">🕘</span>
-            <span className="text-xs font-black tabular-nums">
-              {phase === 0 ? "08:30 AM" : "09:00 AM ▾"}
-            </span>
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">1. Pick 15-Min Slot</div>
+            <div className="h-8 rounded-lg bg-white text-slate-900 px-2.5 flex items-center justify-between text-[11px] font-black">
+              <span>🕘 9:00 AM</span>
+              <span>▾</span>
+            </div>
           </div>
-          <div className="flex flex-col gap-1 bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-1.5">
-            <span className="text-[11px] font-extrabold text-emerald-400">
-              Arrive {phase === 0 ? "8:30 AM" : "9:00 AM"}
-            </span>
-            <span className="text-[10.5px] font-bold text-violet-300">
-              Depart {phase === 0 ? "8:40 AM" : "9:10 AM"} • Staged On Time
-            </span>
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">2. Scroll Time List</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2 flex items-center justify-around text-[10.5px] font-bold">
+              <span className="text-slate-400">8:45</span>
+              <span className="px-1.5 py-0.5 rounded bg-blue-600 text-white font-black">9:00 AM</span>
+              <span className="text-slate-400">9:15</span>
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">3. Round Trip Start/End</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2 flex items-center justify-center gap-1.5 text-[10.5px] font-extrabold text-emerald-300">
+              <span>Start 9:00</span>
+              <span>→</span>
+              <span>End 5:00 PM</span>
+            </div>
           </div>
         </div>
       )}
 
+      {/* 7. PICKUP & FINAL DESTINATION FIELDS (Recent/Popular + Type Search | GPS Target Icon | Drag Map Pin) */}
       {(kind === "pickup-autocomplete" || kind === "dropoff-autocomplete") && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div className="flex-1 flex flex-col gap-1">
-            <div className="bg-white text-slate-900 rounded-lg px-2.5 py-1.5 border-2 border-blue-500 flex items-center gap-2 text-xs font-extrabold">
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">1. Type or Pick Recent</div>
+            <div className="h-8 rounded-lg bg-white text-slate-900 px-2 flex items-center gap-1.5 text-[10.5px] font-black truncate">
               <span className={kind === "pickup-autocomplete" ? "text-slate-900" : "text-blue-600"}>
                 {kind === "pickup-autocomplete" ? "▶" : "⚑"}
               </span>
               <span className="truncate">
-                {phase === 0
-                  ? kind === "pickup-autocomplete"
-                    ? "Typing: Dubai Airp..."
-                    : "Typing: Louvre Abu..."
-                  : kind === "pickup-autocomplete"
-                  ? "DXB Airport Terminal 3 ✓"
-                  : "Louvre Abu Dhabi, Saadiyat ✓"}
+                {kind === "pickup-autocomplete" ? "DXB Terminal 3" : "Louvre Abu Dhabi"}
               </span>
             </div>
-            <div
-              className={`px-2.5 py-1 rounded-md text-[10.5px] font-bold transition-all duration-150 ${
-                phase === 1
-                  ? `${primaryBg} text-white`
-                  : "bg-slate-800/80 text-emerald-300"
-              }`}
-            >
-              {phase <= 1
-                ? "📍 Tap Sovereign GIS Curb Suggestion"
-                : "✓ Road-Curb Pin & Live OSRM Route Locked"}
+          </div>
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">
+              {kind === "pickup-autocomplete" ? "2. Click GPS Icon (⌖)" : "2. Reuse Pickup (⌖)"}
+            </div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2.5 flex items-center justify-between text-[11px] font-bold text-emerald-300">
+              <span>{kind === "pickup-autocomplete" ? "Current Location" : "Match Origin"}</span>
+              <span className="w-5 h-5 rounded bg-blue-600 text-white flex items-center justify-center text-xs">
+                ⌖
+              </span>
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">3. Or Drag Map Pin</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2.5 flex items-center justify-center gap-1.5 text-[11px] font-bold text-blue-300">
+              <span>📍</span>
+              <span>Fine-Tune Curb Pin</span>
             </div>
           </div>
         </div>
       )}
 
-      {kind === "wait-duration" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-4 pr-20">
-          <div className="flex items-center gap-2 bg-violet-950/70 border border-violet-400/50 rounded-xl px-3 py-2">
-            <span className="text-xs font-black text-white tabular-nums">
-              ⏱ {phase === 0 ? "10 min" : phase === 1 ? "15 min" : "20 min"}
-            </span>
-            <span className="w-5 h-5 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center text-xs font-bold">
-              −
-            </span>
-            <span
-              className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-black transition-transform duration-150 ${
-                phase >= 1 ? "bg-violet-500 text-white scale-110" : "bg-slate-700 text-white"
-              }`}
-            >
-              +
-            </span>
-          </div>
-          <div className="flex flex-col gap-0.5 text-xs">
-            <span className="font-extrabold text-violet-200">Smart Boarding / Offload Buffer</span>
-            <span className="text-[11px] text-emerald-300 font-semibold">
-              ✓ Auto-updates Departure & Total ETA
-            </span>
-          </div>
-        </div>
-      )}
-
+      {/* 8. ADD DESTINATION STOP (+ Add Stop | Stop Address + Stop Waiting Time | Remove ×) */}
       {kind === "add-stop" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-extrabold transition-all duration-150 ${
-              phase === 0
-                ? "bg-violet-500/20 border-violet-400 text-violet-200 scale-105"
-                : "bg-slate-800 border-slate-700 text-slate-300"
-            }`}
-          >
-            <span className="w-4 h-4 rounded-full bg-violet-600 text-white flex items-center justify-center text-xs font-black">
-              +
-            </span>
-            <span>Add Stop</span>
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">1. Click + Add Stop</div>
+            <div className="h-8 rounded-lg bg-violet-500/20 border border-violet-400/50 px-2.5 flex items-center gap-1.5 text-[11px] font-black text-violet-200">
+              <span className="w-4 h-4 rounded-full bg-violet-600 text-white flex items-center justify-center text-xs">
+                +
+              </span>
+              <span>Destination Stop</span>
+            </div>
           </div>
-          <div className="flex-1 flex items-center justify-center gap-1.5 bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-2 text-[11px] font-extrabold">
-            <span className="text-emerald-400">▶ Pickup</span>
-            <span className="text-slate-600">→</span>
-            <span
-              className={`px-2 py-0.5 rounded-md transition-all duration-150 ${
-                phase >= 1
-                  ? "bg-violet-600 text-white scale-105"
-                  : "bg-slate-800/40 text-slate-500"
-              }`}
-            >
-              ■ Stop 1 (15m)
-            </span>
-            <span className="text-slate-600">→</span>
-            <span className="text-blue-400">⚑ Final</span>
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">2. Address &amp; Stop Wait</div>
+            <div className="h-8 rounded-lg bg-white text-slate-900 px-2 flex items-center justify-between text-[10.5px] font-black">
+              <span className="truncate">■ Stop 1</span>
+              <span className="px-1.5 py-0.5 rounded bg-violet-100 text-violet-800">15m −/+</span>
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">3. Remove Stop (×)</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2.5 flex items-center justify-between text-[11px] font-bold text-slate-300">
+              <span>Delete Stop Row</span>
+              <span className="w-5 h-5 rounded-full bg-rose-500/20 border border-rose-400 text-rose-300 flex items-center justify-center font-black">
+                ×
+              </span>
+            </div>
           </div>
         </div>
       )}
 
+      {/* 9. REQUEST PRICE CTA */}
       {kind === "request-price" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div
-            className={`px-3.5 py-2 rounded-xl font-black text-xs flex items-center gap-1.5 transition-all duration-150 ${
-              phase === 0
-                ? "bg-white text-slate-950 scale-105 shadow-lg"
-                : `${primaryBg} text-white`
-            }`}
-          >
-            <span className="text-amber-400">⚡</span>
-            <span>REQUEST PRICE</span>
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">1. Click Request Price</div>
+            <div className="h-8 rounded-lg bg-blue-600 text-white px-2.5 flex items-center justify-center gap-1.5 text-[11px] font-black">
+              <span>⚡</span>
+              <span>REQUEST PRICE</span>
+            </div>
           </div>
-          <div
-            className={`flex-1 bg-slate-950/90 border rounded-xl px-3 py-1.5 transition-all duration-150 ${
-              phase >= 1 ? "border-emerald-500/60 opacity-100" : "border-slate-800 opacity-60"
-            }`}
-          >
-            <div className="text-[11px] font-black text-emerald-300">#1 Recommended Fleet • &lt;30s</div>
-            <div className="text-[10.5px] font-bold text-slate-300">Best Price • Lowest CO₂ • Guaranteed</div>
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">2. Pick Fleet &amp; Add-Ons</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-emerald-500/40 px-2 flex items-center justify-center text-[10.5px] font-black text-emerald-300">
+              #1 Best Price + Meet &amp; Greet
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1.5">3. Book or Lock 18h Quote</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2 flex items-center justify-center text-[10.5px] font-bold text-white">
+              Book Now · Save PDF Quote
+            </div>
           </div>
         </div>
       )}
 
+      {/* 10. ACCOUNT PREFERRED CURRENCY */}
       {kind === "currency-switch" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
+        <div className="w-full flex items-center justify-between gap-3">
           <div className="flex items-center gap-1.5">
-            {["AED", "USD", "EUR"].map((code, idx) => (
+            {["AED", "USD", "EUR", "GBP"].map((code, idx) => (
               <span
                 key={code}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-black border transition-all duration-150 ${
-                  phase === idx
-                    ? `${primaryBg} text-white border-white/30 scale-105`
+                className={`px-3 py-1.5 rounded-xl text-xs font-black border transition-all duration-150 ${
+                  phase === idx % 3 && idx < 3
+                    ? `${primaryBg} text-white border-blue-300 scale-105`
                     : "bg-slate-800 text-slate-400 border-slate-700"
                 }`}
               >
@@ -376,25 +452,20 @@ export function TourActionSimulator({
               </span>
             ))}
           </div>
-          <div className="bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-right">
-            <div className="text-xs font-black text-emerald-300 tabular-nums">
+          <div className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-right">
+            <div className="text-sm font-black text-emerald-300 tabular-nums">
               {phase === 0 ? "AED 1,100.00" : phase === 1 ? "USD $299.50" : "EUR €276.40"}
             </div>
-            <div className="text-[10px] font-bold text-slate-400">Synced Across Quotes &amp; Billing</div>
+            <div className="text-[10.5px] font-bold text-slate-400">All Rates &amp; Invoices Converted</div>
           </div>
         </div>
       )}
 
+      {/* 11. ROUTE MAP & BOOKED VS ACTUAL */}
       {kind === "route-map" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
+        <div className="w-full flex items-center justify-between gap-3">
           <svg viewBox="0 0 180 54" className="w-44 h-14 shrink-0">
-            <path
-              d="M 14 40 Q 65 8, 164 16"
-              fill="none"
-              stroke="#3b82f6"
-              strokeWidth="4"
-              strokeLinecap="round"
-            />
+            <path d="M 14 40 Q 65 8, 164 16" fill="none" stroke="#3b82f6" strokeWidth="4" strokeLinecap="round" />
             <path
               d="M 164 22 Q 95 48, 14 44"
               fill="none"
@@ -414,82 +485,120 @@ export function TourActionSimulator({
               strokeWidth="2.5"
             />
           </svg>
-          <div className="flex flex-col gap-0.5 text-xs">
-            <span className="font-black text-white">Real OSRM Road Geometry</span>
+          <div className="flex flex-col gap-1 text-xs">
+            <span className="font-black text-white">Live Road Polyline &amp; Assigned Fleet Specs</span>
             <span className="text-[11px] text-emerald-300 font-bold">
-              Booked vs. Actual Timestamps Synced
+              Booked Itinerary vs. Actual Timestamps &amp; Audit Log
             </span>
           </div>
         </div>
       )}
 
+      {/* 12. COMMUNICATION: CHAT + EMOJIS + ATTACHMENTS + VOIP */}
       {kind === "chat-voip" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div className="flex flex-col gap-1 flex-1">
-            <div className="self-start px-2.5 py-1 rounded-xl bg-slate-800 text-[11px] font-bold text-slate-200">
-              📍 Chauffeur staged at VIP Gate 😊📎
-            </div>
-            <div className="self-end px-2.5 py-1 rounded-xl bg-blue-600 text-[11px] font-bold text-white flex items-center gap-1.5">
-              <span>On our way out!</span>
-              <span className="text-[10px] text-sky-200">{phase >= 1 ? "✓✓ Viewed" : "✓ Sent"}</span>
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1">1. Chat &amp; Emojis</div>
+            <div className="h-8 rounded-lg bg-blue-600 text-white px-2.5 flex items-center justify-between text-[10.5px] font-bold">
+              <span>Ready 😊</span>
+              <span className="text-sky-200">✓✓ Viewed</span>
             </div>
           </div>
-          <div className="px-2.5 py-2 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[11px] font-black">
-            📞 VoIP Live
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1">2. Attach Files</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2.5 flex items-center justify-center gap-1.5 text-[11px] font-bold text-slate-200">
+              <span>📎</span>
+              <span>Photo / PDF</span>
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1">3. Live VoIP Call</div>
+            <div className="h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 flex items-center justify-center gap-1.5 text-[11px] font-black text-emerald-300">
+              <span>📞</span>
+              <span>Floating Call Bar</span>
+            </div>
           </div>
         </div>
       )}
 
+      {/* 13. 0.25-STEP FRACTIONAL STAR REVIEWS */}
       {kind === "star-rating" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div className="flex items-center gap-1 text-lg">
+        <div className="w-full flex items-center justify-between gap-4">
+          <div className="flex items-center gap-1.5 text-2xl">
             {[1, 2, 3, 4].map((n) => (
               <span key={n} className="text-amber-400">★</span>
             ))}
             <span className="text-amber-300">{phase === 0 ? "☆" : "★"}</span>
           </div>
-          <div className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-black tabular-nums">
-            {phase === 0 ? "4.25 ★" : phase === 1 ? "4.50 ★" : "4.75 ★"} Precision Rating
+          <div className="flex items-center gap-1.5">
+            {["4.25 ★", "4.50 ★", "4.75 ★"].map((lbl, idx) => (
+              <span
+                key={lbl}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-black border tabular-nums ${
+                  phase === idx
+                    ? "bg-amber-500/25 border-amber-400 text-amber-200 scale-105"
+                    : "bg-slate-950 border-slate-800 text-slate-400"
+                }`}
+              >
+                {lbl}
+              </span>
+            ))}
           </div>
         </div>
       )}
 
+      {/* 14. BILLING & QUOTATION PDF / LEDGER */}
       {kind === "invoice-payout" && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div className="bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-1.5">
-            <div className="text-[10.5px] font-bold text-slate-400">INV #TRN-9042</div>
-            <div className="text-xs font-black text-emerald-300">Paid • Remaining 0.00</div>
+        <div className="w-full flex items-stretch gap-2">
+          <div onClick={() => setPhase(0)} className={optionCardClass(0)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1">1. Cost Breakdown</div>
+            <div className="h-8 rounded-lg bg-slate-900 border border-slate-700 px-2.5 flex items-center justify-between text-[10.5px] font-black text-white">
+              <span>Paid / Due</span>
+              <span className="text-emerald-300">AED</span>
+            </div>
           </div>
-          <div
-            className={`px-3 py-1.5 rounded-xl border text-xs font-extrabold transition-all duration-150 ${
-              phase >= 1 ? `${primaryBg} text-white ${primaryBorder} scale-105` : `${primarySoft} border-slate-700`
-            }`}
-          >
-            ⬇ Download PDF {phase === 2 ? "✓" : ""}
+          <div onClick={() => setPhase(1)} className={optionCardClass(1)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1">2. Status Pill</div>
+            <div className="h-8 rounded-lg bg-emerald-500/15 border border-emerald-400/40 px-2.5 flex items-center justify-center text-[11px] font-black text-emerald-300">
+              ✓ PAID · 0.00 Due
+            </div>
+          </div>
+          <div onClick={() => setPhase(2)} className={optionCardClass(2)}>
+            <div className="text-[10px] font-extrabold text-slate-400 mb-1">3. Export / Book</div>
+            <div className="h-8 rounded-lg bg-blue-600 text-white px-2.5 flex items-center justify-center text-[11px] font-black">
+              ⬇ Download PDF
+            </div>
           </div>
         </div>
       )}
 
+      {/* 15. EDIT TRIP / SUPPORT / SEARCH FILTER */}
       {(kind === "edit-trip" || kind === "support-submit" || kind === "search-filter") && (
-        <div className="relative z-10 w-full flex items-center justify-between gap-3 pr-20">
-          <div className="bg-slate-950/90 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-200 flex items-center gap-2">
+        <div className="w-full flex items-center justify-between gap-3">
+          <div className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-200 flex items-center gap-2">
             <span>{kind === "edit-trip" ? "✏️" : kind === "support-submit" ? "🛡️" : "🔍"}</span>
             <span>
               {kind === "edit-trip"
                 ? phase === 0
-                  ? "Click Edit Trip"
-                  : "+2 Pax & +1 Stop → Net Delta Synced ✓"
+                  ? "1. Click Edit Trip (or Profile Field)"
+                  : phase === 1
+                  ? "2. Update Passengers, Stops, or Time"
+                  : "3. Save — Net Difference Recalculated ✓"
                 : kind === "support-submit"
                 ? phase === 0
-                  ? "Topic + #TRN Reference"
-                  : "Anti-Bot Verified • Sent to 24/7 Desk ✓"
+                  ? "1. Select Topic & Optional #TRN Reference"
+                  : phase === 1
+                  ? "2. Protected by reCAPTCHA Check"
+                  : "3. Submit to 24/7 Operations Desk ✓"
                 : phase === 0
-                ? "Filter / Search #TRN..."
-                : "Instant Real-Time Match ✓"}
+                ? "1. Click Tab or Type #TRN / City in Search"
+                : phase === 1
+                ? "2. Instant Real-Time List Filtering"
+                : "3. Click Clear (×) to Reset View ✓"}
             </span>
           </div>
-          <span className={`px-2.5 py-1 rounded-lg text-[11px] font-black ${primaryBg} text-white`}>
-            {phase === 2 ? "Done ✓" : "Click →"}
+          <span className={`px-3 py-2 rounded-xl text-xs font-black ${primaryBg} text-white shrink-0`}>
+            {phase === 2 ? "Applied ✓" : `Step ${phase + 1}/3`}
           </span>
         </div>
       )}

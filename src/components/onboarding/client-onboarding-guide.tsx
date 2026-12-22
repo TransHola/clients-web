@@ -42,7 +42,7 @@ const EXCLUDED_PUBLIC_PREFIXES = [
   "/auth",
 ]
 
-const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v5"
+const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v6"
 
 interface OnboardingPersistedState {
   completedModules: string[]
@@ -85,7 +85,7 @@ function readCurrentClientIdentityKey(): { userKey: string; displayName: string 
 }
 
 function getStorageKey(userKey: string): string {
-  return `th_client_onboarding_v5::${userKey}`
+  return `th_client_onboarding_v6::${userKey}`
 }
 
 function loadOnboardingState(userKey: string): OnboardingPersistedState {
@@ -554,7 +554,7 @@ export function ClientOnboardingGuide() {
   return (
     <>
       <span data-tour="client-guide-trigger" className="sr-only" aria-hidden="true" />
-      <span data-tour="fixed-center-simulator-v5" className="sr-only" aria-hidden="true" />
+      <span data-tour="fixed-center-simulator-v6" className="sr-only" aria-hidden="true" />
 
       {/* ===================================================================== */}
       {/* 1. COMPACT TOP-RIGHT REPLAY LAUNCHER POPOVER (NON-BLOCKING)           */}
@@ -903,10 +903,12 @@ export function ClientOnboardingGuide() {
                     </ul>
                   </div>
 
-                  <div className="mt-3 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 flex items-center gap-2 text-xs text-amber-200 shrink-0">
-                    <Lightbulb className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span className="line-clamp-2">{activeAction.proTip}</span>
-                  </div>
+                  {activeAction.proTip && (
+                    <div className="mt-3 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 flex items-center gap-2 text-xs text-amber-200 shrink-0">
+                      <Lightbulb className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span className="line-clamp-2">{activeAction.proTip}</span>
+                    </div>
+                  )}
                 </div>
               </>
             )}
