@@ -28,6 +28,10 @@ import {
   type ClientTourModule,
   type ClientModuleActionStep,
 } from "@/lib/onboarding/client-tour-catalog"
+import {
+  TourActionSimulator,
+  inferClientSimulatorKind,
+} from "@/components/onboarding/tour-action-simulator"
 
 const EXCLUDED_PUBLIC_PREFIXES = [
   "/login",
@@ -38,7 +42,7 @@ const EXCLUDED_PUBLIC_PREFIXES = [
   "/auth",
 ]
 
-const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v4"
+const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v5"
 
 interface OnboardingPersistedState {
   completedModules: string[]
@@ -81,7 +85,7 @@ function readCurrentClientIdentityKey(): { userKey: string; displayName: string 
 }
 
 function getStorageKey(userKey: string): string {
-  return `th_client_onboarding_v4::${userKey}`
+  return `th_client_onboarding_v5::${userKey}`
 }
 
 function loadOnboardingState(userKey: string): OnboardingPersistedState {
@@ -151,8 +155,7 @@ function isUsableVisibleElement(el: Element | null): el is HTMLElement {
   }
 
   const rect = el.getBoundingClientRect()
-  if (rect.width < 18 || rect.height < 14) return false
-  return true
+  return rect.width >= 18 && rect.height >= 14
 }
 
 function findLiveTargetElement(
@@ -161,7 +164,6 @@ function findLiveTargetElement(
 ): HTMLElement | null {
   if (typeof document === "undefined" || !step) return null
 
-  // 1. Explicit single-field CSS selectors
   for (const sel of step.selectors || []) {
     try {
       const nodes = Array.from(document.querySelectorAll(sel))
@@ -176,7 +178,6 @@ function findLiveTargetElement(
     } catch {}
   }
 
-  // 2. Semantic single-control text / placeholder / aria-label matchers on the live screen
   for (const tt of step.textTargets || []) {
     try {
       const regex = new RegExp(tt.pattern, "i")
@@ -220,93 +221,46 @@ interface SpotlightRect {
   height: number
 }
 
-function computeCoachmarkPosition(
+/**
+ * Computes an animated SVG connector line from the Fixed-Center Explanation Card
+ * directly to the currently spotlighted field on screen.
+ */
+function computeConnectorBeam(
   target: SpotlightRect | null,
-  preferred: "right" | "left" | "bottom" | "top" = "bottom",
-  cardHeight = 290
-): {
-  top: number
-  left: number
-  width: number
-  placement: "right" | "left" | "bottom" | "top" | "floating"
-  arrowTop?: number
-  arrowLeft?: number
-} {
-  const vw = typeof window !== "undefined" ? window.innerWidth : 1280
-  const vh = typeof window !== "undefined" ? window.innerHeight : 800
-  const margin = 14
-  const gap = 16
-  const width = Math.min(360, vw - margin * 2)
+  cardRect: { left: number; top: number; width: number; height: number } | null
+): { x1: number; y1: number; x2: number; y2: number } | null {
+  if (!target || !cardRect) return null
+  const tx = target.left + target.width / 2
+  const ty = target.top + target.height / 2
+  const cx = cardRect.left + cardRect.width / 2
+  const cy = cardRect.top + cardRect.height / 2
 
-  if (!target || vw < 640) {
-    return {
-      width,
-      left: Math.max(margin, Math.round((vw - width) / 2)),
-      top: Math.max(margin, vh - Math.min(cardHeight, vh - 28) - margin),
-      placement: "floating",
-    }
+  // If the spotlighted field sits directly behind the center card, skip connector line
+  const overlapsCard =
+    tx >= cardRect.left - 12 &&
+    tx <= cardRect.left + cardRect.width + 12 &&
+    ty >= cardRect.top - 12 &&
+    ty <= cardRect.top + cardRect.height + 12
+  if (overlapsCard) return null
+
+  // Pick nearest edge point on the center card
+  let x1 = cx
+  let y1 = cy
+  const dx = tx - cx
+  const dy = ty - cy
+  if (Math.abs(dx) * cardRect.height > Math.abs(dy) * cardRect.width) {
+    x1 = dx < 0 ? cardRect.left : cardRect.left + cardRect.width
+    y1 = Math.max(cardRect.top + 36, Math.min(cardRect.top + cardRect.height - 36, ty))
+  } else {
+    y1 = dy < 0 ? cardRect.top : cardRect.top + cardRect.height
+    x1 = Math.max(cardRect.left + 36, Math.min(cardRect.left + cardRect.width - 36, tx))
   }
 
-  const spaceRight = vw - (target.left + target.width) - gap - margin
-  const spaceLeft = target.left - gap - margin
-  const spaceBottom = vh - (target.top + target.height) - gap - margin
-  const spaceTop = target.top - gap - margin
+  // Pick nearest edge point on the spotlight target ring
+  const x2 = Math.max(target.left, Math.min(target.left + target.width, cx))
+  const y2 = Math.max(target.top, Math.min(target.top + target.height, cy))
 
-  const order: Array<"right" | "left" | "bottom" | "top"> = [
-    preferred,
-    "right",
-    "bottom",
-    "left",
-    "top",
-  ]
-  let chosen: "right" | "left" | "bottom" | "top" = "bottom"
-  for (const cand of order) {
-    if (cand === "right" && spaceRight >= width) {
-      chosen = "right"
-      break
-    }
-    if (cand === "left" && spaceLeft >= width) {
-      chosen = "left"
-      break
-    }
-    if (cand === "bottom" && spaceBottom >= Math.min(cardHeight, 230)) {
-      chosen = "bottom"
-      break
-    }
-    if (cand === "top" && spaceTop >= Math.min(cardHeight, 230)) {
-      chosen = "top"
-      break
-    }
-  }
-
-  const clampX = (x: number) => Math.min(Math.max(margin, x), Math.max(margin, vw - width - margin))
-  const clampY = (y: number) => Math.min(Math.max(margin, y), Math.max(margin, vh - cardHeight - margin))
-
-  if (chosen === "right") {
-    const left = clampX(target.left + target.width + gap)
-    const idealTop = target.top + Math.min(target.height / 2, 120) - 70
-    const top = clampY(idealTop)
-    const arrowY = Math.min(cardHeight - 28, Math.max(24, target.top + Math.min(target.height / 2, 90) - top))
-    return { top, left, width, placement: "right", arrowTop: arrowY }
-  }
-  if (chosen === "left") {
-    const left = clampX(target.left - width - gap)
-    const idealTop = target.top + Math.min(target.height / 2, 120) - 70
-    const top = clampY(idealTop)
-    const arrowY = Math.min(cardHeight - 28, Math.max(24, target.top + Math.min(target.height / 2, 90) - top))
-    return { top, left, width, placement: "left", arrowTop: arrowY }
-  }
-  if (chosen === "top") {
-    const left = clampX(target.left + target.width / 2 - width / 2)
-    const top = Math.max(margin, target.top - cardHeight - gap)
-    const arrowX = Math.min(width - 28, Math.max(24, target.left + target.width / 2 - left))
-    return { top, left, width, placement: "top", arrowLeft: arrowX }
-  }
-
-  const left = clampX(target.left + target.width / 2 - width / 2)
-  const top = clampY(target.top + target.height + gap)
-  const arrowX = Math.min(width - 28, Math.max(24, target.left + target.width / 2 - left))
-  return { top, left, width, placement: "bottom", arrowLeft: arrowX }
+  return { x1: Math.round(x1), y1: Math.round(y1), x2: Math.round(x2), y2: Math.round(y2) }
 }
 
 export const OPEN_CLIENT_GUIDE_EVENT = "transhola:open-onboarding-guide"
@@ -337,20 +291,19 @@ export function ClientOnboardingGuide() {
   const [identity, setIdentity] = React.useState<{ userKey: string; displayName: string } | null>(null)
   const [persisted, setPersisted] = React.useState<OnboardingPersistedState>(DEFAULT_PERSISTED_STATE)
 
-  // Live On-Screen Coachmark State
+  // Live On-Screen Tour State (Fixed-Center Card + Moving Field Spotlight)
   const [tourActive, setTourActive] = React.useState(false)
   const [actionIndex, setActionIndex] = React.useState(0)
   const [targetRect, setTargetRect] = React.useState<SpotlightRect | null>(null)
+  const [cardBox, setCardBox] = React.useState<{ left: number; top: number; width: number; height: number } | null>(null)
   const [showStepPickerInCard, setShowStepPickerInCard] = React.useState(false)
   const coachmarkRef = React.useRef<HTMLDivElement | null>(null)
-  const [cardHeight, setCardHeight] = React.useState(290)
 
   // Non-Blocking Compact Top-Right Replay Menu State (when user clicks "Guide")
   const [replayMenuOpen, setReplayMenuOpen] = React.useState(false)
   const [expandedMenuModuleId, setExpandedMenuModuleId] = React.useState<string>("")
   const [visibleSteps, setVisibleSteps] = React.useState<ClientModuleActionStep[]>(currentModule.actions)
 
-  // Dynamically keep ONLY steps whose individual field/control is currently visible & unhidden on screen
   React.useEffect(() => {
     const computeVisible = () => {
       if (typeof document === "undefined") return
@@ -384,7 +337,6 @@ export function ClientOnboardingGuide() {
     [identity?.userKey]
   )
 
-  // 1. Detect authenticated user & run automatic first-time on-screen spotlight tour on each unvisited module screen (or cross-page replay handoff)
   React.useEffect(() => {
     if (isExcludedRoute) {
       setTourActive(false)
@@ -398,7 +350,6 @@ export function ClientOnboardingGuide() {
     const loaded = loadOnboardingState(id.userKey)
     setPersisted(loaded)
 
-    // Check cross-page replay handoff first
     try {
       const rawPending = window.sessionStorage.getItem(PENDING_HANDOFF_KEY)
       if (rawPending) {
@@ -416,7 +367,6 @@ export function ClientOnboardingGuide() {
       }
     } catch {}
 
-    // First-time visit to THIS module screen -> automatically start On-Screen Spotlight Coachmark right on this screen!
     if (!loaded.completedModules.includes(currentModule.id)) {
       const timer = setTimeout(() => {
         setActionIndex(0)
@@ -426,7 +376,6 @@ export function ClientOnboardingGuide() {
     }
   }, [isExcludedRoute, pathname, currentModule.id, currentModule.actions.length])
 
-  // 2. Listen for Header "Guide" button or Account Menu trigger
   React.useEffect(() => {
     const handler = (ev: Event) => {
       const detail = (ev as CustomEvent)?.detail || {}
@@ -457,48 +406,55 @@ export function ClientOnboardingGuide() {
         return
       }
 
-      // Open compact non-blocking top-right Replay Launcher (never a screen-blocking center modal!)
       setExpandedMenuModuleId(currentModule.id)
       setTourActive(false)
       setReplayMenuOpen((prev) => !prev)
     }
     window.addEventListener(OPEN_CLIENT_GUIDE_EVENT, handler)
     return () => window.removeEventListener(OPEN_CLIENT_GUIDE_EVENT, handler)
-  }, [currentModule, router])
+  }, [currentModule, activeStepsList, router])
 
-  // 3. Measure & spotlight the exact real DOM element on the active screen + smooth scroll into view
   const syncTargetPosition = React.useCallback(
     (shouldScroll = false) => {
       if (!tourActive) return
       const el = findLiveTargetElement(activeAction)
       if (!el) {
         setTargetRect(null)
-        return
+      } else {
+        const rawRect = el.getBoundingClientRect()
+        if (
+          shouldScroll &&
+          (rawRect.top < 74 || rawRect.bottom > window.innerHeight - 40)
+        ) {
+          try {
+            el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" })
+          } catch {}
+        }
+
+        const r = el.getBoundingClientRect()
+        const pad = 6
+        const clampedTop = Math.max(4, r.top - pad)
+        const clampedLeft = Math.max(4, r.left - pad)
+        const maxW = Math.min(r.width + pad * 2, window.innerWidth - clampedLeft - 4)
+        const maxH = Math.min(r.height + pad * 2, window.innerHeight - clampedTop - 4)
+
+        setTargetRect({
+          top: Math.round(clampedTop),
+          left: Math.round(clampedLeft),
+          width: Math.max(24, Math.round(maxW)),
+          height: Math.max(20, Math.round(maxH)),
+        })
       }
 
-      const rawRect = el.getBoundingClientRect()
-      if (
-        shouldScroll &&
-        (rawRect.top < 74 || rawRect.bottom > window.innerHeight - 40)
-      ) {
-        try {
-          el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" })
-        } catch {}
+      if (coachmarkRef.current) {
+        const cr = coachmarkRef.current.getBoundingClientRect()
+        setCardBox({
+          left: Math.round(cr.left),
+          top: Math.round(cr.top),
+          width: Math.round(cr.width),
+          height: Math.round(cr.height),
+        })
       }
-
-      const r = el.getBoundingClientRect()
-      const pad = 6
-      const clampedTop = Math.max(4, r.top - pad)
-      const clampedLeft = Math.max(4, r.left - pad)
-      const maxW = Math.min(r.width + pad * 2, window.innerWidth - clampedLeft - 4)
-      const maxH = Math.min(r.height + pad * 2, window.innerHeight - clampedTop - 4)
-
-      setTargetRect({
-        top: Math.round(clampedTop),
-        left: Math.round(clampedLeft),
-        width: Math.max(24, Math.round(maxW)),
-        height: Math.max(20, Math.round(maxH)),
-      })
     },
     [tourActive, activeAction]
   )
@@ -507,8 +463,8 @@ export function ClientOnboardingGuide() {
     if (!tourActive) return
     setShowStepPickerInCard(false)
     syncTargetPosition(true)
-    const t1 = setTimeout(() => syncTargetPosition(false), 180)
-    const t2 = setTimeout(() => syncTargetPosition(false), 420)
+    const t1 = setTimeout(() => syncTargetPosition(false), 160)
+    const t2 = setTimeout(() => syncTargetPosition(false), 400)
 
     const onViewportChange = () => syncTargetPosition(false)
     window.addEventListener("resize", onViewportChange, { passive: true })
@@ -520,15 +476,7 @@ export function ClientOnboardingGuide() {
       window.removeEventListener("resize", onViewportChange)
       window.removeEventListener("scroll", onViewportChange, true)
     }
-  }, [tourActive, actionIndex, currentModule.id, syncTargetPosition])
-
-  React.useEffect(() => {
-    if (!tourActive || !coachmarkRef.current) return
-    const h = coachmarkRef.current.offsetHeight
-    if (h > 120 && Math.abs(h - cardHeight) > 8) {
-      setCardHeight(h)
-    }
-  }, [tourActive, actionIndex, showStepPickerInCard, cardHeight])
+  }, [tourActive, clampedActionIndex, currentModule.id, syncTargetPosition])
 
   const markCurrentModuleCompleted = React.useCallback(() => {
     const actIds = currentModule.actions.map((a) => `${currentModule.id}::${a.id}`)
@@ -557,17 +505,17 @@ export function ClientOnboardingGuide() {
     }
   }, [clampedActionIndex, activeStepsList.length, currentModule, activeAction, updatePersisted, handleSkipOrFinish])
 
-  // Keyboard navigation while on-screen tour is active
   React.useEffect(() => {
     if (!tourActive) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") handleSkipOrFinish()
       else if (e.key === "ArrowRight") handleNextStep()
-      else if (e.key === "ArrowLeft" && actionIndex > 0) setActionIndex((i) => Math.max(0, i - 1))
+      else if (e.key === "ArrowLeft" && clampedActionIndex > 0)
+        setActionIndex(Math.max(0, clampedActionIndex - 1))
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [tourActive, actionIndex, handleNextStep, handleSkipOrFinish])
+  }, [tourActive, clampedActionIndex, handleNextStep, handleSkipOrFinish])
 
   const launchModuleActionTour = (mod: ClientTourModule, idx = 0) => {
     setReplayMenuOpen(false)
@@ -601,19 +549,15 @@ export function ClientOnboardingGuide() {
 
   if (isExcludedRoute) return null
 
-  const pos = computeCoachmarkPosition(
-    targetRect,
-    activeAction?.preferredPlacement || "right",
-    cardHeight
-  )
+  const beam = computeConnectorBeam(targetRect, cardBox)
 
   return (
     <>
-      {/* SSR marker for Cross-Portal QA check */}
       <span data-tour="client-guide-trigger" className="sr-only" aria-hidden="true" />
+      <span data-tour="fixed-center-simulator-v5" className="sr-only" aria-hidden="true" />
 
       {/* ===================================================================== */}
-      {/* 1. COMPACT TOP-RIGHT REPLAY LAUNCHER POPOVER (NON-BLOCKING!)          */}
+      {/* 1. COMPACT TOP-RIGHT REPLAY LAUNCHER POPOVER (NON-BLOCKING)           */}
       {/* ===================================================================== */}
       {replayMenuOpen && (
         <>
@@ -624,7 +568,7 @@ export function ClientOnboardingGuide() {
           />
           <div
             data-onscreen-tour-ui="true"
-            className="fixed top-16 right-4 z-[1300] w-[355px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-84px)] flex flex-col rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150"
+            className="fixed top-16 right-4 z-[1300] w-[360px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-84px)] flex flex-col rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150"
           >
             <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -633,10 +577,10 @@ export function ClientOnboardingGuide() {
                 </span>
                 <div className="min-w-0">
                   <div className="text-xs font-black text-slate-900 dark:text-white truncate">
-                    On-Screen How-To &amp; Action Replay
+                    On-Screen How-To &amp; Fast Simulator
                   </div>
                   <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                    Highlights controls directly on each live screen
+                    Fixed center card + live field spotlight
                   </div>
                 </div>
               </div>
@@ -650,7 +594,6 @@ export function ClientOnboardingGuide() {
               </button>
             </div>
 
-            {/* Active Screen Primary 1-Click Replay */}
             <div className="p-3 border-b border-slate-100 dark:border-slate-800 bg-blue-50/50 dark:bg-blue-950/20 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-extrabold uppercase tracking-wider text-blue-700 dark:text-blue-300">
@@ -686,7 +629,6 @@ export function ClientOnboardingGuide() {
               </div>
             </div>
 
-            {/* Other Platform Modules & Actions (Switches Screen & Spotlights Live UI) */}
             <div className="flex-1 overflow-y-auto p-2.5 space-y-1">
               <div className="px-1.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400 flex items-center gap-1">
                 <Layers className="w-3 h-3" /> Jump to Another Module Tour
@@ -718,7 +660,7 @@ export function ClientOnboardingGuide() {
                             )}
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            {mod.actions.length} on-screen actions
+                            {mod.actions.length} field guides
                           </div>
                         </div>
                         <ChevronDown
@@ -773,11 +715,11 @@ export function ClientOnboardingGuide() {
       )}
 
       {/* ===================================================================== */}
-      {/* 2. LIVE ON-SCREEN SPOTLIGHT CUTOUT & ANCHORED DIRECTIONAL COACHMARK   */}
+      {/* 2. MOVING FIELD SPOTLIGHT + LOCKED CENTER EXPLANATION & SIMULATOR     */}
       {/* ===================================================================== */}
       {tourActive && activeAction && (
         <div data-onscreen-tour-ui="true">
-          {/* Crisp SVG Cutout Overlay — zero blur so the real screen & spotlighted control are 100% sharp! */}
+          {/* Crisp SVG Cutout Overlay + Animated Connector Beam from Center Card to Active Field */}
           <svg
             className="fixed inset-0 w-full h-full z-[1290] pointer-events-none"
             aria-hidden="true"
@@ -803,15 +745,39 @@ export function ClientOnboardingGuide() {
               y="0"
               width="100%"
               height="100%"
-              fill="rgba(2, 6, 23, 0.54)"
+              fill="rgba(2, 6, 23, 0.52)"
               mask="url(#th-client-spotlight-mask)"
             />
+            {beam && (
+              <g>
+                <line
+                  x1={beam.x1}
+                  y1={beam.y1}
+                  x2={beam.x2}
+                  y2={beam.y2}
+                  stroke="rgba(59, 130, 246, 0.35)"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                />
+                <line
+                  x1={beam.x1}
+                  y1={beam.y1}
+                  x2={beam.x2}
+                  y2={beam.y2}
+                  stroke="#60a5fa"
+                  strokeWidth="2.2"
+                  strokeDasharray="7 5"
+                  strokeLinecap="round"
+                />
+                <circle cx={beam.x2} cy={beam.y2} r="4.5" fill="#3b82f6" stroke="#ffffff" strokeWidth="1.5" />
+              </g>
+            )}
           </svg>
 
-          {/* Animated Glowing Ring Around the Real UI Element (pointer-events-none so the real control stays interactive!) */}
+          {/* Glowing Ring Around the Active Field on the Underlying Screen */}
           {targetRect && (
             <div
-              className="fixed z-[1295] pointer-events-none rounded-[14px] border-2 border-blue-500 shadow-[0_0_0_4px_rgba(37,99,235,0.24),0_0_24px_rgba(37,99,235,0.35)] transition-all duration-200 ease-out"
+              className="fixed z-[1295] pointer-events-none rounded-[14px] border-2 border-blue-500 shadow-[0_0_0_4px_rgba(37,99,235,0.28),0_0_26px_rgba(37,99,235,0.45)] transition-all duration-200 ease-out"
               style={{
                 top: targetRect.top,
                 left: targetRect.left,
@@ -819,84 +785,69 @@ export function ClientOnboardingGuide() {
                 height: targetRect.height,
               }}
             >
-              <span className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-blue-600 text-white text-[11px] font-black flex items-center justify-center shadow-md ring-2 ring-white">
+              <span className="absolute -top-3.5 -left-3.5 w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shadow-lg ring-2 ring-white">
                 {clampedActionIndex + 1}
               </span>
             </div>
           )}
 
-          {/* Anchored Directional Coachmark Card Pointing Straight at the Highlighted Element */}
+          {/* LOCKED FIXED-CENTER EXPLANATION CARD (0px movement on Skip / Back / Next!) */}
           <div
             ref={coachmarkRef}
             role="dialog"
-            aria-label={`${currentModule.shortTitle} on-screen step ${actionIndex + 1}`}
-            className="fixed z-[1300] rounded-2xl bg-slate-950 text-white border border-slate-800 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.72)] p-4 transition-all duration-200 ease-out"
-            style={{
-              top: pos.top,
-              left: pos.left,
-              width: pos.width,
-            }}
+            aria-label={`${currentModule.shortTitle} field guide ${clampedActionIndex + 1}`}
+            className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[1300] w-[560px] max-w-[calc(100vw-28px)] h-[476px] max-h-[calc(100dvh-28px)] flex flex-col rounded-3xl bg-slate-950 text-white border border-slate-800 shadow-[0_28px_80px_-12px_rgba(0,0,0,0.82)] p-6 select-none"
           >
-            {/* Directional Pointer Arrow */}
-            {pos.placement === "right" && pos.arrowTop !== undefined && (
-              <span
-                className="absolute -left-2 w-3.5 h-3.5 bg-slate-950 border-l border-b border-slate-800 rotate-45"
-                style={{ top: pos.arrowTop }}
-              />
-            )}
-            {pos.placement === "left" && pos.arrowTop !== undefined && (
-              <span
-                className="absolute -right-2 w-3.5 h-3.5 bg-slate-950 border-r border-t border-slate-800 rotate-45"
-                style={{ top: pos.arrowTop }}
-              />
-            )}
-            {pos.placement === "bottom" && pos.arrowLeft !== undefined && (
-              <span
-                className="absolute -top-2 w-3.5 h-3.5 bg-slate-950 border-l border-t border-slate-800 rotate-45"
-                style={{ left: pos.arrowLeft }}
-              />
-            )}
-            {pos.placement === "top" && pos.arrowLeft !== undefined && (
-              <span
-                className="absolute -bottom-2 w-3.5 h-3.5 bg-slate-950 border-r border-b border-slate-800 rotate-45"
-                style={{ left: pos.arrowLeft }}
-              />
-            )}
-
-            {/* Coachmark Header */}
-            <div className="flex items-center justify-between gap-2 mb-2.5">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 text-[10px] font-extrabold uppercase tracking-wider">
+            {/* 1. Fixed Top Header */}
+            <div className="flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-full bg-blue-600 text-white text-xs font-black flex items-center justify-center shrink-0 shadow">
+                  {clampedActionIndex + 1}
+                </span>
+                <span className="px-3 py-1 rounded-full bg-blue-500/20 text-blue-300 border border-blue-400/30 text-xs font-extrabold uppercase tracking-wider truncate">
                   Field {clampedActionIndex + 1} of {activeStepsList.length} • {currentModule.shortTitle}
                 </span>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowStepPickerInCard((v) => !v)}
-                  className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-bold text-slate-300 inline-flex items-center gap-1 cursor-pointer"
-                  title="Jump to any action or module"
+                  className="h-8 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-bold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Jump to any field or module"
                 >
-                  <span>Actions</span>
-                  <ChevronDown className="w-3 h-3" />
+                  <span>All Fields</span>
+                  <ChevronDown className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={handleSkipOrFinish}
-                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                  className="w-8 h-8 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer"
                   aria-label="Close on-screen tour"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            {/* Inline Quick Action Switcher inside Coachmark */}
-            {showStepPickerInCard && (
-              <div className="mb-3 p-2 rounded-xl bg-slate-900 border border-slate-800 space-y-1 max-h-44 overflow-y-auto">
-                <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-400 px-1">
-                  Jump to Any Field on This Screen
+            {/* Optional Quick Field Picker Overlay Inside Fixed Card (does NOT alter card height!) */}
+            {showStepPickerInCard ? (
+              <div className="mt-3 flex-1 rounded-2xl bg-slate-900 border border-slate-800 p-3 overflow-y-auto space-y-1">
+                <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-800">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Jump to Any Field on {currentModule.shortTitle}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTourActive(false)
+                      setExpandedMenuModuleId(currentModule.id)
+                      setReplayMenuOpen(true)
+                    }}
+                    className="text-xs font-extrabold text-blue-400 hover:underline cursor-pointer"
+                  >
+                    Switch Module ({CLIENT_TOUR_MODULES.length}) →
+                  </button>
                 </div>
                 {activeStepsList.map((act, idx) => (
                   <button
@@ -906,105 +857,114 @@ export function ClientOnboardingGuide() {
                       setActionIndex(idx)
                       setShowStepPickerInCard(false)
                     }}
-                    className={`w-full flex items-center gap-2 px-2 py-1 rounded-lg text-left text-[11px] cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-left text-xs cursor-pointer ${
                       idx === clampedActionIndex
-                        ? "bg-blue-600 text-white font-bold"
-                        : "text-slate-300 hover:bg-slate-800"
+                        ? "bg-blue-600 text-white font-extrabold"
+                        : "text-slate-200 hover:bg-slate-800 font-semibold"
                     }`}
                   >
-                    <span className="font-black text-[10px]">{idx + 1}.</span>
-                    <span className="truncate">{act.title}</span>
+                    <span className="font-black text-xs w-5">{idx + 1}.</span>
+                    <span className="truncate flex-1">{act.title}</span>
                   </button>
                 ))}
-                <div className="pt-1 border-t border-slate-800 flex justify-between items-center px-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTourActive(false)
-                      setExpandedMenuModuleId(currentModule.id)
-                      setReplayMenuOpen(true)
-                    }}
-                    className="text-[10.5px] font-extrabold text-blue-400 hover:underline cursor-pointer"
-                  >
-                    View All {CLIENT_TOUR_MODULES.length} Modules →
-                  </button>
-                </div>
               </div>
+            ) : (
+              <>
+                {/* 2. Fast Animated Infographic Simulator (~1.3s visual action loop) */}
+                <div className="mt-3.5 shrink-0">
+                  <TourActionSimulator
+                    kind={inferClientSimulatorKind(activeAction.id)}
+                    accent="blue"
+                  />
+                </div>
+
+                {/* 3. Larger, Easy-to-Read Field Explanation Body (Flex-1 with clean scroll if needed) */}
+                <div className="mt-4 flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col justify-between">
+                  <div>
+                    <h3 className="text-lg sm:text-xl font-black text-white leading-tight tracking-tight">
+                      {activeAction.title}
+                    </h3>
+                    <p className="text-sm text-slate-200 leading-relaxed mt-1.5">
+                      {activeAction.summary}
+                    </p>
+
+                    <ul className="mt-3 space-y-1.5">
+                      {activeAction.howToSteps.map((line, i) => (
+                        <li
+                          key={i}
+                          className="flex items-start gap-2.5 text-[13px] text-slate-100 font-medium leading-snug"
+                        >
+                          <span className="w-5 h-5 rounded-full bg-blue-600/35 border border-blue-400/45 text-blue-200 text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+                            {i + 1}
+                          </span>
+                          <span>{line}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-3 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 flex items-center gap-2 text-xs text-amber-200 shrink-0">
+                    <Lightbulb className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span className="line-clamp-2">{activeAction.proTip}</span>
+                  </div>
+                </div>
+              </>
             )}
 
-            {/* Coachmark Body */}
-            <h3 className="text-sm font-black text-white leading-snug">
-              {activeAction.title}
-            </h3>
-            <p className="text-xs text-slate-300 leading-relaxed mt-1">
-              {activeAction.summary}
-            </p>
-
-            <ul className="mt-2.5 space-y-1.5">
-              {activeAction.howToSteps.map((line, i) => (
-                <li
-                  key={i}
-                  className="flex items-start gap-2 text-[11.5px] text-slate-200 leading-snug"
-                >
-                  <span className="w-4 h-4 rounded-full bg-blue-600/30 border border-blue-400/40 text-blue-200 text-[9.5px] font-black flex items-center justify-center shrink-0 mt-0.5">
-                    {i + 1}
-                  </span>
-                  <span>{line}</span>
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-2.5 px-2.5 py-1.5 rounded-xl bg-amber-500/10 border border-amber-400/20 flex items-start gap-1.5 text-[10.5px] text-amber-200">
-              <Lightbulb className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-              <span>{activeAction.proTip}</span>
-            </div>
-
-            {/* Coachmark Footer */}
-            <div className="mt-3.5 pt-2.5 border-t border-slate-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1 flex-wrap max-w-[145px]">
+            {/* 4. Pinned Bottom Footer — Skip, Back, and Next NEVER change position! */}
+            <div className="mt-4 pt-3.5 border-t border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-1.5 flex-wrap max-w-[210px]">
                 {activeStepsList.map((st, idx) => (
                   <button
                     key={st.id}
                     type="button"
                     onClick={() => setActionIndex(idx)}
                     aria-label={`Go to field ${idx + 1}`}
-                    className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                    className={`h-2 rounded-full transition-all cursor-pointer ${
                       idx === clampedActionIndex
-                        ? "w-4 bg-blue-500"
+                        ? "w-6 bg-blue-500"
                         : idx < clampedActionIndex
-                        ? "w-1.5 bg-emerald-400"
-                        : "w-1.5 bg-slate-700"
+                        ? "w-2 bg-emerald-400"
+                        : "w-2 bg-slate-700"
                     }`}
                   />
                 ))}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={handleSkipOrFinish}
-                  className="px-2 py-1 rounded-lg text-[11px] font-bold text-slate-400 hover:text-white cursor-pointer"
+                  className="h-10 px-3.5 rounded-xl text-xs font-extrabold text-slate-400 hover:text-white hover:bg-slate-900 transition-colors cursor-pointer"
                 >
                   Skip
                 </button>
-                {clampedActionIndex > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setActionIndex(Math.max(0, clampedActionIndex - 1))}
-                    className="h-7 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 inline-flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3 h-3" /> Back
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={clampedActionIndex === 0}
+                  onClick={() => {
+                    if (clampedActionIndex > 0) {
+                      setActionIndex(Math.max(0, clampedActionIndex - 1))
+                    }
+                  }}
+                  className={`h-10 w-[92px] rounded-xl border text-xs font-extrabold inline-flex items-center justify-center gap-1 transition-colors ${
+                    clampedActionIndex === 0
+                      ? "bg-slate-900/40 border-slate-800/60 text-slate-600 cursor-not-allowed"
+                      : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-100 cursor-pointer"
+                  }`}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Back</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleNextStep}
-                  className="h-7 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 shadow-xs cursor-pointer"
+                  className="h-10 w-[104px] rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-black inline-flex items-center justify-center gap-1 shadow-md transition-colors cursor-pointer"
                 >
                   <span>
                     {clampedActionIndex < activeStepsList.length - 1 ? "Next" : "Done"}
                   </span>
-                  <ChevronRight className="w-3 h-3" />
+                  <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>

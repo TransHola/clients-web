@@ -4062,7 +4062,6 @@ export function BookingPanel({
                         {isLocationLocked && (
                           <div
                             onClick={handleLockedRouteClick}
-                            title={lockPromptText}
                             style={{
                               position: 'absolute',
                               top: 0,
