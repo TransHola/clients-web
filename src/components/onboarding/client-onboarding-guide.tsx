@@ -42,7 +42,7 @@ const EXCLUDED_PUBLIC_PREFIXES = [
   "/auth",
 ]
 
-const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v6"
+const PENDING_HANDOFF_KEY = "th_client_pending_live_tour_v7"
 
 interface OnboardingPersistedState {
   completedModules: string[]
@@ -85,7 +85,7 @@ function readCurrentClientIdentityKey(): { userKey: string; displayName: string 
 }
 
 function getStorageKey(userKey: string): string {
-  return `th_client_onboarding_v6::${userKey}`
+  return `th_client_onboarding_v7::${userKey}`
 }
 
 function loadOnboardingState(userKey: string): OnboardingPersistedState {
@@ -221,6 +221,170 @@ interface SpotlightRect {
   height: number
 }
 
+interface CardPlacement {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+function rectOverlapArea(
+  a: { left: number; top: number; right: number; bottom: number },
+  b: { left: number; top: number; right: number; bottom: number }
+): number {
+  const ox = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+  const oy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+  return ox * oy
+}
+
+/**
+ * Keeps the explanation card in the middle of the page whenever unobstructed, and automatically
+ * docks it into a single stationary non-overlapping pocket whenever a highlighted indication
+ * sits behind the center — preventing BOTH hidden indications and per-click button jumping.
+ */
+function solveCollisionFreeCardPlacement(params: {
+  activeTarget: SpotlightRect | null
+  allStepTargets: Array<SpotlightRect | null>
+  activeIdx: number
+  prevPlacement: CardPlacement | null
+}): CardPlacement {
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1440
+  const vh = typeof window !== "undefined" ? window.innerHeight : 900
+  const margin = 14
+  const W = Math.min(536, Math.max(300, vw - margin * 2))
+  const H = Math.min(444, Math.max(320, vh - margin * 2))
+  const cx0 = Math.round((vw - W) / 2)
+  const cy0 = Math.round((vh - H) / 2)
+
+  const clampX = (x: number) => Math.round(Math.min(Math.max(margin, x), Math.max(margin, vw - W - margin)))
+  const clampY = (y: number) => Math.round(Math.min(Math.max(margin, y), Math.max(margin, vh - H - margin)))
+
+  const isGiantCanvas = (r: SpotlightRect | null) =>
+    !r || r.width * r.height > vw * vh * 0.36
+
+  const expandTarget = (r: SpotlightRect) => ({
+    left: r.left - 20,
+    top: r.top - 20,
+    right: r.left + r.width + 14,
+    bottom: r.top + r.height + 14,
+  })
+
+  if (!params.activeTarget || isGiantCanvas(params.activeTarget)) {
+    if (params.prevPlacement && params.prevPlacement.width === W && params.prevPlacement.height === H) {
+      return params.prevPlacement
+    }
+    return { left: clampX(cx0), top: clampY(cy0), width: W, height: H }
+  }
+
+  const activeBox = expandTarget(params.activeTarget)
+
+  // 1. Sticky stationary lock: if the card already has a position from the previous step and does NOT cover the active indication, DO NOT MOVE IT (0px shift!)
+  if (
+    params.prevPlacement &&
+    params.prevPlacement.width === W &&
+    params.prevPlacement.height === H &&
+    params.prevPlacement.left >= margin &&
+    params.prevPlacement.left + W <= vw - margin + 2 &&
+    params.prevPlacement.top >= margin &&
+    params.prevPlacement.top + H <= vh - margin + 2
+  ) {
+    const prevCardBox = {
+      left: params.prevPlacement.left,
+      top: params.prevPlacement.top,
+      right: params.prevPlacement.left + W,
+      bottom: params.prevPlacement.top + H,
+    }
+    if (rectOverlapArea(prevCardBox, activeBox) === 0) {
+      return params.prevPlacement
+    }
+  }
+
+  // 2. Build candidate coordinates (Center first, plus exact clearance pockets around all step targets on this screen)
+  const xs = new Set<number>([cx0, margin, vw - W - margin, activeBox.right + 18, activeBox.left - W - 18])
+  const ys = new Set<number>([cy0, 68, vh - H - margin, activeBox.bottom + 18, activeBox.top - H - 18])
+
+  const expandedAll = params.allStepTargets.map((r) =>
+    r && !isGiantCanvas(r) ? expandTarget(r) : null
+  )
+  for (const box of expandedAll) {
+    if (!box) continue
+    xs.add(box.right + 18)
+    xs.add(box.left - W - 18)
+    ys.add(box.bottom + 18)
+    ys.add(box.top - H - 18)
+  }
+
+  const candidates: Array<{ left: number; top: number }> = []
+  const seen = new Set<string>()
+  const pushCand = (rawX: number, rawY: number) => {
+    const left = clampX(rawX)
+    const top = clampY(rawY)
+    const key = `${left}:${top}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      candidates.push({ left, top })
+    }
+  }
+
+  // Always evaluate exact viewport center first
+  pushCand(cx0, cy0)
+  for (const x of xs) {
+    for (const y of ys) {
+      pushCand(x, y)
+    }
+  }
+
+  let best = { left: clampX(cx0), top: clampY(cy0) }
+  let bestActiveOverlap = Infinity
+  let bestConsecutiveClear = -1
+  let bestTotalClear = -1
+  let bestCenterDist = Infinity
+
+  for (const cand of candidates) {
+    const cBox = {
+      left: cand.left,
+      top: cand.top,
+      right: cand.left + W,
+      bottom: cand.top + H,
+    }
+    const activeOverlap = rectOverlapArea(cBox, activeBox)
+
+    let consecutiveClear = 0
+    for (let i = params.activeIdx + 1; i < expandedAll.length; i++) {
+      const b = expandedAll[i]
+      if (!b || rectOverlapArea(cBox, b) === 0) consecutiveClear++
+      else break
+    }
+
+    let totalClear = 0
+    for (const b of expandedAll) {
+      if (!b || rectOverlapArea(cBox, b) === 0) totalClear++
+    }
+
+    const refX = params.prevPlacement ? params.prevPlacement.left : cx0
+    const refY = params.prevPlacement ? params.prevPlacement.top : cy0
+    const distScore = Math.hypot(cand.left - cx0, cand.top - cy0) + Math.hypot(cand.left - refX, cand.top - refY) * 0.35
+
+    const isBetter =
+      activeOverlap < bestActiveOverlap ||
+      (activeOverlap === bestActiveOverlap &&
+        (consecutiveClear > bestConsecutiveClear ||
+          (consecutiveClear === bestConsecutiveClear &&
+            (totalClear > bestTotalClear ||
+              (totalClear === bestTotalClear && distScore < bestCenterDist)))))
+
+    if (isBetter) {
+      best = cand
+      bestActiveOverlap = activeOverlap
+      bestConsecutiveClear = consecutiveClear
+      bestTotalClear = totalClear
+      bestCenterDist = distScore
+    }
+  }
+
+  return { left: best.left, top: best.top, width: W, height: H }
+}
+
 /**
  * Computes an animated SVG connector line from the Fixed-Center Explanation Card
  * directly to the currently spotlighted field on screen.
@@ -291,13 +455,19 @@ export function ClientOnboardingGuide() {
   const [identity, setIdentity] = React.useState<{ userKey: string; displayName: string } | null>(null)
   const [persisted, setPersisted] = React.useState<OnboardingPersistedState>(DEFAULT_PERSISTED_STATE)
 
-  // Live On-Screen Tour State (Fixed-Center Card + Moving Field Spotlight)
+  // Live On-Screen Tour State (Collision-Free Sticky-Center Card + Moving Field Spotlight)
   const [tourActive, setTourActive] = React.useState(false)
   const [actionIndex, setActionIndex] = React.useState(0)
   const [targetRect, setTargetRect] = React.useState<SpotlightRect | null>(null)
-  const [cardBox, setCardBox] = React.useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  const [cardBox, setCardBox] = React.useState<CardPlacement | null>(null)
   const [showStepPickerInCard, setShowStepPickerInCard] = React.useState(false)
   const coachmarkRef = React.useRef<HTMLDivElement | null>(null)
+  const cardPlacementRef = React.useRef<CardPlacement | null>(null)
+  const relocatedGuardUntilRef = React.useRef<number>(0)
+
+  React.useEffect(() => {
+    cardPlacementRef.current = null
+  }, [pathname, currentModule.id])
 
   // Non-Blocking Compact Top-Right Replay Menu State (when user clicks "Guide")
   const [replayMenuOpen, setReplayMenuOpen] = React.useState(false)
@@ -418,6 +588,7 @@ export function ClientOnboardingGuide() {
     (shouldScroll = false) => {
       if (!tourActive) return
       const el = findLiveTargetElement(activeAction)
+      let nextTarget: SpotlightRect | null = null
       if (!el) {
         setTargetRect(null)
       } else {
@@ -438,25 +609,43 @@ export function ClientOnboardingGuide() {
         const maxW = Math.min(r.width + pad * 2, window.innerWidth - clampedLeft - 4)
         const maxH = Math.min(r.height + pad * 2, window.innerHeight - clampedTop - 4)
 
-        setTargetRect({
+        nextTarget = {
           top: Math.round(clampedTop),
           left: Math.round(clampedLeft),
           width: Math.max(24, Math.round(maxW)),
           height: Math.max(20, Math.round(maxH)),
-        })
+        }
+        setTargetRect(nextTarget)
       }
 
-      if (coachmarkRef.current) {
-        const cr = coachmarkRef.current.getBoundingClientRect()
-        setCardBox({
-          left: Math.round(cr.left),
-          top: Math.round(cr.top),
-          width: Math.round(cr.width),
-          height: Math.round(cr.height),
-        })
+      // Measure all visible step rects on the current screen so we pick a stationary pocket that never covers active indications
+      const allRects: Array<SpotlightRect | null> = activeStepsList.map((st, idx) => {
+        if (idx === clampedActionIndex && nextTarget) return nextTarget
+        const node = findLiveTargetElement(st, true)
+        if (!node) return null
+        const nr = node.getBoundingClientRect()
+        return {
+          top: Math.round(nr.top - 6),
+          left: Math.round(nr.left - 6),
+          width: Math.round(nr.width + 12),
+          height: Math.round(nr.height + 12),
+        }
+      })
+
+      const prev = cardPlacementRef.current
+      const solved = solveCollisionFreeCardPlacement({
+        activeTarget: nextTarget,
+        allStepTargets: allRects,
+        activeIdx: clampedActionIndex,
+        prevPlacement: prev,
+      })
+      if (prev && (Math.abs(prev.left - solved.left) > 8 || Math.abs(prev.top - solved.top) > 8)) {
+        relocatedGuardUntilRef.current = Date.now() + 360
       }
+      cardPlacementRef.current = solved
+      setCardBox(solved)
     },
-    [tourActive, activeAction]
+    [tourActive, activeAction, activeStepsList, clampedActionIndex]
   )
 
   React.useEffect(() => {
@@ -489,8 +678,14 @@ export function ClientOnboardingGuide() {
 
   const handleSkipOrFinish = React.useCallback(() => {
     markCurrentModuleCompleted()
+    cardPlacementRef.current = null
     setTourActive(false)
   }, [markCurrentModuleCompleted])
+
+  const handleSafeDismissClick = React.useCallback(() => {
+    if (Date.now() < relocatedGuardUntilRef.current) return
+    handleSkipOrFinish()
+  }, [handleSkipOrFinish])
 
   const handleNextStep = React.useCallback(() => {
     const actKey = `${currentModule.id}::${activeAction.id}`
@@ -554,7 +749,7 @@ export function ClientOnboardingGuide() {
   return (
     <>
       <span data-tour="client-guide-trigger" className="sr-only" aria-hidden="true" />
-      <span data-tour="fixed-center-simulator-v6" className="sr-only" aria-hidden="true" />
+      <span data-tour="fixed-center-collision-free-v7" className="sr-only" aria-hidden="true" />
 
       {/* ===================================================================== */}
       {/* 1. COMPACT TOP-RIGHT REPLAY LAUNCHER POPOVER (NON-BLOCKING)           */}
@@ -791,12 +986,28 @@ export function ClientOnboardingGuide() {
             </div>
           )}
 
-          {/* LOCKED FIXED-CENTER EXPLANATION CARD (0px movement on Skip / Back / Next!) */}
+          {/* COLLISION-FREE STICKY-CENTER EXPLANATION CARD (Uncovers any indication behind it & locks buttons!) */}
           <div
             ref={coachmarkRef}
             role="dialog"
             aria-label={`${currentModule.shortTitle} field guide ${clampedActionIndex + 1}`}
-            className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[1300] w-[560px] max-w-[calc(100vw-28px)] h-[476px] max-h-[calc(100dvh-28px)] flex flex-col rounded-3xl bg-slate-950 text-white border border-slate-800 shadow-[0_28px_80px_-12px_rgba(0,0,0,0.82)] p-6 select-none"
+            className="fixed z-[1300] flex flex-col rounded-3xl bg-slate-950 text-white border border-slate-800 shadow-[0_28px_80px_-12px_rgba(0,0,0,0.82)] p-6 select-none transition-[top,left] duration-200 ease-out"
+            style={
+              cardBox
+                ? {
+                    left: cardBox.left,
+                    top: cardBox.top,
+                    width: cardBox.width,
+                    height: cardBox.height,
+                  }
+                : {
+                    left: "50%",
+                    top: "50%",
+                    transform: "translate(-50%, -50%)",
+                    width: "min(536px, calc(100vw - 28px))",
+                    height: "min(444px, calc(100dvh - 28px))",
+                  }
+            }
           >
             {/* 1. Fixed Top Header */}
             <div className="flex items-center justify-between gap-3 shrink-0">
@@ -821,7 +1032,7 @@ export function ClientOnboardingGuide() {
                 </button>
                 <button
                   type="button"
-                  onClick={handleSkipOrFinish}
+                  onClick={handleSafeDismissClick}
                   className="w-8 h-8 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 flex items-center justify-center cursor-pointer"
                   aria-label="Close on-screen tour"
                 >
@@ -936,7 +1147,7 @@ export function ClientOnboardingGuide() {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={handleSkipOrFinish}
+                  onClick={handleSafeDismissClick}
                   className="h-10 px-3.5 rounded-xl text-xs font-extrabold text-slate-400 hover:text-white hover:bg-slate-900 transition-colors cursor-pointer"
                 >
                   Skip
